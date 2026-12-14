@@ -8,8 +8,8 @@ ApplicationWindow {
     id: win
     width: 1180
     height: 760
-    minimumWidth: miniPlayer ? 340 : 760
-    minimumHeight: miniPlayer ? 140 : 540
+    minimumWidth: 760
+    minimumHeight: 540
     visible: true
     title: "Omelody"
     color: theme.background
@@ -29,26 +29,37 @@ ApplicationWindow {
     property bool queueOpen: false
     property bool lyricsOpen: false
     property bool miniPlayer: false
-    property int savedNormalWidth: 1180
-    property int savedNormalHeight: 760
     property bool fullscreenVisualizer: false
     property real pendingPlaylistTrackId: 0
     property real renamePlaylistId: 0
     property string renamePlaylistInitial: ""
 
+    function enterMiniPlayer() {
+        if (miniPlayer)
+            return
+        fullscreenVisualizer = false
+        miniPlayer = true
+        miniWindow.show()
+        miniWindow.raise()
+        miniWindow.requestActivate()
+        win.hide()
+    }
+
+    function exitMiniPlayer() {
+        if (!miniPlayer)
+            return
+        miniPlayer = false
+        win.show()
+        win.raise()
+        win.requestActivate()
+        miniWindow.hide()
+    }
+
     function toggleMiniPlayer() {
-        if (!miniPlayer) {
-            savedNormalWidth = Math.max(760, width)
-            savedNormalHeight = Math.max(540, height)
-            fullscreenVisualizer = false
-            miniPlayer = true
-            width = 400
-            height = 152
-        } else {
-            miniPlayer = false
-            width = savedNormalWidth
-            height = savedNormalHeight
-        }
+        if (miniPlayer)
+            exitMiniPlayer()
+        else
+            enterMiniPlayer()
     }
 
     function toggleQueue() {
@@ -164,15 +175,8 @@ ApplicationWindow {
         LayoutMirroring.enabled: win.rightToLeft
         LayoutMirroring.childrenInherit: true
 
-        MiniPlayerView {
-            anchors.fill: parent
-            visible: win.miniPlayer
-            onExpandRequested: win.toggleMiniPlayer()
-        }
-
         ColumnLayout {
             anchors.fill: parent
-            visible: !win.miniPlayer
             spacing: 0
 
             // Top workspace: Sidebar + Content + Queue Drawer
@@ -2890,6 +2894,46 @@ ApplicationWindow {
                     Label { text: modelData.action }
                 }
             }
+        }
+    }
+
+    // Pop-out compact mini-player window. Independent Wayland top-level
+    // (transientParent: null) with fixed min == max size hints so Hyprland
+    // floats it cleanly without fighting a tiled surface.
+    ApplicationWindow {
+        id: miniWindow
+        objectName: "miniWindow"
+        transientParent: null
+        title: "Omelody"
+        width: 420
+        height: 158
+        minimumWidth: 420
+        minimumHeight: 158
+        maximumWidth: 420
+        maximumHeight: 158
+        visible: false
+        color: theme.background
+
+        Material.theme: theme.light ? Material.Light : Material.Dark
+        Material.accent: theme.accent
+        Material.background: theme.background
+        Material.foreground: theme.foreground
+
+        MiniPlayerView {
+            anchors.fill: parent
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+            onExpandRequested: win.exitMiniPlayer()
+
+            Shortcut { sequence: "Space"; enabled: miniWindow.visible; onActivated: backend.togglePlayback() }
+            Shortcut { sequence: "Left"; enabled: miniWindow.visible; onActivated: backend.seekRelative(-5) }
+            Shortcut { sequence: "Right"; enabled: miniWindow.visible; onActivated: backend.seekRelative(5) }
+            Shortcut { sequence: "Ctrl+Left"; enabled: miniWindow.visible; onActivated: backend.previousTrack() }
+            Shortcut { sequence: "Ctrl+Right"; enabled: miniWindow.visible; onActivated: backend.nextTrack() }
+            Shortcut { sequence: "Ctrl+M"; enabled: miniWindow.visible; onActivated: backend.toggleMute() }
+            Shortcut { sequence: "M"; enabled: miniWindow.visible; onActivated: win.exitMiniPlayer() }
+            Shortcut { sequence: "Escape"; enabled: miniWindow.visible; onActivated: win.exitMiniPlayer() }
+            Shortcut { sequence: "Q"; enabled: miniWindow.visible; onActivated: Qt.quit() }
         }
     }
 }

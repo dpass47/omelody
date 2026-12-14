@@ -961,14 +961,18 @@ private slots:
         QTest::keyClick(window, Qt::Key_L);
         QTRY_VERIFY(!lyricsPane->isVisible());
 
-        // Toggle compact mini-player with M and back with Escape.
-        auto *miniView = item(window->contentItem(), "miniPlayerView");
-        QVERIFY(miniView);
-        QVERIFY(!miniView->isVisible());
+        // Pop-out mini-player window opens on M and returns to main window on Escape.
+        auto *miniWindow = window->findChild<QQuickWindow *>("miniWindow");
+        QVERIFY(miniWindow);
+        QVERIFY(!miniWindow->isVisible());
         QTest::keyClick(window, Qt::Key_M);
-        QTRY_VERIFY(miniView->isVisible());
-        QTest::keyClick(window, Qt::Key_Escape);
-        QTRY_VERIFY(!miniView->isVisible());
+        QTRY_VERIFY(miniWindow->isVisible());
+        QTRY_VERIFY(!window->isVisible());
+        miniWindow->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(miniWindow));
+        QTest::keyClick(miniWindow, Qt::Key_Escape);
+        QTRY_VERIFY(window->isVisible());
+        QTRY_VERIFY(!miniWindow->isVisible());
 
         // Track info & opt-in Tag Editor dialog opens on I and closes on Escape.
         auto *infoDlg = window->findChild<QObject *>("trackInfoDialog");
