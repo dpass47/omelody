@@ -2409,6 +2409,42 @@ ApplicationWindow {
                                                     color: win.appForeground
                                                 }
 
+                                                // 0. Automatic check on launch
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 10
+
+                                                    ColumnLayout {
+                                                        Layout.fillWidth: true
+                                                        spacing: 1
+                                                        Label {
+                                                            text: qsTr("Check for missing metadata on launch")
+                                                            font.pixelSize: 13
+                                                            font.bold: true
+                                                            color: win.appForeground
+                                                        }
+                                                        Label {
+                                                            Layout.fillWidth: true
+                                                            wrapMode: Text.Wrap
+                                                            text: qsTr("Quietly checks on startup for unknown albums, missing covers, and missing synced lyrics, fetching only what is missing.")
+                                                            font.pixelSize: 11
+                                                            color: win.mutedColor
+                                                        }
+                                                    }
+
+                                                    Switch {
+                                                        checked: backend.autoFetchMissingOnLaunch
+                                                        focusPolicy: Qt.NoFocus
+                                                        onToggled: backend.setAutoFetchMissingOnLaunch(checked)
+                                                    }
+                                                }
+
+                                                Rectangle {
+                                                    Layout.fillWidth: true
+                                                    Layout.preferredHeight: 1
+                                                    color: Qt.alpha(win.selectionColor, 0.5)
+                                                }
+
                                                 // 1. Missing album artwork
                                                 ColumnLayout {
                                                     Layout.fillWidth: true

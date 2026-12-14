@@ -1,6 +1,7 @@
 #include "lyrics.h"
 
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -68,6 +69,7 @@ bool LyricsParser::saveCachedLyrics(const QString &cacheDir, const QString &audi
         return false;
     QDir().mkpath(cacheDir);
     const QString path = cacheFilePath(cacheDir, audioPath);
+    QFile::remove(path + QStringLiteral(".miss"));
     QFile f(path);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
         return false;
@@ -83,6 +85,24 @@ bool LyricsParser::hasLocalOrCachedLyrics(const QString &audioPath, const QStrin
     if (!findSidecarLrc(audioPath).isEmpty())
         return true;
     return !extractEmbeddedLyrics(audioPath).isEmpty();
+}
+
+void LyricsParser::markLyricsUnavailable(const QString &cacheDir, const QString &audioPath) {
+    if (cacheDir.isEmpty() || audioPath.isEmpty())
+        return;
+    QDir().mkpath(cacheDir);
+    QFile f(cacheFilePath(cacheDir, audioPath) + QStringLiteral(".miss"));
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        f.close();
+}
+
+bool LyricsParser::wasRecentlyUnavailable(const QString &cacheDir, const QString &audioPath, int maxAgeDays) {
+    if (cacheDir.isEmpty() || audioPath.isEmpty())
+        return false;
+    const QFileInfo info(cacheFilePath(cacheDir, audioPath) + QStringLiteral(".miss"));
+    if (!info.exists())
+        return false;
+    return info.lastModified().daysTo(QDateTime::currentDateTime()) < maxAgeDays;
 }
 
 LoadedLyrics LyricsParser::parseText(const QString &rawText, const QString &sourceLabel) {

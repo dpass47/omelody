@@ -82,6 +82,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString customAccent READ customAccent NOTIFY audioSettingsChanged)
     Q_PROPERTY(bool ambientGlow READ ambientGlow NOTIFY audioSettingsChanged)
     Q_PROPERTY(bool autoFetchLyrics READ autoFetchLyrics NOTIFY audioSettingsChanged)
+    Q_PROPERTY(bool autoFetchMissingOnLaunch READ autoFetchMissingOnLaunch NOTIFY audioSettingsChanged)
 
     // Library & view state
     Q_PROPERTY(int totalTrackCount READ totalTrackCount NOTIFY libraryChanged)
@@ -175,6 +176,7 @@ public:
     QString customAccent() const { return m_settings.customAccent; }
     bool ambientGlow() const { return m_settings.ambientGlow; }
     bool autoFetchLyrics() const { return m_settings.autoFetchLyrics; }
+    bool autoFetchMissingOnLaunch() const { return m_settings.autoFetchMissingOnLaunch; }
 
     int totalTrackCount() const { return m_totalTrackCount; }
     QString trackSortBy() const { return m_trackSortBy; }
@@ -221,6 +223,8 @@ public:
     Q_INVOKABLE void matchUnknownAlbums();
     Q_INVOKABLE void matchTrackMetadata(qint64 trackId);
     Q_INVOKABLE void cancelMetadataMatch();
+    Q_INVOKABLE QVariantMap missingDataSummary() const;
+    Q_INVOKABLE void checkMissingDataOnLaunch();
     Q_INVOKABLE void chooseAlbumCover(const QString &title, const QString &artist);
     Q_INVOKABLE void setAlbumCoverFile(const QString &title, const QString &artist, const QString &imagePath);
     Q_INVOKABLE void pruneArtworkCache();
@@ -287,6 +291,7 @@ public:
     Q_INVOKABLE void setCustomAccent(const QString &hexColor);
     Q_INVOKABLE void setAmbientGlow(bool enabled);
     Q_INVOKABLE void setAutoFetchLyrics(bool enabled);
+    Q_INVOKABLE void setAutoFetchMissingOnLaunch(bool enabled);
 
     Q_INVOKABLE void enqueueTrack(qint64 trackId, bool playNext = false);
     Q_INVOKABLE void removeQueueItem(qint64 queueItemId);
@@ -348,6 +353,7 @@ private:
     void pushMprisSettings();
     void startScanJob(const QString &folderPath, qint64 existingSourceId, bool announceResult);
     void startNextPendingScan();
+    void advanceLaunchEnrichment(int stage);
 
     struct PendingScan {
         QString folderPath;
@@ -369,6 +375,7 @@ private:
     QSet<qint64> m_lyricsTriedSession;
     bool m_manualLyricsRequest = false;
     qint64 m_pendingMatchedInspectId = 0;
+    bool m_launchCheckActive = false;
 
     TrackListModel m_tracksModel;
     TrackListModel m_favoritesModel;

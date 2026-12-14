@@ -172,16 +172,22 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
             [this](const ArtworkFetchReport &report, bool wasCanceled) {
                 emit busyChanged();
                 reloadLibrary();
-                if (wasCanceled)
+                const bool fromLaunch = m_launchCheckActive;
+                if (wasCanceled) {
+                    m_launchCheckActive = false;
                     setStatus(tr("Artwork fetch canceled"));
-                else if (report.downloaded > 0)
+                } else if (report.downloaded > 0) {
                     setStatus(tr("Fetched %Ln album covers", "", report.downloaded));
-                else if (report.considered == 0)
-                    setStatus(tr("All albums already have artwork"));
-                else
-                    setStatus(tr("No matching covers were found"));
-                if (report.failed > 0 && !wasCanceled)
+                } else if (!fromLaunch) {
+                    if (report.considered == 0)
+                        setStatus(tr("All albums already have artwork"));
+                    else
+                        setStatus(tr("No matching covers were found"));
+                }
+                if (report.failed > 0 && !wasCanceled && !fromLaunch)
                     setError(tr("%Ln artwork lookups failed", "", report.failed));
+                if (fromLaunch && !wasCanceled)
+                    advanceLaunchEnrichment(3);
             });
 
     // LRCLIB synced lyrics single-track & batch signals
@@ -208,15 +214,19 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
             [this](const LyricsFetchReport &report, bool wasCanceled) {
                 emit busyChanged();
                 loadLyricsForCurrentTrack(false);
+                const bool fromLaunch = m_launchCheckActive;
+                m_launchCheckActive = false;
                 const int foundTotal = report.syncedFound + report.plainFound;
-                if (wasCanceled)
+                if (wasCanceled) {
                     setStatus(tr("Lyrics fetch canceled"));
-                else if (foundTotal > 0)
+                } else if (foundTotal > 0) {
                     setStatus(tr("Fetched lyrics for %Ln tracks", "", foundTotal));
-                else if (report.considered == 0)
-                    setStatus(tr("All tracks already have cached or local lyrics"));
-                else
-                    setStatus(tr("No matching lyrics were found online"));
+                } else if (!fromLaunch) {
+                    if (report.considered == 0)
+                        setStatus(tr("All tracks already have cached or local lyrics"));
+                    else
+                        setStatus(tr("No matching lyrics were found online"));
+                }
             });
 
     // Unknown-album metadata matcher signals
@@ -240,14 +250,20 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
                 emit playbackChanged();
                 pushMprisMetadata();
 
-                if (wasCanceled)
+                const bool fromLaunch = m_launchCheckActive;
+                if (wasCanceled) {
+                    m_launchCheckActive = false;
                     setStatus(tr("Metadata matching canceled"));
-                else if (report.matched > 0)
+                } else if (report.matched > 0) {
                     setStatus(tr("Linked album metadata for %Ln tracks", "", report.matched));
-                else if (report.considered == 0)
-                    setStatus(tr("All tracks already have album metadata"));
-                else
-                    setStatus(tr("No matching album metadata was found"));
+                } else if (!fromLaunch) {
+                    if (report.considered == 0)
+                        setStatus(tr("All tracks already have album metadata"));
+                    else
+                        setStatus(tr("No matching album metadata was found"));
+                }
+                if (fromLaunch && !wasCanceled)
+                    advanceLaunchEnrichment(2);
             });
 
     // Restore persisted queue and settings (always starts stopped, preserving resume position).
@@ -286,6 +302,12 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
         pushMprisStatus();
         pushMprisMetadata();
         pushMprisSettings();
+    }
+
+    // Automatic non-blocking background check on launch for missing album
+    // metadata, missing covers, and missing synced lyrics.
+    if (!m_useFakeAudio && m_settings.autoFetchMissingOnLaunch && m_totalTrackCount > 0) {
+        QTimer::singleShot(1200, this, &Backend::checkMissingDataOnLaunch);
     }
 }
 
@@ -600,6 +622,94 @@ void Backend::matchTrackMetadata(qint64 trackId) {
 
 void Backend::cancelMetadataMatch() {
     m_metadataMatcher.cancel();
+}
+
+QVariantMap Backend::missingDataSummary() const {
+    const int unknownAlbums = static_cast<int>(m_database.tracksNeedingAlbumMetadata().size());
+
+    int missingArtwork = 0;
+    for (const Album &a : m_database.albumsMissingArtwork()) {
+        if (a.title != QStringLiteral("Unknown album") && a.artist != QStringLiteral("Unknown artist"))
+            ++missingArtwork;
+    }
+
+    int missingLyrics = 0;
+    for (const Track &t : m_database.allTracks()) {
+        if (t.title.trimmed().isEmpty() || t.artist.trimmed().isEmpty()
+            || t.artist == QStringLiteral("Unknown artist")) {
+            continue;
+        }
+        if (!LyricsParser::hasLocalOrCachedLyrics(t.path, m_lyricsFetcher.cacheDir())
+            && !LyricsParser::wasRecentlyUnavailable(m_lyricsFetcher.cacheDir(), t.path)) {
+            ++missingLyrics;
+        }
+    }
+
+    return {
+        {QStringLiteral("unknownAlbums"), unknownAlbums},
+        {QStringLiteral("missingArtwork"), missingArtwork},
+        {QStringLiteral("missingLyrics"), missingLyrics},
+    };
+}
+
+void Backend::checkMissingDataOnLaunch() {
+    if (m_launchCheckActive || m_scanning || m_metadataMatcher.running() || m_artworkFetcher.running()
+        || m_lyricsFetcher.batchRunning() || m_totalTrackCount == 0) {
+        return;
+    }
+    m_launchCheckActive = true;
+    advanceLaunchEnrichment(1);
+}
+
+void Backend::advanceLaunchEnrichment(int stage) {
+    if (!m_launchCheckActive)
+        return;
+
+    if (stage <= 1) {
+        if (!m_database.tracksNeedingAlbumMetadata().isEmpty()) {
+            m_metadataMatcher.startBatch();
+            emit busyChanged();
+            return;
+        }
+    }
+
+    if (stage <= 2) {
+        bool hasFetchableArt = false;
+        for (const Album &a : m_database.albumsMissingArtwork()) {
+            if (a.title != QStringLiteral("Unknown album") && a.artist != QStringLiteral("Unknown artist")) {
+                hasFetchableArt = true;
+                break;
+            }
+        }
+        if (hasFetchableArt) {
+            m_artworkFetcher.start();
+            emit busyChanged();
+            return;
+        }
+    }
+
+    if (stage <= 3 && m_settings.autoFetchLyrics) {
+        const QVector<Track> all = m_database.allTracks();
+        bool hasMissingLyrics = false;
+        for (const Track &t : all) {
+            if (t.title.trimmed().isEmpty() || t.artist.trimmed().isEmpty()
+                || t.artist == QStringLiteral("Unknown artist")) {
+                continue;
+            }
+            if (!LyricsParser::hasLocalOrCachedLyrics(t.path, m_lyricsFetcher.cacheDir())
+                && !LyricsParser::wasRecentlyUnavailable(m_lyricsFetcher.cacheDir(), t.path)) {
+                hasMissingLyrics = true;
+                break;
+            }
+        }
+        if (hasMissingLyrics) {
+            m_lyricsFetcher.startBatch(all, true /* skipRecentlyUnavailable */);
+            emit busyChanged();
+            return;
+        }
+    }
+
+    m_launchCheckActive = false;
 }
 
 void Backend::chooseAlbumCover(const QString &title, const QString &artist) {
@@ -1436,6 +1546,14 @@ void Backend::setAutoFetchLyrics(bool enabled) {
     if (m_settings.autoFetchLyrics == enabled)
         return;
     m_settings.autoFetchLyrics = enabled;
+    persistSettings();
+    emit audioSettingsChanged();
+}
+
+void Backend::setAutoFetchMissingOnLaunch(bool enabled) {
+    if (m_settings.autoFetchMissingOnLaunch == enabled)
+        return;
+    m_settings.autoFetchMissingOnLaunch = enabled;
     persistSettings();
     emit audioSettingsChanged();
 }

@@ -408,6 +408,19 @@ bool Database::migrate(QString *error) {
             return false;
         }
     }
+
+    if (version < 7) {
+        const char *ddl7 = R"SQL(
+            BEGIN IMMEDIATE;
+            ALTER TABLE playback_settings ADD COLUMN auto_fetch_missing_on_launch INTEGER NOT NULL DEFAULT 1;
+            INSERT OR IGNORE INTO schema_migrations(version) VALUES (7);
+            COMMIT;
+        )SQL";
+        if (!exec(ddl7, error)) {
+            exec("ROLLBACK;");
+            return false;
+        }
+    }
     return true;
 }
 
@@ -1294,7 +1307,7 @@ StoredQueue Database::loadQueue() const {
                "SELECT current_queue_item_id, position_seconds, volume, muted, shuffle, repeat_mode, "
                "gapless, crossfade_seconds, replaygain_mode, replaygain_preamp, eq_enabled, eq_preset, "
                "eq_bands, output_device, notifications_enabled, reduced_motion, visualizer_mode, "
-               "theme_mode, custom_accent, ambient_glow, auto_fetch_lyrics "
+               "theme_mode, custom_accent, ambient_glow, auto_fetch_lyrics, auto_fetch_missing_on_launch "
                "FROM playback_settings WHERE id = 1");
         if (s.valid() && s.step() == SQLITE_ROW) {
             out.settings.currentQueueItemId = s.colIsNull(0) ? 0 : s.colInt64(0);
@@ -1320,6 +1333,7 @@ StoredQueue Database::loadQueue() const {
             out.settings.customAccent = s.colText(18);
             out.settings.ambientGlow = s.colInt(19) != 0;
             out.settings.autoFetchLyrics = s.colInt(20) != 0;
+            out.settings.autoFetchMissingOnLaunch = s.colInt(21) != 0;
         }
     }
     {
@@ -1347,7 +1361,7 @@ bool Database::saveSettings(const PlaybackSettings &settings, QString *error) {
            "replaygain_mode = ?9, replaygain_preamp = ?10, eq_enabled = ?11, eq_preset = ?12, "
            "eq_bands = ?13, output_device = ?14, notifications_enabled = ?15, reduced_motion = ?16, "
            "visualizer_mode = ?17, theme_mode = ?18, custom_accent = ?19, ambient_glow = ?20, "
-           "auto_fetch_lyrics = ?21 WHERE id = 1");
+           "auto_fetch_lyrics = ?21, auto_fetch_missing_on_launch = ?22 WHERE id = 1");
     if (settings.currentQueueItemId > 0)
         s.bindInt64(1, settings.currentQueueItemId);
     else
@@ -1372,6 +1386,7 @@ bool Database::saveSettings(const PlaybackSettings &settings, QString *error) {
     s.bindText(19, settings.customAccent);
     s.bindInt(20, settings.ambientGlow ? 1 : 0);
     s.bindInt(21, settings.autoFetchLyrics ? 1 : 0);
+    s.bindInt(22, settings.autoFetchMissingOnLaunch ? 1 : 0);
     if (s.step() != SQLITE_DONE) {
         if (error)
             *error = QString::fromUtf8(sqlite3_errmsg(m_db));

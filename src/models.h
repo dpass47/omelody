@@ -86,6 +86,7 @@ struct PlaybackSettings {
     QString customAccent;                          // empty = follow desktop accent
     bool ambientGlow = true;
     bool autoFetchLyrics = true;
+    bool autoFetchMissingOnLaunch = true;
 };
 
 struct OutputDevice {

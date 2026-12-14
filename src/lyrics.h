@@ -22,6 +22,8 @@ public:
     static QString cacheFilePath(const QString &cacheDir, const QString &audioPath);
     static bool saveCachedLyrics(const QString &cacheDir, const QString &audioPath, const QString &rawText);
     static bool hasLocalOrCachedLyrics(const QString &audioPath, const QString &cacheDir);
+    static void markLyricsUnavailable(const QString &cacheDir, const QString &audioPath);
+    static bool wasRecentlyUnavailable(const QString &cacheDir, const QString &audioPath, int maxAgeDays = 14);
 };
 
 class LyricsModel : public QAbstractListModel {

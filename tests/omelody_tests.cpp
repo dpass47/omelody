@@ -597,16 +597,35 @@ private slots:
         QCOMPARE(updated.year, 2001);
         QCOMPARE(updated.trackNumber, 3);
 
-        // autoFetchLyrics setting persists cleanly across Backend restarts.
+        // autoFetchLyrics and autoFetchMissingOnLaunch settings persist cleanly across Backend restarts.
         QTemporaryDir backendDir;
         {
             Backend b(backendDir.path(), true, false, new FakeFilePicker({}));
             QCOMPARE(b.autoFetchLyrics(), true);
+            QCOMPARE(b.autoFetchMissingOnLaunch(), true);
             b.setAutoFetchLyrics(false);
+            b.setAutoFetchMissingOnLaunch(false);
             QCOMPARE(b.autoFetchLyrics(), false);
+            QCOMPARE(b.autoFetchMissingOnLaunch(), false);
+
+            // Launch summary detects unknown albums cleanly without network calls.
+            QString dbErr;
+            b.database().reconcileSource("/music", {untagged}, &dbErr);
+            const QVariantMap summary = b.missingDataSummary();
+            QCOMPARE(summary.value("unknownAlbums").toInt(), 1);
+            QCOMPARE(summary.value("missingArtwork").toInt(), 0);
         }
         Backend b2(backendDir.path(), true, false, new FakeFilePicker({}));
         QCOMPARE(b2.autoFetchLyrics(), false);
+        QCOMPARE(b2.autoFetchMissingOnLaunch(), false);
+
+        // Recently-unavailable marker suppresses repeated automatic lyrics retries until cleared.
+        const QString missAudio = dir.filePath("instrumental.opus");
+        QVERIFY(!LyricsParser::wasRecentlyUnavailable(lyricsCache, missAudio));
+        LyricsParser::markLyricsUnavailable(lyricsCache, missAudio);
+        QVERIFY(LyricsParser::wasRecentlyUnavailable(lyricsCache, missAudio));
+        QVERIFY(LyricsParser::saveCachedLyrics(lyricsCache, missAudio, "[00:01.00]Found later\n"));
+        QVERIFY(!LyricsParser::wasRecentlyUnavailable(lyricsCache, missAudio));
     }
 
     // --- Milestone 1: DSP, Gapless, Resume Position & Play History ---

@@ -37,7 +37,7 @@ public:
     void cancelSingle();
 
     // Concurrent batch fetch for tracks missing local/cached lyrics.
-    void startBatch(const QVector<Track> &tracks);
+    void startBatch(const QVector<Track> &tracks, bool skipRecentlyUnavailable = false);
     void cancelBatch();
 
     // Testable pure helper: selects the best LRCLIB search candidate.

@@ -125,7 +125,7 @@ void LyricsFetcher::finishSingle(qint64 trackId, bool found, bool synced) {
     emit trackLyricsReady(trackId, found, synced);
 }
 
-void LyricsFetcher::startBatch(const QVector<Track> &tracks) {
+void LyricsFetcher::startBatch(const QVector<Track> &tracks, bool skipRecentlyUnavailable) {
     if (m_batchRunning)
         return;
 
@@ -139,6 +139,8 @@ void LyricsFetcher::startBatch(const QVector<Track> &tracks) {
             continue;
         }
         if (LyricsParser::hasLocalOrCachedLyrics(t.path, m_cacheDir))
+            continue;
+        if (skipRecentlyUnavailable && LyricsParser::wasRecentlyUnavailable(m_cacheDir, t.path))
             continue;
         m_pending.append(t);
     }
@@ -277,6 +279,7 @@ void LyricsFetcher::queryGetApi(const Track &track, bool isBatch) {
                 return;
             }
             if (obj.value(QStringLiteral("instrumental")).toBool()) {
+                LyricsParser::markLyricsUnavailable(m_cacheDir, track.path);
                 if (isBatch) {
                     ++m_report.unavailable;
                     completeBatchOne();
@@ -356,6 +359,7 @@ void LyricsFetcher::querySearchApi(const Track &track, bool isBatch) {
                 finishSingle(track.id, true, synced);
             }
         } else {
+            LyricsParser::markLyricsUnavailable(m_cacheDir, track.path);
             if (isBatch) {
                 ++m_report.unavailable;
                 completeBatchOne();
