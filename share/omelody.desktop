@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Omelody
+Comment=Offline-first local music player for Linux
+Comment[da]=Lokal musikafspiller til Linux
+Exec=omelody %f
+Icon=omelody
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupWMClass=omelody

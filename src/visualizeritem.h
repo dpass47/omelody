@@ -1,0 +1,73 @@
+#pragma once
+
+#include <QColor>
+#include <QPointer>
+#include <QQuickPaintedItem>
+#include <QTimer>
+
+#include <deque>
+
+#include "audioengine.h"
+
+class VisualizerItem : public QQuickPaintedItem {
+    Q_OBJECT
+    Q_PROPERTY(QColor accent READ accent WRITE setAccent NOTIFY accentChanged)
+    Q_PROPERTY(QColor background READ background WRITE setBackground NOTIFY backgroundChanged)
+    Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
+    Q_PROPERTY(int mode READ mode WRITE setMode NOTIFY modeChanged)
+    Q_PROPERTY(bool receivingAudio READ receivingAudio NOTIFY telemetryChanged)
+    Q_PROPERTY(int frameCount READ frameCount NOTIFY telemetryChanged)
+    Q_PROPERTY(QObject *engine READ engine WRITE setEngine NOTIFY engineChanged)
+
+public:
+    explicit VisualizerItem(QQuickItem *parent = nullptr);
+    ~VisualizerItem() override;
+
+    QColor accent() const { return m_accent; }
+    void setAccent(const QColor &color);
+
+    QColor background() const { return m_background; }
+    void setBackground(const QColor &color);
+
+    bool active() const { return m_active; }
+    void setActive(bool active);
+
+    int mode() const { return m_mode; }
+    void setMode(int mode);
+
+    bool receivingAudio() const { return m_receivingAudio; }
+    int frameCount() const { return m_frameCount; }
+
+    QObject *engine() const { return m_engine.data(); }
+    void setEngine(QObject *engine);
+
+    void paint(QPainter *painter) override;
+
+signals:
+    void accentChanged();
+    void backgroundChanged();
+    void activeChanged();
+    void modeChanged();
+    void telemetryChanged();
+    void engineChanged();
+
+private:
+    void syncActiveState();
+    void tick();
+    void paintSpectrumBars(QPainter *p, const QRectF &rect, bool withScope);
+    void paintOscilloscope(QPainter *p, const QRectF &rect, bool fullHeight);
+    void paintRadialBloom(QPainter *p, const QRectF &rect);
+
+    static constexpr size_t kHistoryFrames = 14;
+
+    QPointer<AudioEngine> m_engine;
+    QColor m_accent = QColor("#FFD60A");
+    QColor m_background = QColor("#101010");
+    bool m_active = false;
+    int m_mode = 0;
+    bool m_receivingAudio = false;
+    int m_frameCount = 0;
+    QTimer m_timer;
+    AudioAnalysisFrame m_frame;
+    std::deque<std::array<float, AudioAnalysisFrame::kWaveformPoints>> m_history;
+};

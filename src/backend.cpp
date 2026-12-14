@@ -1,0 +1,1045 @@
+#include "backend.h"
+
+#include <QDir>
+#include <QFileInfo>
+#include <QStandardPaths>
+#include <QUrl>
+#include <QtConcurrent/QtConcurrent>
+
+#include <algorithm>
+#include <chrono>
+
+#include "portalfilepicker.h"
+
+namespace {
+
+QString defaultDataDirectory() {
+    QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    if (dir.isEmpty())
+        dir = QDir::homePath() + QStringLiteral("/.local/share/omelody");
+    return dir;
+}
+
+QString resolveDataDirectory(const QString &overrideDir) {
+    return overrideDir.isEmpty() ? defaultDataDirectory() : overrideDir;
+}
+
+} // namespace
+
+Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, FilePicker *picker, QObject *parent)
+    : QObject(parent),
+      m_artworkCache(resolveDataDirectory(dataDir) + QStringLiteral("/artwork")),
+      m_audio(useFakeAudio, this),
+      m_watcher(this),
+      m_mpris(this, this),
+      m_artworkFetcher(m_database, m_artworkCache, this),
+      m_picker(picker ? picker : new PortalFilePicker(this)),
+      m_rng(static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count())) {
+    const QString root = resolveDataDirectory(dataDir);
+    QDir().mkpath(root);
+
+    QString dbError;
+    if (!m_database.open(root + QStringLiteral("/omelody.sqlite3"), &dbError))
+        setError(tr("Could not open library database: %1").arg(dbError));
+
+    // Audio signals
+    connect(&m_audio, &AudioEngine::statusChanged, this, [this] {
+        emit playbackChanged();
+        pushMprisStatus();
+    });
+    connect(&m_audio, &AudioEngine::positionChanged, this, &Backend::positionChanged);
+    connect(&m_audio, &AudioEngine::durationChanged, this, &Backend::durationChanged);
+    connect(&m_audio, &AudioEngine::endOfStream, this, [this] {
+        m_consecutiveErrors = 0;
+        advanceTrack(true);
+    });
+    connect(&m_audio, &AudioEngine::playbackError, this, [this](const QString &msg) {
+        ++m_consecutiveErrors;
+        if (m_consecutiveErrors >= qMax(1, static_cast<int>(m_queue.size()))) {
+            m_audio.stop();
+            setError(tr("Playback stopped: %1").arg(msg));
+            emit playbackChanged();
+            pushMprisStatus();
+            return;
+        }
+        setError(tr("Playback error: %1").arg(msg));
+        advanceTrack(false);
+    });
+
+    // Portal picker
+    connect(m_picker, &FilePicker::directoryChosen, this, &Backend::scanFolder);
+    connect(m_picker, &FilePicker::failed, this, &Backend::setError);
+
+    // Search debounce
+    m_searchTimer.setSingleShot(true);
+    m_searchTimer.setInterval(140);
+    connect(&m_searchTimer, &QTimer::timeout, this, &Backend::executeSearch);
+
+    // Background scan completion
+    connect(&m_scanWatcher, &QFutureWatcher<ScanOutcome>::finished, this, [this] {
+        const ScanOutcome outcome = m_scanWatcher.result();
+        const PendingScan finished = m_activeScan;
+        m_scanLocker.reset();
+
+        if (!outcome.ok) {
+            setError(outcome.error);
+        } else {
+            QString err;
+            m_database.reconcileSource(finished.folderPath, outcome.tracks, &err);
+            if (!err.isEmpty()) {
+                setError(err);
+            } else {
+                reloadLibrary();
+                if (finished.announceResult) {
+                    setStatus(tr("Indexed %Ln tracks", "", outcome.report.indexed));
+                    if (!outcome.report.warnings.isEmpty())
+                        setError(tr("%Ln files could not be read", "", static_cast<int>(outcome.report.warnings.size())));
+                    else
+                        clearError();
+                }
+            }
+        }
+
+        if (m_pendingScans.isEmpty()) {
+            m_scanning = false;
+            emit busyChanged();
+        } else {
+            startNextPendingScan();
+        }
+    });
+
+    // Filesystem watcher incremental updates
+    connect(&m_watcher, &LibraryWatcher::sourceChanged, this, [this](qint64 sourceId) {
+        bool found = false;
+        const LibrarySource src = m_database.sourceById(sourceId, &found);
+        if (found)
+            startScanJob(src.path, src.id, false);
+    });
+
+    // Manual remote artwork lookup completion
+    connect(&m_artworkFetcher, &ArtworkFetcher::finished, this, [this](const ArtworkFetchReport &report) {
+        emit busyChanged();
+        reloadLibrary();
+        if (report.downloaded > 0)
+            setStatus(tr("Fetched %Ln album covers", "", report.downloaded));
+        else if (report.considered == 0)
+            setStatus(tr("All albums already have artwork"));
+        else
+            setStatus(tr("No matching covers were found"));
+        if (report.failed > 0)
+            setError(tr("%Ln artwork lookups failed", "", report.failed));
+    });
+
+    // Restore persisted queue and settings (always starts stopped).
+    const StoredQueue stored = m_database.loadQueue();
+    m_queue = stored.items;
+    m_settings = stored.settings;
+    m_audio.setVolume(m_settings.volume);
+    m_audio.setMuted(m_settings.muted);
+    m_currentIndex = -1;
+    if (m_settings.currentQueueItemId > 0) {
+        for (int i = 0; i < m_queue.size(); ++i) {
+            if (m_queue[i].id == m_settings.currentQueueItemId) {
+                m_currentIndex = i;
+                break;
+            }
+        }
+    }
+    m_queueModel.setItems(m_queue);
+
+    reloadLibrary();
+
+    // On first launch with the default data directory, seamlessly import any
+    // previously configured music folder from the legacy Tauri database.
+    if (dataDir.isEmpty() && m_sourcesModel.rowCount() == 0) {
+        const QString legacyDb = QDir::homePath() + QStringLiteral("/.local/share/org.omelody/omelody.sqlite3");
+        const QStringList legacyPaths = m_database.readLegacySourcePaths(legacyDb);
+        for (const QString &path : legacyPaths)
+            startScanJob(path, 0, true);
+    }
+
+    if (enableMpris) {
+        m_mpris.registerOnSessionBus();
+        pushMprisStatus();
+        pushMprisMetadata();
+        pushMprisSettings();
+    }
+}
+
+Backend::~Backend() {
+    if (m_scanWatcher.isRunning())
+        m_scanWatcher.waitForFinished();
+}
+
+QString Backend::currentArtworkUrl() const {
+    if (!hasCurrentTrack())
+        return {};
+    const QString &path = m_queue[m_currentIndex].track.artworkPath;
+    return path.isEmpty() ? QString() : QUrl::fromLocalFile(path).toString();
+}
+
+QVariantMap Backend::mprisMetadata() const {
+    QVariantMap meta;
+    if (!hasCurrentTrack())
+        return meta;
+    const Track &track = m_queue[m_currentIndex].track;
+    meta.insert(QStringLiteral("mpris:trackid"),
+                QVariant::fromValue(QDBusObjectPath(QStringLiteral("/org/omelody/track/%1").arg(track.id))));
+    meta.insert(QStringLiteral("xesam:title"), track.title);
+    meta.insert(QStringLiteral("xesam:artist"),
+                QStringList{track.artist.isEmpty() ? tr("Unknown artist") : track.artist});
+    meta.insert(QStringLiteral("xesam:album"), track.album.isEmpty() ? tr("Unknown album") : track.album);
+    if (track.durationSeconds > 0)
+        meta.insert(QStringLiteral("mpris:length"), static_cast<qlonglong>(track.durationSeconds) * 1000000LL);
+    if (!track.artworkPath.isEmpty())
+        meta.insert(QStringLiteral("mpris:artUrl"), QUrl::fromLocalFile(track.artworkPath).toString());
+    return meta;
+}
+
+void Backend::reloadLibrary() {
+    m_favoriteIds = m_database.favoriteTrackIds();
+    m_tracksModel.setFavoriteIds(m_favoriteIds);
+    m_detailTracksModel.setFavoriteIds(m_favoriteIds);
+    m_playlistTracksModel.setFavoriteIds(m_favoriteIds);
+    m_searchTracksModel.setFavoriteIds(m_favoriteIds);
+    m_favoritesModel.setFavoriteIds(m_favoriteIds);
+
+    m_tracksModel.setTracks(m_database.allTracks());
+    m_favoritesModel.setTracks(m_database.favoriteTracks());
+    m_albumsModel.setAlbums(m_database.albums());
+    m_artistsModel.setArtists(m_database.artists());
+
+    const QVector<LibrarySource> srcList = m_database.sources();
+    m_sourcesModel.setSources(srcList);
+    m_watcher.setSources(srcList);
+
+    reloadPlaylistsOnly();
+
+    if (!m_selectedAlbumTitle.isEmpty()) {
+        const QVector<Track> tracks = m_database.albumTracks(m_selectedAlbumTitle, m_selectedAlbumArtist);
+        m_detailTracksModel.setTracks(tracks);
+        if (!tracks.isEmpty()) {
+            m_selectedAlbumArtworkUrl =
+                tracks.first().artworkPath.isEmpty() ? QString() : QUrl::fromLocalFile(tracks.first().artworkPath).toString();
+            m_selectedAlbumAccent = tracks.first().artworkAccent;
+            emit detailChanged();
+        }
+    } else if (!m_selectedArtistName.isEmpty()) {
+        m_artistAlbumsModel.setAlbums(m_database.artistAlbums(m_selectedArtistName));
+        m_detailTracksModel.setTracks(m_database.artistTracks(m_selectedArtistName));
+    }
+
+    if (searchActive())
+        executeSearch();
+
+    emit libraryChanged();
+}
+
+void Backend::reloadPlaylistsOnly() {
+    const QVector<Playlist> list = m_database.playlists();
+    m_playlistsModel.setPlaylists(list);
+    if (m_selectedPlaylistId > 0) {
+        bool stillExists = false;
+        for (const Playlist &p : list) {
+            if (p.id == m_selectedPlaylistId) {
+                stillExists = true;
+                m_selectedPlaylistName = p.name;
+                break;
+            }
+        }
+        if (stillExists) {
+            m_playlistTracksModel.setTracks(m_database.playlistTracks(m_selectedPlaylistId));
+        } else {
+            m_selectedPlaylistId = 0;
+            m_selectedPlaylistName.clear();
+            m_playlistTracksModel.setTracks({});
+        }
+        emit playlistSelectionChanged();
+    }
+}
+
+void Backend::chooseFolder() {
+    clearError();
+    m_picker->chooseDirectory(tr("Choose music folder"));
+}
+
+void Backend::scanFolder(const QString &folderPath) {
+    if (folderPath.trimmed().isEmpty())
+        return;
+    clearError();
+    qint64 existingId = 0;
+    const QString canonical = QFileInfo(folderPath).canonicalFilePath();
+    for (const LibrarySource &s : m_sourcesModel.sources()) {
+        if (s.path == folderPath || (!canonical.isEmpty() && s.path == canonical)) {
+            existingId = s.id;
+            break;
+        }
+    }
+    startScanJob(folderPath, existingId, true);
+}
+
+void Backend::rescanSource(qint64 sourceId) {
+    bool found = false;
+    const LibrarySource src = m_database.sourceById(sourceId, &found);
+    if (!found) {
+        setError(tr("That library folder no longer exists in Omelody."));
+        return;
+    }
+    clearError();
+    startScanJob(src.path, src.id, true);
+}
+
+void Backend::startScanJob(const QString &folderPath, qint64 existingSourceId, bool announceResult) {
+    for (const PendingScan &pending : m_pendingScans) {
+        if (pending.folderPath == folderPath)
+            return;
+    }
+    m_pendingScans.append({folderPath, existingSourceId, announceResult});
+    if (!m_scanning)
+        startNextPendingScan();
+}
+
+void Backend::startNextPendingScan() {
+    if (m_pendingScans.isEmpty())
+        return;
+    m_activeScan = m_pendingScans.takeFirst();
+    m_scanning = true;
+    emit busyChanged();
+
+    m_scanLocker = std::make_unique<QEventLoopLocker>();
+    const QString path = m_activeScan.folderPath;
+    const QHash<QString, Track> cache =
+        m_activeScan.existingSourceId > 0 ? m_database.sourceScanCache(m_activeScan.existingSourceId)
+                                          : QHash<QString, Track>{};
+
+    m_scanWatcher.setFuture(
+        QtConcurrent::run([this, path, cache] { return LibraryScanner::scanFolder(path, m_artworkCache, cache); }));
+}
+
+void Backend::removeSource(qint64 sourceId) {
+    QString err;
+    if (!m_database.removeSource(sourceId, &err)) {
+        setError(err);
+        return;
+    }
+    // Reload queue in case orphaned tracks were cascade-deleted.
+    const StoredQueue stored = m_database.loadQueue();
+    m_queue = stored.items;
+    if (m_currentIndex >= m_queue.size())
+        m_currentIndex = m_queue.isEmpty() ? -1 : static_cast<int>(m_queue.size()) - 1;
+    m_queueModel.setItems(m_queue);
+    reloadLibrary();
+    emit playbackChanged();
+}
+
+void Backend::fetchMissingArtwork() {
+    if (m_artworkFetcher.running())
+        return;
+    clearError();
+    m_artworkFetcher.start();
+    emit busyChanged();
+}
+
+void Backend::dismissMessages() {
+    if (m_statusMessage.isEmpty() && m_errorMessage.isEmpty())
+        return;
+    m_statusMessage.clear();
+    m_errorMessage.clear();
+    emit messagesChanged();
+}
+
+void Backend::setSearchQuery(const QString &query) {
+    if (m_searchQuery == query)
+        return;
+    m_searchQuery = query;
+    emit searchChanged();
+    if (m_searchQuery.trimmed().isEmpty()) {
+        m_searchTimer.stop();
+        m_searchTracksModel.setTracks({});
+        m_searchAlbumsModel.setAlbums({});
+        m_searchArtistsModel.setArtists({});
+        return;
+    }
+    m_searchTimer.start();
+}
+
+void Backend::clearSearch() {
+    setSearchQuery({});
+}
+
+void Backend::executeSearch() {
+    const SearchResults res = m_database.search(m_searchQuery);
+    m_searchTracksModel.setTracks(res.tracks);
+    m_searchAlbumsModel.setAlbums(res.albums);
+    m_searchArtistsModel.setArtists(res.artists);
+}
+
+void Backend::openAlbum(const QString &title, const QString &artist) {
+    m_selectedAlbumTitle = title;
+    m_selectedAlbumArtist = artist;
+    m_selectedArtistName.clear();
+    const QVector<Track> tracks = m_database.albumTracks(title, artist);
+    m_detailTracksModel.setTracks(tracks);
+    m_selectedAlbumArtworkUrl = (!tracks.isEmpty() && !tracks.first().artworkPath.isEmpty())
+                                    ? QUrl::fromLocalFile(tracks.first().artworkPath).toString()
+                                    : QString();
+    m_selectedAlbumAccent = tracks.isEmpty() ? QString() : tracks.first().artworkAccent;
+    emit detailChanged();
+}
+
+void Backend::closeAlbum() {
+    if (m_selectedAlbumTitle.isEmpty())
+        return;
+    m_selectedAlbumTitle.clear();
+    m_selectedAlbumArtist.clear();
+    m_selectedAlbumArtworkUrl.clear();
+    m_selectedAlbumAccent.clear();
+    m_detailTracksModel.setTracks({});
+    emit detailChanged();
+}
+
+void Backend::openArtist(const QString &name) {
+    m_selectedArtistName = name;
+    m_selectedAlbumTitle.clear();
+    m_selectedAlbumArtist.clear();
+    m_artistAlbumsModel.setAlbums(m_database.artistAlbums(name));
+    m_detailTracksModel.setTracks(m_database.artistTracks(name));
+    emit detailChanged();
+}
+
+void Backend::closeArtist() {
+    if (m_selectedArtistName.isEmpty())
+        return;
+    m_selectedArtistName.clear();
+    m_artistAlbumsModel.setAlbums({});
+    m_detailTracksModel.setTracks({});
+    emit detailChanged();
+}
+
+void Backend::playCollection(QVector<Track> tracks, qint64 startTrackId) {
+    if (tracks.isEmpty()) {
+        setError(tr("There are no tracks in this collection."));
+        return;
+    }
+    if (startTrackId > 0) {
+        int pos = -1;
+        for (int i = 0; i < tracks.size(); ++i) {
+            if (tracks[i].id == startTrackId) {
+                pos = i;
+                break;
+            }
+        }
+        if (pos > 0)
+            std::rotate(tracks.begin(), tracks.begin() + pos, tracks.end());
+    }
+
+    QVector<QueueItem> items;
+    items.reserve(tracks.size());
+    for (Track &t : tracks)
+        items.append({0, std::move(t)});
+
+    m_settings.currentQueueItemId = 0;
+    QString err;
+    if (!m_database.replaceQueue(items, m_settings, &err)) {
+        setError(err);
+        return;
+    }
+    m_queue = std::move(items);
+    m_currentIndex = 0;
+    m_settings.currentQueueItemId = m_queue.first().id;
+    m_history.clear();
+    m_shuffleSeen.clear();
+    m_consecutiveErrors = 0;
+    m_queueModel.setItems(m_queue);
+    startCurrentTrack();
+}
+
+void Backend::playLibraryTrack(qint64 trackId) {
+    playCollection(m_tracksModel.tracks(), trackId);
+}
+
+void Backend::playFavoriteTrack(qint64 trackId) {
+    playCollection(m_favoritesModel.tracks(), trackId);
+}
+
+void Backend::playDetailTrack(qint64 trackId) {
+    playCollection(m_detailTracksModel.tracks(), trackId);
+}
+
+void Backend::playPlaylistTrack(qint64 playlistId, qint64 trackId) {
+    playCollection(m_database.playlistTracks(playlistId), trackId);
+}
+
+void Backend::playAlbum(const QString &title, const QString &artist) {
+    playCollection(m_database.albumTracks(title, artist));
+}
+
+void Backend::playArtist(const QString &name) {
+    playCollection(m_database.artistTracks(name));
+}
+
+void Backend::playPlaylist(qint64 playlistId) {
+    playCollection(m_database.playlistTracks(playlistId));
+}
+
+void Backend::playTrack(qint64 trackId) {
+    for (int i = 0; i < m_queue.size(); ++i) {
+        if (m_queue[i].track.id == trackId) {
+            m_currentIndex = i;
+            m_settings.currentQueueItemId = m_queue[i].id;
+            m_consecutiveErrors = 0;
+            persistSettings();
+            startCurrentTrack();
+            return;
+        }
+    }
+    bool found = false;
+    const Track track = m_database.trackById(trackId, &found);
+    if (!found) {
+        setError(tr("That track is no longer in your library."));
+        return;
+    }
+    const int insertPos = m_currentIndex >= 0 ? m_currentIndex + 1 : static_cast<int>(m_queue.size());
+    QString err;
+    const qint64 qid = m_database.insertQueueItem(track.id, insertPos, &err);
+    if (qid <= 0) {
+        setError(err);
+        return;
+    }
+    m_queue.insert(insertPos, QueueItem{qid, track});
+    m_currentIndex = insertPos;
+    m_settings.currentQueueItemId = qid;
+    m_consecutiveErrors = 0;
+    m_queueModel.setItems(m_queue);
+    persistSettings();
+    startCurrentTrack();
+}
+
+void Backend::playQueueItem(qint64 queueItemId) {
+    for (int i = 0; i < m_queue.size(); ++i) {
+        if (m_queue[i].id == queueItemId) {
+            if (hasCurrentTrack())
+                m_history.append(m_queue[m_currentIndex].id);
+            m_currentIndex = i;
+            m_settings.currentQueueItemId = queueItemId;
+            m_consecutiveErrors = 0;
+            persistSettings();
+            startCurrentTrack();
+            return;
+        }
+    }
+}
+
+void Backend::startCurrentTrack() {
+    if (!hasCurrentTrack()) {
+        m_audio.stop();
+        emit playbackChanged();
+        pushMprisStatus();
+        pushMprisMetadata();
+        return;
+    }
+
+    const Track &track = m_queue[m_currentIndex].track;
+    if (!QFileInfo::exists(track.path) || !QFileInfo(track.path).isFile()) {
+        ++m_consecutiveErrors;
+        if (m_consecutiveErrors >= static_cast<int>(m_queue.size())) {
+            m_audio.stop();
+            setError(tr("No playable files were found in the queue."));
+            emit playbackChanged();
+            pushMprisStatus();
+            return;
+        }
+        setError(tr("Skipped missing file: %1").arg(track.title));
+        advanceTrack(false);
+        return;
+    }
+
+    clearError();
+    QString err;
+    if (!m_audio.playFile(track.path, track.durationSeconds, &err)) {
+        ++m_consecutiveErrors;
+        if (m_consecutiveErrors >= static_cast<int>(m_queue.size())) {
+            m_audio.stop();
+            setError(err);
+            emit playbackChanged();
+            return;
+        }
+        setError(err);
+        advanceTrack(false);
+        return;
+    }
+
+    m_consecutiveErrors = 0;
+    emit playbackChanged();
+    pushMprisStatus();
+    pushMprisMetadata();
+}
+
+void Backend::togglePlayback() {
+    if (m_audio.status() == AudioEngine::Status::Playing) {
+        pausePlayback();
+    } else {
+        resumePlayback();
+    }
+}
+
+void Backend::pausePlayback() {
+    if (!hasCurrentTrack())
+        return;
+    QString err;
+    if (!m_audio.pause(&err))
+        setError(err);
+}
+
+void Backend::resumePlayback() {
+    if (!hasCurrentTrack()) {
+        if (!m_tracksModel.tracks().isEmpty())
+            playCollection(m_tracksModel.tracks());
+        return;
+    }
+    if (m_audio.status() == AudioEngine::Status::Stopped) {
+        startCurrentTrack();
+        return;
+    }
+    QString err;
+    if (!m_audio.resume(&err))
+        setError(err);
+}
+
+void Backend::stopPlayback() {
+    m_audio.stop();
+    emit playbackChanged();
+    pushMprisStatus();
+}
+
+void Backend::seekPlayback(double seconds) {
+    if (!hasCurrentTrack())
+        return;
+    QString err;
+    if (!m_audio.seek(seconds, &err)) {
+        setError(err);
+        return;
+    }
+    m_mpris.notifySeeked(static_cast<qint64>(m_audio.positionSeconds() * 1000000.0));
+}
+
+void Backend::seekRelative(double deltaSeconds) {
+    if (!hasCurrentTrack())
+        return;
+    seekPlayback(qMax(0.0, m_audio.positionSeconds() + deltaSeconds));
+}
+
+void Backend::setVolume(double volume) {
+    const double clamped = qBound(0.0, volume, 1.0);
+    if (qFuzzyCompare(m_settings.volume, clamped))
+        return;
+    m_settings.volume = clamped;
+    m_audio.setVolume(clamped);
+    persistSettings();
+    emit settingsChanged();
+    pushMprisSettings();
+}
+
+void Backend::toggleMute() {
+    m_settings.muted = !m_settings.muted;
+    m_audio.setMuted(m_settings.muted);
+    persistSettings();
+    emit settingsChanged();
+    pushMprisSettings();
+}
+
+void Backend::nextTrack() {
+    m_consecutiveErrors = 0;
+    advanceTrack(false);
+}
+
+void Backend::advanceTrack(bool fromEos) {
+    if (m_queue.isEmpty()) {
+        stopPlayback();
+        return;
+    }
+    if (fromEos && m_settings.repeatMode == QStringLiteral("one")) {
+        startCurrentTrack();
+        return;
+    }
+
+    int candidate = -1;
+    if (m_settings.shuffle) {
+        candidate = pickShuffledNext();
+    } else if (m_currentIndex + 1 < m_queue.size()) {
+        candidate = m_currentIndex + 1;
+    } else if (m_settings.repeatMode == QStringLiteral("all")) {
+        candidate = 0;
+    }
+
+    if (candidate >= 0) {
+        if (hasCurrentTrack())
+            m_history.append(m_queue[m_currentIndex].id);
+        m_currentIndex = candidate;
+        m_settings.currentQueueItemId = m_queue[m_currentIndex].id;
+        persistSettings();
+        startCurrentTrack();
+    } else {
+        stopPlayback();
+    }
+}
+
+void Backend::previousTrack() {
+    if (!hasCurrentTrack())
+        return;
+    if (m_audio.positionSeconds() > 3.0) {
+        seekPlayback(0.0);
+        return;
+    }
+
+    int target = -1;
+    while (!m_history.isEmpty() && target < 0) {
+        const qint64 prevId = m_history.takeLast();
+        for (int i = 0; i < m_queue.size(); ++i) {
+            if (m_queue[i].id == prevId) {
+                target = i;
+                break;
+            }
+        }
+    }
+    if (target < 0 && m_currentIndex > 0)
+        target = m_currentIndex - 1;
+
+    if (target >= 0) {
+        m_currentIndex = target;
+        m_settings.currentQueueItemId = m_queue[m_currentIndex].id;
+        m_consecutiveErrors = 0;
+        persistSettings();
+        startCurrentTrack();
+    } else {
+        seekPlayback(0.0);
+    }
+}
+
+int Backend::pickShuffledNext() {
+    if (m_queue.isEmpty())
+        return -1;
+    if (hasCurrentTrack())
+        m_shuffleSeen.insert(m_queue[m_currentIndex].id);
+
+    auto collectUnseen = [&] {
+        QVector<int> unseen;
+        for (int i = 0; i < m_queue.size(); ++i) {
+            if (!m_shuffleSeen.contains(m_queue[i].id))
+                unseen.append(i);
+        }
+        return unseen;
+    };
+
+    QVector<int> candidates = collectUnseen();
+    if (candidates.isEmpty()) {
+        if (m_settings.repeatMode == QStringLiteral("off"))
+            return -1;
+        m_shuffleSeen.clear();
+        if (hasCurrentTrack())
+            m_shuffleSeen.insert(m_queue[m_currentIndex].id);
+        candidates = collectUnseen();
+        if (candidates.isEmpty())
+            return m_queue.size() == 1 ? 0 : -1;
+    }
+
+    std::uniform_int_distribution<int> dist(0, static_cast<int>(candidates.size()) - 1);
+    return candidates[dist(m_rng)];
+}
+
+void Backend::toggleShuffle() {
+    setShuffle(!m_settings.shuffle);
+}
+
+void Backend::setShuffle(bool enabled) {
+    if (m_settings.shuffle == enabled)
+        return;
+    m_settings.shuffle = enabled;
+    m_shuffleSeen.clear();
+    persistSettings();
+    emit settingsChanged();
+    pushMprisSettings();
+}
+
+void Backend::cycleRepeat() {
+    if (m_settings.repeatMode == QStringLiteral("off"))
+        setRepeatMode(QStringLiteral("all"));
+    else if (m_settings.repeatMode == QStringLiteral("all"))
+        setRepeatMode(QStringLiteral("one"));
+    else
+        setRepeatMode(QStringLiteral("off"));
+}
+
+void Backend::setRepeatMode(const QString &mode) {
+    const QString clean =
+        (mode == QStringLiteral("all") || mode == QStringLiteral("one")) ? mode : QStringLiteral("off");
+    if (m_settings.repeatMode == clean)
+        return;
+    m_settings.repeatMode = clean;
+    persistSettings();
+    emit settingsChanged();
+    pushMprisSettings();
+}
+
+void Backend::enqueueTrack(qint64 trackId, bool playNext) {
+    bool found = false;
+    const Track track = m_database.trackById(trackId, &found);
+    if (!found) {
+        setError(tr("That track is no longer in your library."));
+        return;
+    }
+    const int pos = playNext ? (m_currentIndex >= 0 ? m_currentIndex + 1 : 0) : static_cast<int>(m_queue.size());
+    QString err;
+    const qint64 qid = m_database.insertQueueItem(track.id, pos, &err);
+    if (qid <= 0) {
+        setError(err);
+        return;
+    }
+    m_queue.insert(pos, QueueItem{qid, track});
+    if (m_currentIndex >= 0 && pos <= m_currentIndex)
+        ++m_currentIndex;
+    m_queueModel.setItems(m_queue);
+    setStatus(playNext ? tr("Playing next: %1").arg(track.title) : tr("Added to queue: %1").arg(track.title));
+}
+
+void Backend::removeQueueItem(qint64 queueItemId) {
+    int idx = -1;
+    for (int i = 0; i < m_queue.size(); ++i) {
+        if (m_queue[i].id == queueItemId) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx < 0)
+        return;
+
+    QString err;
+    if (!m_database.removeQueueItem(queueItemId, &err)) {
+        setError(err);
+        return;
+    }
+
+    const bool wasCurrent = (idx == m_currentIndex);
+    m_queue.removeAt(idx);
+    m_shuffleSeen.remove(queueItemId);
+
+    if (m_queue.isEmpty()) {
+        m_currentIndex = -1;
+        m_settings.currentQueueItemId = 0;
+        m_queueModel.setItems(m_queue);
+        persistSettings();
+        stopPlayback();
+        return;
+    }
+
+    if (wasCurrent) {
+        m_currentIndex = qMin(idx, static_cast<int>(m_queue.size()) - 1);
+        m_settings.currentQueueItemId = m_queue[m_currentIndex].id;
+    } else if (idx < m_currentIndex) {
+        --m_currentIndex;
+    }
+    m_queueModel.setItems(m_queue);
+    persistSettings();
+
+    if (wasCurrent) {
+        if (m_audio.status() == AudioEngine::Status::Playing)
+            startCurrentTrack();
+        else
+            emit playbackChanged();
+    }
+}
+
+void Backend::moveQueueItem(qint64 queueItemId, int toIndex) {
+    int from = -1;
+    for (int i = 0; i < m_queue.size(); ++i) {
+        if (m_queue[i].id == queueItemId) {
+            from = i;
+            break;
+        }
+    }
+    if (from < 0)
+        return;
+
+    const int target = qBound(0, toIndex, static_cast<int>(m_queue.size()) - 1);
+    if (from == target)
+        return;
+
+    QString err;
+    if (!m_database.moveQueueItem(queueItemId, target, &err)) {
+        setError(err);
+        return;
+    }
+
+    const qint64 activeId = currentQueueItemId();
+    m_queue.move(from, target);
+    if (activeId > 0) {
+        for (int i = 0; i < m_queue.size(); ++i) {
+            if (m_queue[i].id == activeId) {
+                m_currentIndex = i;
+                break;
+            }
+        }
+    }
+    m_queueModel.setItems(m_queue);
+}
+
+void Backend::clearQueue() {
+    m_audio.stop();
+    m_queue.clear();
+    m_currentIndex = -1;
+    m_history.clear();
+    m_shuffleSeen.clear();
+    m_settings.currentQueueItemId = 0;
+    m_database.clearQueue(m_settings);
+    m_queueModel.setItems(m_queue);
+    emit playbackChanged();
+    pushMprisStatus();
+    pushMprisMetadata();
+}
+
+void Backend::toggleFavorite(qint64 trackId) {
+    bool nowFav = false;
+    QString err;
+    if (!m_database.toggleFavorite(trackId, &nowFav, &err)) {
+        setError(err);
+        return;
+    }
+    if (nowFav)
+        m_favoriteIds.insert(trackId);
+    else
+        m_favoriteIds.remove(trackId);
+
+    // O(N) single-row notification instead of re-querying the whole library.
+    m_tracksModel.updateFavorite(trackId, nowFav);
+    m_detailTracksModel.updateFavorite(trackId, nowFav);
+    m_playlistTracksModel.updateFavorite(trackId, nowFav);
+    m_searchTracksModel.updateFavorite(trackId, nowFav);
+    m_favoritesModel.setFavoriteIds(m_favoriteIds);
+    m_favoritesModel.setTracks(m_database.favoriteTracks());
+}
+
+void Backend::selectPlaylist(qint64 playlistId) {
+    m_selectedPlaylistId = playlistId;
+    m_selectedPlaylistName.clear();
+    for (const Playlist &p : m_playlistsModel.playlists()) {
+        if (p.id == playlistId) {
+            m_selectedPlaylistName = p.name;
+            break;
+        }
+    }
+    m_playlistTracksModel.setTracks(playlistId > 0 ? m_database.playlistTracks(playlistId) : QVector<Track>{});
+    emit playlistSelectionChanged();
+}
+
+void Backend::createPlaylist(const QString &name) {
+    QString err;
+    const Playlist created = m_database.createPlaylist(name, &err);
+    if (created.id <= 0) {
+        setError(err);
+        return;
+    }
+    clearError();
+    reloadPlaylistsOnly();
+    selectPlaylist(created.id);
+}
+
+void Backend::renamePlaylist(qint64 playlistId, const QString &name) {
+    QString err;
+    if (!m_database.renamePlaylist(playlistId, name, &err)) {
+        setError(err);
+        return;
+    }
+    clearError();
+    reloadPlaylistsOnly();
+}
+
+void Backend::deletePlaylist(qint64 playlistId) {
+    QString err;
+    if (!m_database.deletePlaylist(playlistId, &err)) {
+        setError(err);
+        return;
+    }
+    if (m_selectedPlaylistId == playlistId) {
+        m_selectedPlaylistId = 0;
+        m_selectedPlaylistName.clear();
+        m_playlistTracksModel.setTracks({});
+    }
+    reloadPlaylistsOnly();
+}
+
+void Backend::addToPlaylist(qint64 playlistId, qint64 trackId) {
+    QString err;
+    if (!m_database.addToPlaylist(playlistId, trackId, &err)) {
+        setError(err);
+        return;
+    }
+    reloadPlaylistsOnly();
+    setStatus(tr("Added track to playlist"));
+}
+
+void Backend::removeFromPlaylist(qint64 playlistId, qint64 trackId) {
+    QString err;
+    if (!m_database.removeFromPlaylist(playlistId, trackId, &err)) {
+        setError(err);
+        return;
+    }
+    reloadPlaylistsOnly();
+}
+
+void Backend::movePlaylistTrack(qint64 playlistId, qint64 trackId, int toIndex) {
+    QString err;
+    if (!m_database.movePlaylistTrack(playlistId, trackId, toIndex, &err)) {
+        setError(err);
+        return;
+    }
+    if (m_selectedPlaylistId == playlistId)
+        m_playlistTracksModel.setTracks(m_database.playlistTracks(playlistId));
+}
+
+void Backend::persistSettings() {
+    m_database.saveSettings(m_settings);
+}
+
+void Backend::setStatus(const QString &message) {
+    m_statusMessage = message;
+    emit messagesChanged();
+}
+
+void Backend::setError(const QString &message) {
+    m_errorMessage = message;
+    emit messagesChanged();
+}
+
+void Backend::clearError() {
+    if (m_errorMessage.isEmpty())
+        return;
+    m_errorMessage.clear();
+    emit messagesChanged();
+}
+
+void Backend::pushMprisStatus() {
+    QString s = QStringLiteral("Stopped");
+    if (m_audio.status() == AudioEngine::Status::Playing || m_audio.status() == AudioEngine::Status::Buffering)
+        s = QStringLiteral("Playing");
+    else if (m_audio.status() == AudioEngine::Status::Paused)
+        s = QStringLiteral("Paused");
+    m_mpris.notifyPropertiesChanged({{QStringLiteral("PlaybackStatus"), s}});
+}
+
+void Backend::pushMprisMetadata() {
+    m_mpris.notifyPropertiesChanged({{QStringLiteral("Metadata"), mprisMetadata()}});
+}
+
+void Backend::pushMprisSettings() {
+    QString loop = QStringLiteral("None");
+    if (m_settings.repeatMode == QStringLiteral("one"))
+        loop = QStringLiteral("Track");
+    else if (m_settings.repeatMode == QStringLiteral("all"))
+        loop = QStringLiteral("Playlist");
+
+    m_mpris.notifyPropertiesChanged({
+        {QStringLiteral("Volume"), m_settings.muted ? 0.0 : m_settings.volume},
+        {QStringLiteral("Shuffle"), m_settings.shuffle},
+        {QStringLiteral("LoopStatus"), loop},
+    });
+}

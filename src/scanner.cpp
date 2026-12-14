@@ -1,0 +1,353 @@
+#include "scanner.h"
+
+#include <QBuffer>
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QImage>
+#include <QImageReader>
+#include <QMutexLocker>
+#include <QSaveFile>
+#include <QSet>
+
+#include <algorithm>
+#include <taglib/audioproperties.h>
+#include <taglib/fileref.h>
+#include <taglib/tag.h>
+#include <taglib/tpropertymap.h>
+#include <taglib/tvariant.h>
+
+namespace {
+
+constexpr qint64 kMaxArtworkBytes = 20 * 1024 * 1024;
+constexpr int kMaxCachedDimension = 600;
+
+QString cleanTagString(const TagLib::String &value) {
+    return QString::fromUtf8(value.toCString(true)).trimmed();
+}
+
+int parseLeadingNumber(const QString &value) {
+    const QString part = value.section('/', 0, 0).trimmed();
+    bool ok = false;
+    const int n = part.toInt(&ok);
+    return (ok && n > 0) ? n : 0;
+}
+
+QString firstProperty(const TagLib::PropertyMap &props, const char *key) {
+    const auto it = props.find(key);
+    if (it == props.end() || it->second.isEmpty())
+        return {};
+    return cleanTagString(it->second.front());
+}
+
+QString extensionForMime(const QString &mime) {
+    const QString lower = mime.section(';', 0, 0).trimmed().toLower();
+    if (lower == "image/jpeg" || lower == "image/jpg")
+        return QStringLiteral("jpg");
+    if (lower == "image/png")
+        return QStringLiteral("png");
+    if (lower == "image/gif")
+        return QStringLiteral("gif");
+    if (lower == "image/webp")
+        return QStringLiteral("webp");
+    return {};
+}
+
+QByteArray extractEmbeddedPicture(const TagLib::FileRef &ref, QString *extOut) {
+    const auto pictures = ref.complexProperties("PICTURE");
+    if (pictures.isEmpty())
+        return {};
+
+    const TagLib::VariantMap *chosen = nullptr;
+    for (const auto &pic : pictures) {
+        const auto typeIt = pic.find("pictureType");
+        if (typeIt != pic.end() && typeIt->second.type() == TagLib::Variant::String) {
+            const QString type = cleanTagString(typeIt->second.toString()).toLower();
+            if (type.contains("front")) {
+                chosen = &pic;
+                break;
+            }
+        }
+    }
+    if (!chosen)
+        chosen = &pictures.front();
+
+    const auto dataIt = chosen->find("data");
+    if (dataIt == chosen->end() || dataIt->second.type() != TagLib::Variant::ByteVector)
+        return {};
+
+    const TagLib::ByteVector raw = dataIt->second.toByteVector();
+    if (raw.isEmpty() || static_cast<qint64>(raw.size()) > kMaxArtworkBytes)
+        return {};
+
+    if (extOut) {
+        const auto mimeIt = chosen->find("mimeType");
+        if (mimeIt != chosen->end() && mimeIt->second.type() == TagLib::Variant::String)
+            *extOut = extensionForMime(cleanTagString(mimeIt->second.toString()));
+    }
+    return QByteArray(raw.data(), static_cast<int>(raw.size()));
+}
+
+} // namespace
+
+ArtworkCache::ArtworkCache(QString directory) : m_directory(std::move(directory)) {}
+
+QString ArtworkCache::computeAccent(const QImage &image) {
+    if (image.isNull())
+        return {};
+    const QImage tiny = image.scaled(32, 32, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                            .convertToFormat(QImage::Format_RGB888);
+    const int w = tiny.width();
+    const int h = tiny.height();
+    if (w <= 0 || h <= 0)
+        return {};
+    quint64 r = 0, g = 0, b = 0;
+    const quint64 count = static_cast<quint64>(w) * static_cast<quint64>(h);
+    for (int y = 0; y < h; ++y) {
+        const uchar *line = tiny.constScanLine(y);
+        for (int x = 0; x < w; ++x) {
+            r += line[x * 3 + 0];
+            g += line[x * 3 + 1];
+            b += line[x * 3 + 2];
+        }
+    }
+    return QStringLiteral("#%1%2%3")
+        .arg(static_cast<int>(r / count), 2, 16, QChar('0'))
+        .arg(static_cast<int>(g / count), 2, 16, QChar('0'))
+        .arg(static_cast<int>(b / count), 2, 16, QChar('0'));
+}
+
+ArtworkResult ArtworkCache::storeBytes(const QByteArray &data, const QString &extensionHint) {
+    if (data.isEmpty() || data.size() > kMaxArtworkBytes)
+        return {};
+
+    const QString hash = QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex());
+    const QString ext = extensionHint.isEmpty() ? QStringLiteral("jpg") : extensionHint;
+
+    // Fast path: already cached on disk (and likely accent already in memory).
+    const QString cachedJpg = m_directory + QLatin1Char('/') + hash + QStringLiteral(".jpg");
+    const QString cachedOrig = m_directory + QLatin1Char('/') + hash + QLatin1Char('.') + ext;
+    {
+        QMutexLocker lock(&m_mutex);
+        const QString existingPath = QFileInfo::exists(cachedJpg) ? cachedJpg
+                                                                  : (QFileInfo::exists(cachedOrig) ? cachedOrig : QString());
+        if (!existingPath.isEmpty()) {
+            auto it = m_accentCache.find(hash);
+            if (it != m_accentCache.end())
+                return {existingPath, it.value()};
+            // Compute accent once from the already-downscaled cached file.
+            QImage img(existingPath);
+            const QString accent = computeAccent(img);
+            m_accentCache.insert(hash, accent);
+            return {existingPath, accent};
+        }
+    }
+
+    // Decode with a bounded allocation limit so malformed images cannot blow memory.
+    QImageReader::setAllocationLimit(64);
+    QBuffer buf;
+    buf.setData(data);
+    buf.open(QIODevice::ReadOnly);
+    QImageReader reader(&buf);
+    reader.setAutoTransform(true);
+    QImage image = reader.read();
+    if (image.isNull())
+        return {};
+
+    const QString accent = computeAccent(image);
+
+    // Downscale oversized covers so list/grid thumbnails decode instantaneously in QML.
+    if (image.width() > kMaxCachedDimension || image.height() > kMaxCachedDimension) {
+        image = image.scaled(kMaxCachedDimension, kMaxCachedDimension, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }
+
+    QDir().mkpath(m_directory);
+    const QString targetPath = cachedJpg;
+    {
+        QMutexLocker lock(&m_mutex);
+        if (!QFileInfo::exists(targetPath)) {
+            QSaveFile save(targetPath);
+            save.setDirectWriteFallback(false);
+            if (save.open(QIODevice::WriteOnly)) {
+                if (image.save(&save, "JPG", 88))
+                    save.commit();
+                else
+                    save.cancelWriting();
+            }
+        }
+        m_accentCache.insert(hash, accent);
+    }
+
+    if (!QFileInfo::exists(targetPath))
+        return {};
+    return {targetPath, accent};
+}
+
+ArtworkResult ArtworkCache::storeRemote(const QByteArray &data, const QString &contentType) {
+    const QString ext = extensionForMime(contentType);
+    if (ext.isEmpty())
+        return {};
+    return storeBytes(data, ext);
+}
+
+ArtworkResult ArtworkCache::storeSidecar(const QString &directoryPath) {
+    static const QSet<QString> kNames = {
+        QStringLiteral("cover"),
+        QStringLiteral("folder"),
+        QStringLiteral("front"),
+        QStringLiteral("album"),
+    };
+    static const QSet<QString> kExts = {
+        QStringLiteral("jpg"),
+        QStringLiteral("jpeg"),
+        QStringLiteral("png"),
+        QStringLiteral("gif"),
+        QStringLiteral("webp"),
+    };
+
+    QDir dir(directoryPath);
+    const QFileInfoList entries = dir.entryInfoList(QDir::Files | QDir::Readable);
+    for (const QFileInfo &info : entries) {
+        const QString stem = info.completeBaseName().toLower();
+        const QString ext = info.suffix().toLower();
+        if (!kNames.contains(stem) || !kExts.contains(ext))
+            continue;
+        if (info.size() <= 0 || info.size() > kMaxArtworkBytes)
+            continue;
+        QFile f(info.absoluteFilePath());
+        if (!f.open(QIODevice::ReadOnly))
+            continue;
+        const QByteArray bytes = f.readAll();
+        ArtworkResult res = storeBytes(bytes, ext == QStringLiteral("jpeg") ? QStringLiteral("jpg") : ext);
+        if (!res.path.isEmpty())
+            return res;
+    }
+    return {};
+}
+
+bool LibraryScanner::isSupportedExtension(const QString &filePath) {
+    static const QSet<QString> kSupported = {
+        QStringLiteral("aac"),  QStringLiteral("aiff"), QStringLiteral("alac"), QStringLiteral("ape"),
+        QStringLiteral("flac"), QStringLiteral("m4a"),  QStringLiteral("m4b"),  QStringLiteral("mp3"),
+        QStringLiteral("oga"),  QStringLiteral("ogg"),  QStringLiteral("opus"), QStringLiteral("wav"),
+        QStringLiteral("wma"),
+    };
+    const QString ext = QFileInfo(filePath).suffix().toLower();
+    return kSupported.contains(ext);
+}
+
+ScanOutcome LibraryScanner::scanFolder(const QString &rootPath, ArtworkCache &artwork,
+                                       const QHash<QString, Track> &cached) {
+    ScanOutcome outcome;
+    outcome.report.root = rootPath;
+
+    const QFileInfo rootInfo(rootPath);
+    if (!rootInfo.exists() || !rootInfo.isDir()) {
+        outcome.error = QStringLiteral("The selected music folder does not exist or is not a directory: %1").arg(rootPath);
+        return outcome;
+    }
+
+    QSet<QString> seenPaths;
+    QHash<QString, ArtworkResult> sidecarByDir;
+
+    QDirIterator it(rootPath, QDir::Files | QDir::Readable, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString filePath = it.next();
+        if (!isSupportedExtension(filePath))
+            continue;
+
+        outcome.report.discovered += 1;
+        const QFileInfo info(filePath);
+        const QString canonical = info.canonicalFilePath();
+        if (canonical.isEmpty()) {
+            outcome.report.warnings << QStringLiteral("%1: could not resolve path").arg(filePath);
+            continue;
+        }
+        if (seenPaths.contains(canonical))
+            continue;
+
+        const qint64 fileSize = info.size();
+        const qint64 modifiedAt = info.lastModified().toMSecsSinceEpoch();
+
+        // Reuse unchanged tracks directly from the SQLite scan cache.
+        auto cachedIt = cached.constFind(canonical);
+        if (cachedIt != cached.constEnd() && modifiedAt > 0 && cachedIt->fileSize == fileSize
+            && cachedIt->modifiedAt == modifiedAt) {
+            Track reused = cachedIt.value();
+            // If cached artwork file was pruned, fall back to re-reading.
+            if (reused.artworkPath.isEmpty() || QFileInfo::exists(reused.artworkPath)) {
+                seenPaths.insert(canonical);
+                outcome.tracks.append(std::move(reused));
+                continue;
+            }
+        }
+
+        // Read metadata read-only with TagLib. Never modifies source media files.
+        const QByteArray localPath = QFile::encodeName(canonical);
+        TagLib::FileRef ref(localPath.constData(), true, TagLib::AudioProperties::Fast);
+        if (ref.isNull()) {
+            outcome.report.warnings << QStringLiteral("%1: unsupported or unreadable audio file").arg(info.fileName());
+            continue;
+        }
+
+        Track track;
+        track.path = canonical;
+        track.fileSize = fileSize;
+        track.modifiedAt = modifiedAt;
+
+        const QString fallbackTitle = info.completeBaseName().isEmpty() ? info.fileName() : info.completeBaseName();
+        if (TagLib::Tag *tag = ref.tag()) {
+            track.title = cleanTagString(tag->title());
+            track.artist = cleanTagString(tag->artist());
+            track.album = cleanTagString(tag->album());
+            track.trackNumber = static_cast<int>(tag->track());
+        }
+        if (track.title.isEmpty())
+            track.title = fallbackTitle;
+
+        const TagLib::PropertyMap props = ref.properties();
+        track.albumArtist = firstProperty(props, "ALBUMARTIST");
+        if (track.albumArtist.isEmpty())
+            track.albumArtist = firstProperty(props, "ALBUM ARTIST");
+        if (track.trackNumber <= 0)
+            track.trackNumber = parseLeadingNumber(firstProperty(props, "TRACKNUMBER"));
+        track.discNumber = parseLeadingNumber(firstProperty(props, "DISCNUMBER"));
+
+        if (TagLib::AudioProperties *audioProps = ref.audioProperties())
+            track.durationSeconds = audioProps->lengthInSeconds();
+
+        // Extract embedded front cover first; otherwise check per-directory sidecar once.
+        QString extHint;
+        const QByteArray picBytes = extractEmbeddedPicture(ref, &extHint);
+        ArtworkResult art;
+        if (!picBytes.isEmpty()) {
+            art = artwork.storeBytes(picBytes, extHint);
+        } else {
+            const QString dirPath = info.absolutePath();
+            auto sideIt = sidecarByDir.constFind(dirPath);
+            if (sideIt == sidecarByDir.constEnd()) {
+                art = artwork.storeSidecar(dirPath);
+                sidecarByDir.insert(dirPath, art);
+            } else {
+                art = sideIt.value();
+            }
+        }
+        track.artworkPath = art.path;
+        track.artworkAccent = art.accent;
+
+        seenPaths.insert(canonical);
+        outcome.tracks.append(std::move(track));
+    }
+
+    std::sort(outcome.tracks.begin(), outcome.tracks.end(), [](const Track &a, const Track &b) {
+        return a.title.compare(b.title, Qt::CaseInsensitive) < 0;
+    });
+
+    outcome.report.indexed = static_cast<int>(outcome.tracks.size());
+    outcome.report.skipped = qMax(0, outcome.report.discovered - outcome.report.indexed);
+    outcome.ok = true;
+    return outcome;
+}

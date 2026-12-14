@@ -1,0 +1,77 @@
+#pragma once
+
+#include <QHash>
+#include <QMutex>
+#include <QSet>
+#include <QString>
+#include <QVector>
+
+#include "models.h"
+
+struct sqlite3;
+
+class Database {
+public:
+    Database() = default;
+    ~Database();
+
+    Database(const Database &) = delete;
+    Database &operator=(const Database &) = delete;
+
+    bool open(const QString &path, QString *error = nullptr);
+    bool isOpen() const { return m_db != nullptr; }
+    QString path() const { return m_path; }
+
+    // Library sources & reconciliation
+    LibrarySource reconcileSource(const QString &rootPath, const QVector<Track> &tracks, QString *error = nullptr);
+    QVector<LibrarySource> sources() const;
+    LibrarySource sourceById(qint64 id, bool *found = nullptr) const;
+    QHash<QString, Track> sourceScanCache(qint64 sourceId) const;
+    bool removeSource(qint64 sourceId, QString *error = nullptr);
+    QStringList readLegacySourcePaths(const QString &legacyDbPath) const;
+
+    // Library reads
+    QVector<Track> allTracks() const;
+    Track trackById(qint64 id, bool *found = nullptr) const;
+    QVector<Album> albums() const;
+    QVector<Album> albumsMissingArtwork() const;
+    QVector<Album> artistAlbums(const QString &artist) const;
+    QVector<Artist> artists() const;
+    QVector<Track> albumTracks(const QString &title, const QString &artist) const;
+    QVector<Track> artistTracks(const QString &artist) const;
+    SearchResults search(const QString &query) const;
+    bool setAlbumArtwork(const QString &title, const QString &artist, const QString &artworkPath,
+                         const QString &artworkAccent, QString *error = nullptr);
+
+    // Favorites
+    QSet<qint64> favoriteTrackIds() const;
+    QVector<Track> favoriteTracks() const;
+    bool toggleFavorite(qint64 trackId, bool *isNowFavorite = nullptr, QString *error = nullptr);
+
+    // Playlists
+    QVector<Playlist> playlists() const;
+    Playlist createPlaylist(const QString &name, QString *error = nullptr);
+    bool renamePlaylist(qint64 playlistId, const QString &name, QString *error = nullptr);
+    bool deletePlaylist(qint64 playlistId, QString *error = nullptr);
+    QVector<Track> playlistTracks(qint64 playlistId) const;
+    bool addToPlaylist(qint64 playlistId, qint64 trackId, QString *error = nullptr);
+    bool removeFromPlaylist(qint64 playlistId, qint64 trackId, QString *error = nullptr);
+    bool movePlaylistTrack(qint64 playlistId, qint64 trackId, int toIndex, QString *error = nullptr);
+
+    // Queue & playback settings (stable queue_items IDs)
+    StoredQueue loadQueue() const;
+    bool saveSettings(const PlaybackSettings &settings, QString *error = nullptr);
+    bool replaceQueue(QVector<QueueItem> &items, const PlaybackSettings &settings, QString *error = nullptr);
+    qint64 insertQueueItem(qint64 trackId, int position, QString *error = nullptr);
+    bool removeQueueItem(qint64 queueItemId, QString *error = nullptr);
+    bool moveQueueItem(qint64 queueItemId, int toIndex, QString *error = nullptr);
+    bool clearQueue(const PlaybackSettings &settings, QString *error = nullptr);
+
+private:
+    bool exec(const char *sql, QString *error = nullptr) const;
+    bool migrate(QString *error);
+
+    sqlite3 *m_db = nullptr;
+    QString m_path;
+    mutable QMutex m_mutex;
+};

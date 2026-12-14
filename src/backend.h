@@ -1,0 +1,279 @@
+#pragma once
+
+#include <QEventLoopLocker>
+#include <QFutureWatcher>
+#include <QObject>
+#include <QSet>
+#include <QString>
+#include <QTimer>
+#include <QVariantMap>
+#include <QVector>
+
+#include <memory>
+#include <random>
+
+#include "artworkfetcher.h"
+#include "audioengine.h"
+#include "database.h"
+#include "filepicker.h"
+#include "models.h"
+#include "mpris.h"
+#include "scanner.h"
+#include "watcher.h"
+
+class Backend : public QObject {
+    Q_OBJECT
+
+    // Models
+    Q_PROPERTY(TrackListModel *tracksModel READ tracksModel CONSTANT)
+    Q_PROPERTY(TrackListModel *favoritesModel READ favoritesModel CONSTANT)
+    Q_PROPERTY(AlbumListModel *albumsModel READ albumsModel CONSTANT)
+    Q_PROPERTY(ArtistListModel *artistsModel READ artistsModel CONSTANT)
+    Q_PROPERTY(PlaylistListModel *playlistsModel READ playlistsModel CONSTANT)
+    Q_PROPERTY(TrackListModel *playlistTracksModel READ playlistTracksModel CONSTANT)
+    Q_PROPERTY(QueueListModel *queueModel READ queueModel CONSTANT)
+    Q_PROPERTY(SourceListModel *sourcesModel READ sourcesModel CONSTANT)
+    Q_PROPERTY(TrackListModel *detailTracksModel READ detailTracksModel CONSTANT)
+    Q_PROPERTY(AlbumListModel *artistAlbumsModel READ artistAlbumsModel CONSTANT)
+    Q_PROPERTY(TrackListModel *searchTracksModel READ searchTracksModel CONSTANT)
+    Q_PROPERTY(AlbumListModel *searchAlbumsModel READ searchAlbumsModel CONSTANT)
+    Q_PROPERTY(ArtistListModel *searchArtistsModel READ searchArtistsModel CONSTANT)
+    Q_PROPERTY(QObject *audioEngine READ audioEngineObject CONSTANT)
+
+    // Playback state
+    Q_PROPERTY(QString playbackStatus READ playbackStatus NOTIFY playbackChanged)
+    Q_PROPERTY(bool playing READ playing NOTIFY playbackChanged)
+    Q_PROPERTY(bool hasCurrentTrack READ hasCurrentTrack NOTIFY playbackChanged)
+    Q_PROPERTY(qint64 currentTrackId READ currentTrackId NOTIFY playbackChanged)
+    Q_PROPERTY(qint64 currentQueueItemId READ currentQueueItemId NOTIFY playbackChanged)
+    Q_PROPERTY(QString currentTitle READ currentTitle NOTIFY playbackChanged)
+    Q_PROPERTY(QString currentArtist READ currentArtist NOTIFY playbackChanged)
+    Q_PROPERTY(QString currentAlbum READ currentAlbum NOTIFY playbackChanged)
+    Q_PROPERTY(QString currentArtworkUrl READ currentArtworkUrl NOTIFY playbackChanged)
+    Q_PROPERTY(QString currentArtworkAccent READ currentArtworkAccent NOTIFY playbackChanged)
+    Q_PROPERTY(double positionSeconds READ positionSeconds NOTIFY positionChanged)
+    Q_PROPERTY(double durationSeconds READ durationSeconds NOTIFY durationChanged)
+    Q_PROPERTY(double volume READ volume NOTIFY settingsChanged)
+    Q_PROPERTY(bool muted READ muted NOTIFY settingsChanged)
+    Q_PROPERTY(bool shuffle READ shuffle NOTIFY settingsChanged)
+    Q_PROPERTY(QString repeatMode READ repeatMode NOTIFY settingsChanged)
+
+    // Library & view state
+    Q_PROPERTY(int totalTrackCount READ totalTrackCount NOTIFY libraryChanged)
+    Q_PROPERTY(bool scanning READ scanning NOTIFY busyChanged)
+    Q_PROPERTY(bool fetchingArtwork READ fetchingArtwork NOTIFY busyChanged)
+    Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY messagesChanged)
+    Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY messagesChanged)
+    Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY searchChanged)
+    Q_PROPERTY(bool searchActive READ searchActive NOTIFY searchChanged)
+
+    // Detail selection state
+    Q_PROPERTY(QString selectedAlbumTitle READ selectedAlbumTitle NOTIFY detailChanged)
+    Q_PROPERTY(QString selectedAlbumArtist READ selectedAlbumArtist NOTIFY detailChanged)
+    Q_PROPERTY(QString selectedAlbumArtworkUrl READ selectedAlbumArtworkUrl NOTIFY detailChanged)
+    Q_PROPERTY(QString selectedAlbumAccent READ selectedAlbumAccent NOTIFY detailChanged)
+    Q_PROPERTY(QString selectedArtistName READ selectedArtistName NOTIFY detailChanged)
+    Q_PROPERTY(qint64 selectedPlaylistId READ selectedPlaylistId NOTIFY playlistSelectionChanged)
+    Q_PROPERTY(QString selectedPlaylistName READ selectedPlaylistName NOTIFY playlistSelectionChanged)
+
+public:
+    explicit Backend(const QString &dataDir = {}, bool useFakeAudio = false, bool enableMpris = true,
+                     FilePicker *picker = nullptr, QObject *parent = nullptr);
+    ~Backend() override;
+
+    TrackListModel *tracksModel() { return &m_tracksModel; }
+    TrackListModel *favoritesModel() { return &m_favoritesModel; }
+    AlbumListModel *albumsModel() { return &m_albumsModel; }
+    ArtistListModel *artistsModel() { return &m_artistsModel; }
+    PlaylistListModel *playlistsModel() { return &m_playlistsModel; }
+    TrackListModel *playlistTracksModel() { return &m_playlistTracksModel; }
+    QueueListModel *queueModel() { return &m_queueModel; }
+    SourceListModel *sourcesModel() { return &m_sourcesModel; }
+    TrackListModel *detailTracksModel() { return &m_detailTracksModel; }
+    AlbumListModel *artistAlbumsModel() { return &m_artistAlbumsModel; }
+    TrackListModel *searchTracksModel() { return &m_searchTracksModel; }
+    AlbumListModel *searchAlbumsModel() { return &m_searchAlbumsModel; }
+    ArtistListModel *searchArtistsModel() { return &m_searchArtistsModel; }
+    QObject *audioEngineObject() { return &m_audio; }
+    AudioEngine &audioEngine() { return m_audio; }
+    Database &database() { return m_database; }
+
+    QString playbackStatus() const { return m_audio.statusString(); }
+    bool playing() const { return m_audio.status() == AudioEngine::Status::Playing; }
+    bool hasCurrentTrack() const { return m_currentIndex >= 0 && m_currentIndex < m_queue.size(); }
+    qint64 currentTrackId() const { return hasCurrentTrack() ? m_queue[m_currentIndex].track.id : 0; }
+    qint64 currentQueueItemId() const { return hasCurrentTrack() ? m_queue[m_currentIndex].id : 0; }
+    QString currentTitle() const { return hasCurrentTrack() ? m_queue[m_currentIndex].track.title : QString(); }
+    QString currentArtist() const { return hasCurrentTrack() ? m_queue[m_currentIndex].track.artist : QString(); }
+    QString currentAlbum() const { return hasCurrentTrack() ? m_queue[m_currentIndex].track.album : QString(); }
+    QString currentArtworkUrl() const;
+    QString currentArtworkAccent() const {
+        return hasCurrentTrack() ? m_queue[m_currentIndex].track.artworkAccent : QString();
+    }
+    double positionSeconds() const { return m_audio.positionSeconds(); }
+    double durationSeconds() const { return m_audio.durationSeconds(); }
+    double volume() const { return m_settings.volume; }
+    bool muted() const { return m_settings.muted; }
+    bool shuffle() const { return m_settings.shuffle; }
+    QString repeatMode() const { return m_settings.repeatMode; }
+
+    int totalTrackCount() const { return m_tracksModel.rowCount(); }
+    bool scanning() const { return m_scanning; }
+    bool fetchingArtwork() const { return m_artworkFetcher.running(); }
+    QString statusMessage() const { return m_statusMessage; }
+    QString errorMessage() const { return m_errorMessage; }
+    QString searchQuery() const { return m_searchQuery; }
+    bool searchActive() const { return !m_searchQuery.trimmed().isEmpty(); }
+
+    QString selectedAlbumTitle() const { return m_selectedAlbumTitle; }
+    QString selectedAlbumArtist() const { return m_selectedAlbumArtist; }
+    QString selectedAlbumArtworkUrl() const { return m_selectedAlbumArtworkUrl; }
+    QString selectedAlbumAccent() const { return m_selectedAlbumAccent; }
+    QString selectedArtistName() const { return m_selectedArtistName; }
+    qint64 selectedPlaylistId() const { return m_selectedPlaylistId; }
+    QString selectedPlaylistName() const { return m_selectedPlaylistName; }
+
+    QVariantMap mprisMetadata() const;
+
+    // Library actions
+    Q_INVOKABLE void chooseFolder();
+    Q_INVOKABLE void scanFolder(const QString &folderPath);
+    Q_INVOKABLE void rescanSource(qint64 sourceId);
+    Q_INVOKABLE void removeSource(qint64 sourceId);
+    Q_INVOKABLE void fetchMissingArtwork();
+    Q_INVOKABLE void dismissMessages();
+
+    // Search & detail navigation
+    Q_INVOKABLE void setSearchQuery(const QString &query);
+    Q_INVOKABLE void clearSearch();
+    Q_INVOKABLE void openAlbum(const QString &title, const QString &artist);
+    Q_INVOKABLE void closeAlbum();
+    Q_INVOKABLE void openArtist(const QString &name);
+    Q_INVOKABLE void closeArtist();
+
+    // Playback & queue actions
+    Q_INVOKABLE void playLibraryTrack(qint64 trackId);
+    Q_INVOKABLE void playFavoriteTrack(qint64 trackId);
+    Q_INVOKABLE void playDetailTrack(qint64 trackId);
+    Q_INVOKABLE void playPlaylistTrack(qint64 playlistId, qint64 trackId);
+    Q_INVOKABLE void playAlbum(const QString &title, const QString &artist);
+    Q_INVOKABLE void playArtist(const QString &name);
+    Q_INVOKABLE void playPlaylist(qint64 playlistId);
+    Q_INVOKABLE void playTrack(qint64 trackId);
+    Q_INVOKABLE void playQueueItem(qint64 queueItemId);
+    Q_INVOKABLE void togglePlayback();
+    Q_INVOKABLE void pausePlayback();
+    Q_INVOKABLE void resumePlayback();
+    Q_INVOKABLE void stopPlayback();
+    Q_INVOKABLE void seekPlayback(double seconds);
+    Q_INVOKABLE void seekRelative(double deltaSeconds);
+    Q_INVOKABLE void setVolume(double volume);
+    Q_INVOKABLE void toggleMute();
+    Q_INVOKABLE void nextTrack();
+    Q_INVOKABLE void previousTrack();
+    Q_INVOKABLE void toggleShuffle();
+    Q_INVOKABLE void setShuffle(bool enabled);
+    Q_INVOKABLE void cycleRepeat();
+    Q_INVOKABLE void setRepeatMode(const QString &mode);
+
+    Q_INVOKABLE void enqueueTrack(qint64 trackId, bool playNext = false);
+    Q_INVOKABLE void removeQueueItem(qint64 queueItemId);
+    Q_INVOKABLE void moveQueueItem(qint64 queueItemId, int toIndex);
+    Q_INVOKABLE void clearQueue();
+
+    // Favorites & playlists
+    Q_INVOKABLE void toggleFavorite(qint64 trackId);
+    Q_INVOKABLE void selectPlaylist(qint64 playlistId);
+    Q_INVOKABLE void createPlaylist(const QString &name);
+    Q_INVOKABLE void renamePlaylist(qint64 playlistId, const QString &name);
+    Q_INVOKABLE void deletePlaylist(qint64 playlistId);
+    Q_INVOKABLE void addToPlaylist(qint64 playlistId, qint64 trackId);
+    Q_INVOKABLE void removeFromPlaylist(qint64 playlistId, qint64 trackId);
+    Q_INVOKABLE void movePlaylistTrack(qint64 playlistId, qint64 trackId, int toIndex);
+
+signals:
+    void playbackChanged();
+    void positionChanged();
+    void durationChanged();
+    void settingsChanged();
+    void libraryChanged();
+    void busyChanged();
+    void messagesChanged();
+    void searchChanged();
+    void detailChanged();
+    void playlistSelectionChanged();
+
+private:
+    void reloadLibrary();
+    void reloadPlaylistsOnly();
+    void executeSearch();
+    void playCollection(QVector<Track> tracks, qint64 startTrackId = 0);
+    void startCurrentTrack();
+    void advanceTrack(bool fromEos);
+    int pickShuffledNext();
+    void persistSettings();
+    void setStatus(const QString &message);
+    void setError(const QString &message);
+    void clearError();
+    void pushMprisStatus();
+    void pushMprisMetadata();
+    void pushMprisSettings();
+    void startScanJob(const QString &folderPath, qint64 existingSourceId, bool announceResult);
+    void startNextPendingScan();
+
+    struct PendingScan {
+        QString folderPath;
+        qint64 existingSourceId = 0;
+        bool announceResult = true;
+    };
+
+    Database m_database;
+    ArtworkCache m_artworkCache;
+    AudioEngine m_audio;
+    LibraryWatcher m_watcher;
+    MprisService m_mpris;
+    ArtworkFetcher m_artworkFetcher;
+    FilePicker *m_picker = nullptr;
+
+    TrackListModel m_tracksModel;
+    TrackListModel m_favoritesModel;
+    AlbumListModel m_albumsModel;
+    ArtistListModel m_artistsModel;
+    PlaylistListModel m_playlistsModel;
+    TrackListModel m_playlistTracksModel;
+    QueueListModel m_queueModel;
+    SourceListModel m_sourcesModel;
+    TrackListModel m_detailTracksModel;
+    AlbumListModel m_artistAlbumsModel;
+    TrackListModel m_searchTracksModel;
+    AlbumListModel m_searchAlbumsModel;
+    ArtistListModel m_searchArtistsModel;
+
+    QVector<QueueItem> m_queue;
+    int m_currentIndex = -1;
+    QVector<qint64> m_history;
+    QSet<qint64> m_shuffleSeen;
+    std::mt19937_64 m_rng;
+    PlaybackSettings m_settings;
+    int m_consecutiveErrors = 0;
+
+    QSet<qint64> m_favoriteIds;
+    QString m_searchQuery;
+    QTimer m_searchTimer;
+
+    QString m_selectedAlbumTitle;
+    QString m_selectedAlbumArtist;
+    QString m_selectedAlbumArtworkUrl;
+    QString m_selectedAlbumAccent;
+    QString m_selectedArtistName;
+    qint64 m_selectedPlaylistId = 0;
+    QString m_selectedPlaylistName;
+
+    bool m_scanning = false;
+    QString m_statusMessage;
+    QString m_errorMessage;
+    QVector<PendingScan> m_pendingScans;
+    QFutureWatcher<ScanOutcome> m_scanWatcher;
+    std::unique_ptr<QEventLoopLocker> m_scanLocker;
+    PendingScan m_activeScan;
+};

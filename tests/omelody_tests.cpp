@@ -1,0 +1,718 @@
+#include <QDir>
+#include <QFile>
+#include <QImage>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QRegularExpression>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include <cmath>
+#include <cstring>
+
+#include "artworkfetcher.h"
+#include "audioengine.h"
+#include "backend.h"
+#include "database.h"
+#include "filepicker.h"
+#include "scanner.h"
+#include "theme.h"
+#include "translator.h"
+#include "visualizeritem.h"
+
+namespace {
+
+class FakeFilePicker : public FilePicker {
+public:
+    explicit FakeFilePicker(QString pathToReturn, QObject *parent = nullptr)
+        : FilePicker(parent), m_path(std::move(pathToReturn)) {}
+
+    void chooseDirectory(const QString &) override {
+        if (!m_path.isEmpty())
+            emit directoryChosen(m_path);
+        else
+            emit canceled();
+    }
+
+private:
+    QString m_path;
+};
+
+bool write(const QString &path, const QByteArray &contents) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
+}
+
+// Writes a valid 16-bit mono 44.1 kHz PCM WAV file with a sine tone.
+bool writeSineWav(const QString &path, double freqHz = 440.0, double durationSec = 0.6) {
+    const int sampleRate = 44100;
+    const int numSamples = static_cast<int>(sampleRate * durationSec);
+    const quint32 dataBytes = static_cast<quint32>(numSamples * 2);
+    const quint32 riffSize = 36 + dataBytes;
+
+    QByteArray out;
+    out.reserve(static_cast<int>(44 + dataBytes));
+    auto appendU16 = [&](quint16 v) { out.append(reinterpret_cast<const char *>(&v), 2); };
+    auto appendU32 = [&](quint32 v) { out.append(reinterpret_cast<const char *>(&v), 4); };
+
+    out.append("RIFF", 4);
+    appendU32(riffSize);
+    out.append("WAVEfmt ", 8);
+    appendU32(16);
+    appendU16(1); // PCM
+    appendU16(1); // Mono
+    appendU32(sampleRate);
+    appendU32(sampleRate * 2);
+    appendU16(2);
+    appendU16(16);
+    out.append("data", 4);
+    appendU32(dataBytes);
+
+    for (int i = 0; i < numSamples; ++i) {
+        const double sample = std::sin(2.0 * 3.14159265358979323846 * freqHz * i / sampleRate);
+        const qint16 pcm = static_cast<qint16>(sample * 24000.0);
+        out.append(reinterpret_cast<const char *>(&pcm), 2);
+    }
+    return write(path, out);
+}
+
+int lines(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll().count('\n') : 0;
+}
+
+QQuickItem *item(QQuickItem *from, const QString &name) {
+    for (auto *child : from->childItems()) {
+        if (child->objectName() == name)
+            return child;
+        if (auto *found = item(child, name))
+            return found;
+    }
+    return nullptr;
+}
+
+QString fakeHyprctl(const QString &directory) {
+    const QString command = directory + "/hyprctl";
+    write(command, "#!/bin/bash\necho >> '" + directory.toUtf8() + "/calls'\ncat '" + directory.toUtf8()
+                       + "/response.json'\n");
+    QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    return command;
+}
+
+QJsonObject readCatalog(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
+}
+
+QStringList placeholders(const QString &text) {
+    static const QRegularExpression placeholder("%L?(?:[1-9][0-9]?|n)");
+    QStringList found;
+    for (auto it = placeholder.globalMatch(text); it.hasNext();)
+        found << it.next().captured();
+    found.sort();
+    return found;
+}
+
+QMap<QString, bool> translatables(const QString &folder, QStringList *problems) {
+    QMap<QString, bool> found;
+    for (const QFileInfo &info : QDir(folder).entryInfoList({"*.qml", "*.js", "*.cpp", "*.h"}, QDir::Files)) {
+        QFile file(info.filePath());
+        if (!file.open(QIODevice::ReadOnly))
+            continue;
+        const QString code = QString::fromUtf8(file.readAll());
+        qsizetype i = 0;
+        auto literal = [&](QString *text) {
+            const QChar quote = code[i++];
+            for (; i < code.size() && code[i] != quote; ++i) {
+                if (code[i] == '\\' && i + 1 < code.size()) {
+                    const QChar escaped = code[++i];
+                    const int digits = escaped == 'u' ? 4 : escaped == 'x' ? 2 : 0;
+                    bool hex = false;
+                    const ushort unit = code.mid(i + 1, digits).toUShort(&hex, 16);
+                    if (digits && hex) {
+                        *text += QChar(unit);
+                        i += digits;
+                    } else {
+                        *text += escaped == 'n' ? QChar('\n') : escaped == 't' ? QChar('\t') : escaped;
+                    }
+                } else {
+                    *text += code[i];
+                }
+            }
+            ++i;
+        };
+        auto skipSpace = [&] {
+            while (i < code.size() && code[i].isSpace())
+                ++i;
+        };
+        while (i < code.size()) {
+            const QChar c = code[i];
+            if (code.mid(i, 2) == "//") {
+                i = code.indexOf('\n', i);
+                if (i < 0)
+                    break;
+            } else if (code.mid(i, 2) == "/*") {
+                i = code.indexOf("*/", i + 2);
+                if (i < 0)
+                    break;
+                i += 2;
+            } else if (c == '"' || c == '\'') {
+                QString skipped;
+                literal(&skipped);
+            } else if (c.isLetter() || c == '_') {
+                const qsizetype start = i;
+                while (i < code.size() && (code[i].isLetterOrNumber() || code[i] == '_'))
+                    ++i;
+                const QString word = code.mid(start, i - start);
+                skipSpace();
+                if ((word != "qsTr" && word != "tr") || i >= code.size() || code[i] != '(')
+                    continue;
+                ++i;
+                skipSpace();
+                if (i >= code.size() || (code[i] != '"' && code[i] != '\'')) {
+                    *problems << info.fileName() + ": not a literal: " + code.mid(start, 40);
+                    continue;
+                }
+                QString text;
+                do {
+                    literal(&text);
+                    skipSpace();
+                } while (i < code.size() && code[i] == '"');
+                int depth = 0, commas = 0;
+                while (i < code.size()) {
+                    const QChar d = code[i];
+                    if (d == '"' || d == '\'') {
+                        QString skipped;
+                        literal(&skipped);
+                        continue;
+                    }
+                    if (d == '(' || d == '[' || d == '{')
+                        ++depth;
+                    else if ((d == ')' || d == ']' || d == '}') && depth-- == 0)
+                        break;
+                    else if (d == ',' && depth == 0)
+                        ++commas;
+                    ++i;
+                }
+                found[text] = found.value(text) || commas >= 2;
+            } else {
+                ++i;
+            }
+        }
+    }
+    return found;
+}
+
+} // namespace
+
+class OmelodyTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase() {
+        QQuickStyle::setStyle("Material");
+        qmlRegisterType<VisualizerItem>("Omelody", 1, 0, "VisualizerView");
+    }
+
+    // --- Scanner & Artwork Cache ---
+
+    void scannerIndexesRealAudioSidecarArtAndReusesCache() {
+        QTemporaryDir musicDir;
+        QTemporaryDir cacheDir;
+
+        const QString wavPath = musicDir.filePath("quiet-intro.wav");
+        QVERIFY(writeSineWav(wavPath, 440.0, 0.2));
+        QFile origFile(wavPath);
+        QVERIFY(origFile.open(QIODevice::ReadOnly));
+        const QByteArray originalBytes = origFile.readAll();
+
+        QImage cover(64, 64, QImage::Format_RGB888);
+        cover.fill(QColor(40, 120, 200));
+        QVERIFY(cover.save(musicDir.filePath("cover.png"), "PNG"));
+
+        ArtworkCache art(cacheDir.path());
+        const ScanOutcome first = LibraryScanner::scanFolder(musicDir.path(), art);
+        QVERIFY(first.ok);
+        QCOMPARE(first.report.discovered, 1);
+        QCOMPARE(first.report.indexed, 1);
+        QCOMPARE(first.tracks.size(), 1);
+        QCOMPARE(first.tracks[0].title, QString("quiet-intro"));
+        QVERIFY(!first.tracks[0].artworkPath.isEmpty());
+        QVERIFY(QFileInfo::exists(first.tracks[0].artworkPath));
+        QCOMPARE(first.tracks[0].artworkAccent, QString("#2878c8"));
+
+        // Source audio file is never modified.
+        QFile afterFile(wavPath);
+        QVERIFY(afterFile.open(QIODevice::ReadOnly));
+        QCOMPARE(afterFile.readAll(), originalBytes);
+
+        // Incremental scan reuses cached track entry when unchanged.
+        QHash<QString, Track> cache;
+        Track cached = first.tracks[0];
+        cached.title = QStringLiteral("Cached Title");
+        cache.insert(cached.path, cached);
+
+        const ScanOutcome second = LibraryScanner::scanFolder(musicDir.path(), art, cache);
+        QVERIFY(second.ok);
+        QCOMPARE(second.tracks.size(), 1);
+        QCOMPARE(second.tracks[0].title, QString("Cached Title"));
+    }
+
+    // --- SQLite Database & Stable Queue IDs ---
+
+    void databasePersistsSourcesAlbumsPlaylistsAndStableQueueIds() {
+        QTemporaryDir dir;
+        Database db;
+        QString err;
+        QVERIFY2(db.open(dir.filePath("omelody.sqlite3"), &err), qPrintable(err));
+
+        auto makeTrack = [](const QString &path, const QString &title, const QString &artist,
+                            const QString &albumArtist, const QString &album, int disc, int num) {
+            Track t;
+            t.path = path;
+            t.title = title;
+            t.artist = artist;
+            t.albumArtist = albumArtist;
+            t.album = album;
+            t.discNumber = disc;
+            t.trackNumber = num;
+            t.durationSeconds = 180;
+            t.fileSize = 1024;
+            t.modifiedAt = 123456;
+            return t;
+        };
+
+        const Track t1 = makeTrack("/music/02.flac", "Second Track", "Aster feat. Guest", "Aster", "Dawn", 1, 2);
+        const Track t2 = makeTrack("/music/01.flac", "First Track", "Aster", "Aster", "Dawn", 1, 1);
+        const Track t3 = makeTrack("/music/03.flac", "Nightfall", "Beryl", "Beryl", "Dusk", 1, 1);
+
+        const LibrarySource s1 = db.reconcileSource("/music/one", {t1, t2, t3}, &err);
+        QVERIFY2(s1.id > 0, qPrintable(err));
+        const LibrarySource s2 = db.reconcileSource("/music/two", {t3}, &err);
+        QVERIFY2(s2.id > 0, qPrintable(err));
+
+        // Album grouping uses album_artist (so feat. guest doesn't shatter the album)
+        // and orders tracks by disc/track number.
+        const QVector<Album> albums = db.albums();
+        QCOMPARE(albums.size(), 2);
+        const QVector<Track> dawnTracks = db.albumTracks("Dawn", "Aster");
+        QCOMPARE(dawnTracks.size(), 2);
+        QCOMPARE(dawnTracks[0].title, QString("First Track"));
+        QCOMPARE(dawnTracks[1].title, QString("Second Track"));
+
+        // Removing source 1 keeps shared track t3 owned by source 2, removes orphans t1 & t2.
+        QVERIFY(db.removeSource(s1.id, &err));
+        QCOMPARE(db.allTracks().size(), 1);
+        QCOMPARE(db.allTracks()[0].title, QString("Nightfall"));
+
+        // Re-add tracks for queue & playlist tests.
+        db.reconcileSource("/music/one", {t1, t2, t3}, &err);
+        const QVector<Track> all = db.allTracks();
+        QCOMPARE(all.size(), 3);
+
+        // Favorites & playlists
+        bool liked = false;
+        QVERIFY(db.toggleFavorite(all[0].id, &liked, &err));
+        QVERIFY(liked);
+        QCOMPARE(db.favoriteTracks().size(), 1);
+
+        const Playlist pl = db.createPlaylist("Road Trip", &err);
+        QVERIFY(pl.id > 0);
+        QVERIFY(db.addToPlaylist(pl.id, all[0].id, &err));
+        QVERIFY(db.addToPlaylist(pl.id, all[1].id, &err));
+        QVERIFY(db.movePlaylistTrack(pl.id, all[1].id, 0, &err));
+        const QVector<Track> plTracks = db.playlistTracks(pl.id);
+        QCOMPARE(plTracks.size(), 2);
+        QCOMPARE(plTracks[0].id, all[1].id);
+
+        // Stable queue item IDs: saveSettings must NEVER regenerate queue_items IDs!
+        QVector<QueueItem> queue = {{0, all[0]}, {0, all[1]}, {0, all[2]}};
+        PlaybackSettings settings;
+        settings.volume = 0.65;
+        settings.shuffle = true;
+        settings.repeatMode = QStringLiteral("all");
+        QVERIFY(db.replaceQueue(queue, settings, &err));
+        const qint64 id0 = queue[0].id;
+        const qint64 id1 = queue[1].id;
+        const qint64 id2 = queue[2].id;
+        QVERIFY(id0 > 0 && id1 > 0 && id2 > 0);
+
+        settings.currentQueueItemId = id1;
+        settings.volume = 0.42;
+        QVERIFY(db.saveSettings(settings, &err));
+
+        const StoredQueue loaded = db.loadQueue();
+        QCOMPARE(loaded.items.size(), 3);
+        QCOMPARE(loaded.items[0].id, id0);
+        QCOMPARE(loaded.items[1].id, id1);
+        QCOMPARE(loaded.items[2].id, id2);
+        QCOMPARE(loaded.settings.currentQueueItemId, id1);
+        QCOMPARE(loaded.settings.volume, 0.42);
+
+        // Move and remove preserve remaining item IDs.
+        QVERIFY(db.moveQueueItem(id2, 0, &err));
+        const StoredQueue moved = db.loadQueue();
+        QCOMPARE(moved.items[0].id, id2);
+        QCOMPARE(moved.items[1].id, id0);
+        QVERIFY(db.removeQueueItem(id0, &err));
+        const StoredQueue afterRemove = db.loadQueue();
+        QCOMPARE(afterRemove.items.size(), 2);
+        QCOMPARE(afterRemove.items[0].id, id2);
+        QCOMPARE(afterRemove.items[1].id, id1);
+    }
+
+    // --- GStreamer Playback & Logarithmic FFT ---
+
+    void audioEngineLogSpectrumSeparatesLowAndHighFrequencies() {
+        constexpr int N = 1024;
+        std::array<float, N> lowTone{};
+        std::array<float, N> highTone{};
+        for (int i = 0; i < N; ++i) {
+            lowTone[i] = static_cast<float>(std::sin(2.0 * 3.14159265358979323846 * 220.0 * i / 44100.0));
+            highTone[i] = static_cast<float>(std::sin(2.0 * 3.14159265358979323846 * 6000.0 * i / 44100.0));
+        }
+
+        std::array<float, AudioAnalysisFrame::kSpectrumBands> lowSpec{};
+        std::array<float, AudioAnalysisFrame::kSpectrumBands> highSpec{};
+        AudioEngine::computeLogSpectrum(lowTone.data(), N, 44100, lowSpec);
+        AudioEngine::computeLogSpectrum(highTone.data(), N, 44100, highSpec);
+
+        const int lowPeak = static_cast<int>(
+            std::distance(lowSpec.begin(), std::max_element(lowSpec.begin(), lowSpec.end())));
+        const int highPeak = static_cast<int>(
+            std::distance(highSpec.begin(), std::max_element(highSpec.begin(), highSpec.end())));
+
+        QVERIFY2(lowPeak >= 15 && lowPeak <= 25, qPrintable(QString("lowPeak=%1").arg(lowPeak)));
+        QVERIFY2(highPeak >= 50 && highPeak <= 58, qPrintable(QString("highPeak=%1").arg(highPeak)));
+        QVERIFY(lowSpec[static_cast<size_t>(lowPeak)] > 0.7f);
+        QVERIFY(highSpec[static_cast<size_t>(highPeak)] > 0.7f);
+    }
+
+    void audioEnginePlaysRealWavAndStreamsPcmToAnalyzer() {
+        QTemporaryDir dir;
+        const QString wav = dir.filePath("tone.wav");
+        QVERIFY(writeSineWav(wav, 440.0, 1.5));
+
+        AudioEngine engine(true /* useFakeSink */);
+        engine.setAnalysisEnabled(true);
+
+        QString err;
+        QVERIFY2(engine.playFile(wav, 1, &err), qPrintable(err));
+        QCOMPARE(engine.status(), AudioEngine::Status::Playing);
+
+        bool gotSignal = false;
+        QTRY_VERIFY_WITH_TIMEOUT((gotSignal = engine.sampleAnalysis().active), 3000);
+        QVERIFY(gotSignal);
+
+        QVERIFY(engine.pause(&err));
+        QCOMPARE(engine.status(), AudioEngine::Status::Paused);
+        QVERIFY(engine.resume(&err));
+        QCOMPARE(engine.status(), AudioEngine::Status::Playing);
+        engine.stop();
+        QCOMPARE(engine.status(), AudioEngine::Status::Stopped);
+    }
+
+    // --- Backend Shuffle & Missing-File Protection ---
+
+    void backendShuffleCompletesCycleAndStopsSafelyOnMissingFiles() {
+        QTemporaryDir dataDir;
+        QTemporaryDir musicDir;
+        QVERIFY(writeSineWav(musicDir.filePath("a.wav"), 330.0, 0.5));
+        QVERIFY(writeSineWav(musicDir.filePath("b.wav"), 440.0, 0.5));
+        QVERIFY(writeSineWav(musicDir.filePath("c.wav"), 550.0, 0.5));
+
+        Backend backend(dataDir.path(), true /* fakeAudio */, false /* noMpris */, new FakeFilePicker({}));
+        backend.scanFolder(musicDir.path());
+        QTRY_COMPARE_WITH_TIMEOUT(backend.totalTrackCount(), 3, 5000);
+
+        backend.setShuffle(true);
+        backend.setRepeatMode("off");
+        backend.playLibraryTrack(backend.tracksModel()->trackIdAt(0));
+        QCOMPARE(backend.playbackStatus(), QString("playing"));
+
+        QSet<qint64> visited;
+        visited.insert(backend.currentQueueItemId());
+        backend.nextTrack();
+        visited.insert(backend.currentQueueItemId());
+        backend.nextTrack();
+        visited.insert(backend.currentQueueItemId());
+        QCOMPARE(visited.size(), 3);
+
+        // Next after visiting all 3 with repeat=off stops cleanly.
+        backend.nextTrack();
+        QCOMPARE(backend.playbackStatus(), QString("stopped"));
+
+        // Now delete every audio file and turn on repeat=all: must NOT infinite-loop!
+        QFile::remove(musicDir.filePath("a.wav"));
+        QFile::remove(musicDir.filePath("b.wav"));
+        QFile::remove(musicDir.filePath("c.wav"));
+        backend.setRepeatMode("all");
+        backend.resumePlayback();
+        QCOMPARE(backend.playbackStatus(), QString("stopped"));
+        QVERIFY(!backend.errorMessage().isEmpty());
+    }
+
+    void artworkFetcherNormalizesKeysConservatively() {
+        QCOMPARE(ArtworkFetcher::normalizedKey("The Rise & Fall"), ArtworkFetcher::normalizedKey("the rise fall"));
+        QVERIFY(ArtworkFetcher::normalizedKey("Discovery") != ArtworkFetcher::normalizedKey("Discovery (Deluxe)"));
+    }
+
+    // --- Theme & Translator (Omarchy Shared Contracts) ---
+
+    void themeFallsBack() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QColor("#FFD60A"));
+        QCOMPARE(theme.accentForeground(), QColor("black"));
+        QVERIFY(!theme.light());
+        QCOMPARE(theme.radius(), 0);
+    }
+
+    void themeReadsThePalette() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "mode = \"light\"\n"
+                                                         "theme_type = \"dark\"\n"
+                                                         "accent = \"#112233\"\n"
+                                                         "bg = #fafafa # paper\n"
+                                                         "foreground = '#202020'\n"
+                                                         "color1 = \"#aa0000\"\n"));
+
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QColor("#112233"));
+        QCOMPARE(theme.accentForeground(), QColor("white"));
+        QCOMPARE(theme.background(), QColor("#fafafa"));
+        QCOMPARE(theme.foreground(), QColor("#202020"));
+        QCOMPARE(theme.colors().value("red").value<QColor>(), QColor("#aa0000"));
+        QVERIFY(theme.light());
+    }
+
+    void themeAsksHyprlandAgainOnlyWhenItReloads() {
+        QTemporaryDir dir, hypr;
+        const QString command = fakeHyprctl(hypr.path());
+        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":4}"));
+        QLocalServer events;
+        QVERIFY(events.listen(hypr.filePath("events.sock")));
+
+        Theme theme(dir.path(), nullptr, command, events.fullServerName());
+        QTRY_VERIFY(events.hasPendingConnections());
+        QLocalSocket *hyprland = events.nextPendingConnection();
+        QTRY_COMPARE(lines(hypr.filePath("calls")), 2);
+        QTRY_COMPARE(theme.radius(), 4);
+
+        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":10}"));
+        QTest::qWait(300);
+        QCOMPARE(lines(hypr.filePath("calls")), 2);
+        hyprland->write("activewindow>>kitty,~\nconfigrel");
+        hyprland->flush();
+        QTest::qWait(100);
+        QCOMPARE(lines(hypr.filePath("calls")), 2);
+        hyprland->write("oaded>>\n");
+        QTRY_COMPARE(theme.radius(), 10);
+        QCOMPARE(lines(hypr.filePath("calls")), 3);
+    }
+
+    void themeReachesHyprlandOnceItListens() {
+        QTemporaryDir dir, hypr;
+        const QString command = fakeHyprctl(hypr.path());
+        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":4}"));
+        Theme theme(dir.path(), nullptr, command, hypr.filePath("events.sock"));
+        QTRY_COMPARE(theme.radius(), 4);
+
+        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":8}"));
+        QLocalServer events;
+        QVERIFY(events.listen(hypr.filePath("events.sock")));
+        QTRY_VERIFY_WITH_TIMEOUT(events.hasPendingConnections(), 5000);
+        QTRY_COMPARE(theme.radius(), 8);
+    }
+
+    void translatorFallsBackToEnglish() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.language(), QString("en"));
+        QVERIFY(translator.translate("Main", "Save").isNull());
+    }
+
+    void translatorFollowsTheLanguageFile() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.path() + "/language", "pt-BR\n"));
+        QVERIFY(write(dir.path() + "/pt.json", R"({"Save": "Guardar", "Open": "Abrir"})"));
+        QVERIFY(write(dir.path() + "/pt-BR.json", R"({"Save": "Salvar"})"));
+
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.language(), QString("pt-BR"));
+        QCOMPARE(translator.translate("Main", "Save"), QString("Salvar"));
+        QCOMPARE(translator.translate("Main", "Open"), QString("Abrir"));
+        QVERIFY(translator.translate("Main", "Quit").isNull());
+    }
+
+    void translatorSeesAFirstPick() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.path() + "/da.json", R"({"Save": "Gem"})"));
+        Translator translator(dir.path() + "/omarchy/language", dir.path());
+        QVERIFY(QDir(dir.path()).mkpath("omarchy"));
+        QVERIFY(write(dir.path() + "/omarchy/language", "da\n"));
+        QTRY_COMPARE(translator.translate("Main", "Save"), QString("Gem"));
+    }
+
+    void translatorPicksPluralForms() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.path() + "/language", "ru\n"));
+        QVERIFY(write(dir.path() + "/en.json", R"({"%n clips": {"one": "%n clip", "other": "%n clips"},
+                                                   "%n files": {"one": "%n file", "other": "%n files"}})"));
+        QVERIFY(write(dir.path() + "/ru.json",
+                      R"({"%n clips": {"one": "%n клип", "few": "%n клипа", "many": "%n клипов", "other": "%n клипа"}})"));
+
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.translate("Main", "%n clips", nullptr, 21), QString("%n клип"));
+        QCOMPARE(translator.translate("Main", "%n clips", nullptr, 22), QString("%n клипа"));
+        QCOMPARE(translator.translate("Main", "%n clips", nullptr, 25), QString("%n клипов"));
+        QCOMPARE(translator.translate("Main", "%n files", nullptr, 21), QString("%n files"));
+    }
+
+    void englishCatalogListsEveryString() {
+        const QString sources = QFileInfo(QFINDTESTDATA("../src/Main.qml")).absolutePath();
+        QStringList problems;
+        const QMap<QString, bool> used = translatables(sources, &problems);
+        const QJsonObject english = readCatalog(sources + "/i18n/en.json");
+        for (auto it = used.begin(); it != used.end(); ++it) {
+            const QJsonValue value = english.value(it.key());
+            if (value.isUndefined())
+                problems << "missing from en.json: " + it.key();
+            else if (it.value() && (value.toObject().keys() != QStringList{"one", "other"}
+                                    || value.toObject().value("other").toString() != it.key()))
+                problems << "counted, so needs its one and other forms: " + it.key();
+            else if (!it.value() && value.toString() != it.key())
+                problems << "should be itself: " + it.key();
+        }
+        for (const QString &key : english.keys())
+            if (!used.contains(key))
+                problems << "in en.json but no source translates it: " + key;
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+    }
+
+    void catalogsMatchTheEnglishOne() {
+        const QString folder = QFileInfo(QFINDTESTDATA("../src/i18n/en.json")).absolutePath();
+        const QJsonObject english = readCatalog(folder + "/en.json");
+        QStringList problems;
+        for (const QFileInfo &file : QDir(folder).entryInfoList({"*.json"}, QDir::Files)) {
+            const QString code = file.completeBaseName();
+            const QJsonObject catalog = readCatalog(file.filePath());
+            if (catalog.isEmpty())
+                problems << code + ": not a JSON object, or empty";
+            QSet<QString> categories{"other", Translator::pluralCategory(code, 1000000)};
+            for (long long n = 0; n <= 1000; ++n)
+                categories << Translator::pluralCategory(code, n);
+            for (auto it = catalog.begin(); it != catalog.end(); ++it) {
+                const QString where = code + ": " + it.key() + ": ";
+                const QJsonValue source = english.value(it.key());
+                if (source.isUndefined()) {
+                    problems << where + "not in en.json";
+                } else if (source.isString()) {
+                    if (!it.value().isString() || it.value().toString().isEmpty())
+                        problems << where + "needs a translation";
+                    else if (placeholders(it.value().toString()) != placeholders(it.key()))
+                        problems << where + "has other placeholders than the English";
+                } else {
+                    const QJsonObject forms = it.value().toObject();
+                    const QStringList wanted = placeholders(source.toObject().value("other").toString());
+                    for (const QString &category : categories)
+                        if (forms.value(category).toString().isEmpty())
+                            problems << where + "needs its " + category + " form";
+                    for (auto form = forms.begin(); form != forms.end(); ++form) {
+                        const QStringList has = placeholders(form.value().toString());
+                        QStringList needed = wanted;
+                        if (form.key() != "other")
+                            needed.removeIf([&](const QString &p) { return p.endsWith('n') && !has.contains(p); });
+                        if (has != needed)
+                            problems << where + form.key() + " has other placeholders than the English";
+                    }
+                }
+            }
+        }
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+    }
+
+    // --- Real Window UI Test ---
+
+    void windowLoadsScansPlaysAndAnswersTheKeyboard() {
+        QTemporaryDir dir;
+        QTemporaryDir musicDir;
+        QVERIFY(writeSineWav(musicDir.filePath("sunrise.wav"), 440.0, 1.0));
+
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.path() + "/data", true /* fakeAudio */, false /* noMpris */,
+                        new FakeFilePicker(musicDir.path()));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        // Trigger folder pick via injected FakeFilePicker and wait for background scan.
+        backend.chooseFolder();
+        QTRY_COMPARE_WITH_TIMEOUT(backend.totalTrackCount(), 1, 5000);
+
+        // Press Space to play the indexed track and verify now playing title updates.
+        auto *nowPlaying = item(window->contentItem(), "nowPlayingTitle");
+        QVERIFY(nowPlaying);
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_COMPARE(backend.playbackStatus(), QString("playing"));
+        QCOMPARE(nowPlaying->property("text").toString(), QString("sunrise"));
+
+        // Switch views with number keys: 6 = Visualizer, 7 = Settings, 1 = All songs.
+        auto *heading = item(window->contentItem(), "viewHeading");
+        QVERIFY(heading);
+        QTest::keyClick(window, Qt::Key_6);
+        QCOMPARE(heading->property("text").toString(), QString("Visualizer"));
+        QTest::keyClick(window, Qt::Key_7);
+        QCOMPARE(heading->property("text").toString(), QString("Settings"));
+        QTest::keyClick(window, Qt::Key_1);
+        QCOMPARE(heading->property("text").toString(), QString("All songs"));
+
+        // Toggle queue side pane with U.
+        auto *queuePane = item(window->contentItem(), "queuePane");
+        QVERIFY(queuePane);
+        QVERIFY(!queuePane->isVisible());
+        QTest::keyClick(window, Qt::Key_U);
+        QTRY_VERIFY(queuePane->isVisible());
+        QTest::keyClick(window, Qt::Key_U);
+        QTRY_VERIFY(!queuePane->isVisible());
+
+        // Shortcuts help popup opens on ? and closes on Escape.
+        auto *help = window->findChild<QObject *>("help");
+        QVERIFY(help);
+        QTest::keyClick(window, '?');
+        QTRY_VERIFY(help->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!help->property("visible").toBool());
+
+        backend.stopPlayback();
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+};
+
+QTEST_MAIN(OmelodyTests)
+#include "omelody_tests.moc"

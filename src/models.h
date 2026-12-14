@@ -1,0 +1,276 @@
+#pragma once
+
+#include <QAbstractListModel>
+#include <QSet>
+#include <QString>
+#include <QStringList>
+#include <QUrl>
+#include <QVector>
+
+struct Track {
+    qint64 id = 0;
+    QString path;
+    QString title;
+    QString artist;
+    QString albumArtist;
+    QString album;
+    int trackNumber = 0;
+    int discNumber = 0;
+    int durationSeconds = -1;
+    qint64 fileSize = 0;
+    qint64 modifiedAt = 0;
+    QString artworkPath;
+    QString artworkAccent;
+};
+
+struct Album {
+    QString title;
+    QString artist;
+    int trackCount = 0;
+    int totalDurationSeconds = 0;
+    QString artworkPath;
+    QString artworkAccent;
+};
+
+struct Artist {
+    QString name;
+    int albumCount = 0;
+    int trackCount = 0;
+};
+
+struct LibrarySource {
+    qint64 id = 0;
+    QString path;
+    int trackCount = 0;
+    qint64 lastScanAt = 0;
+};
+
+struct Playlist {
+    qint64 id = 0;
+    QString name;
+    int trackCount = 0;
+};
+
+struct QueueItem {
+    qint64 id = 0;
+    Track track;
+};
+
+struct PlaybackSettings {
+    qint64 currentQueueItemId = 0;
+    double volume = 1.0;
+    bool muted = false;
+    bool shuffle = false;
+    QString repeatMode = QStringLiteral("off");
+};
+
+struct StoredQueue {
+    QVector<QueueItem> items;
+    PlaybackSettings settings;
+};
+
+struct SearchResults {
+    QVector<Track> tracks;
+    QVector<Album> albums;
+    QVector<Artist> artists;
+};
+
+struct ScanReport {
+    QString root;
+    int discovered = 0;
+    int indexed = 0;
+    int skipped = 0;
+    QStringList warnings;
+};
+
+struct ArtworkFetchReport {
+    int considered = 0;
+    int downloaded = 0;
+    int unavailable = 0;
+    int failed = 0;
+    bool limited = false;
+};
+
+class TrackListModel : public QAbstractListModel {
+    Q_OBJECT
+    Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
+
+public:
+    enum Roles {
+        TrackIdRole = Qt::UserRole + 1,
+        TitleRole,
+        ArtistRole,
+        AlbumRole,
+        TrackNumberRole,
+        DiscNumberRole,
+        DurationSecondsRole,
+        ArtworkUrlRole,
+        ArtworkAccentRole,
+        FavoriteRole,
+        PathRole,
+    };
+
+    explicit TrackListModel(QObject *parent = nullptr);
+
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    void setTracks(QVector<Track> tracks);
+    void setFavoriteIds(const QSet<qint64> &ids);
+    void updateFavorite(qint64 trackId, bool favorite);
+    const QVector<Track> &tracks() const { return m_tracks; }
+    Q_INVOKABLE qint64 trackIdAt(int index) const;
+
+signals:
+    void countChanged();
+
+private:
+    QVector<Track> m_tracks;
+    QSet<qint64> m_favorites;
+};
+
+class AlbumListModel : public QAbstractListModel {
+    Q_OBJECT
+    Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
+
+public:
+    enum Roles {
+        TitleRole = Qt::UserRole + 1,
+        ArtistRole,
+        TrackCountRole,
+        TotalDurationSecondsRole,
+        ArtworkUrlRole,
+        ArtworkAccentRole,
+    };
+
+    explicit AlbumListModel(QObject *parent = nullptr);
+
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    void setAlbums(QVector<Album> albums);
+    const QVector<Album> &albums() const { return m_albums; }
+
+signals:
+    void countChanged();
+
+private:
+    QVector<Album> m_albums;
+};
+
+class ArtistListModel : public QAbstractListModel {
+    Q_OBJECT
+    Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
+
+public:
+    enum Roles {
+        NameRole = Qt::UserRole + 1,
+        AlbumCountRole,
+        TrackCountRole,
+    };
+
+    explicit ArtistListModel(QObject *parent = nullptr);
+
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    void setArtists(QVector<Artist> artists);
+    const QVector<Artist> &artists() const { return m_artists; }
+
+signals:
+    void countChanged();
+
+private:
+    QVector<Artist> m_artists;
+};
+
+class QueueListModel : public QAbstractListModel {
+    Q_OBJECT
+    Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
+
+public:
+    enum Roles {
+        QueueItemIdRole = Qt::UserRole + 1,
+        TrackIdRole,
+        TitleRole,
+        ArtistRole,
+        AlbumRole,
+        DurationSecondsRole,
+        ArtworkUrlRole,
+        ArtworkAccentRole,
+    };
+
+    explicit QueueListModel(QObject *parent = nullptr);
+
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    void setItems(QVector<QueueItem> items);
+    const QVector<QueueItem> &items() const { return m_items; }
+
+signals:
+    void countChanged();
+
+private:
+    QVector<QueueItem> m_items;
+};
+
+class PlaylistListModel : public QAbstractListModel {
+    Q_OBJECT
+    Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
+
+public:
+    enum Roles {
+        PlaylistIdRole = Qt::UserRole + 1,
+        NameRole,
+        TrackCountRole,
+    };
+
+    explicit PlaylistListModel(QObject *parent = nullptr);
+
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    void setPlaylists(QVector<Playlist> playlists);
+    const QVector<Playlist> &playlists() const { return m_playlists; }
+
+signals:
+    void countChanged();
+
+private:
+    QVector<Playlist> m_playlists;
+};
+
+class SourceListModel : public QAbstractListModel {
+    Q_OBJECT
+    Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
+
+public:
+    enum Roles {
+        SourceIdRole = Qt::UserRole + 1,
+        NameRole,
+        PathRole,
+        TrackCountRole,
+        LastScanAtRole,
+    };
+
+    explicit SourceListModel(QObject *parent = nullptr);
+
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    void setSources(QVector<LibrarySource> sources);
+    const QVector<LibrarySource> &sources() const { return m_sources; }
+
+signals:
+    void countChanged();
+
+private:
+    QVector<LibrarySource> m_sources;
+};
