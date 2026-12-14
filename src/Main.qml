@@ -1852,10 +1852,11 @@ ApplicationWindow {
                                                     { id: 3, label: qsTr("Bloom") },
                                                     { id: 4, label: qsTr("Nebula") },
                                                     { id: 5, label: qsTr("Tunnel") },
-                                                    { id: 6, label: qsTr("Matrix") },
-                                                    { id: 7, label: qsTr("Flames") },
-                                                    { id: 8, label: qsTr("Wormhole") },
-                                                    { id: 9, label: qsTr("Waves") }
+                                                    { id: 6, label: qsTr("Bricks") },
+                                                    { id: 7, label: qsTr("Nova") },
+                                                    { id: 8, label: qsTr("TubeAmp") },
+                                                    { id: 9, label: qsTr("Nightrider") },
+                                                    { id: 10, label: qsTr("LED Burst") }
                                                 ]
                                                 delegate: Button {
                                                     id: modeBtn

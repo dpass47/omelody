@@ -5,6 +5,7 @@
 #include <QQuickPaintedItem>
 #include <QTimer>
 
+#include <array>
 #include <deque>
 
 #include "audioengine.h"
@@ -116,22 +117,19 @@ signals:
 private:
     void syncActiveState();
     void tick();
+    void computeTenBands(std::array<qreal, 10> &outBands) const;
     QColor samplePalette(qreal t, qreal energy = 0.0) const;
-    void paintSpectrumBars(QPainter *p, const QRectF &rect, bool withScope);
-    void paintOscilloscope(QPainter *p, const QRectF &rect, bool fullHeight);
-    void paintRadialBloom(QPainter *p, const QRectF &rect);
-    void paintTteMatrix(QPainter *p, const QRectF &rect);
-    void paintCliampFlames(QPainter *p, const QRectF &rect);
-    void paintCliampWormhole(QPainter *p, const QRectF &rect);
-    void paintCliampBrailleWaves(QPainter *p, const QRectF &rect);
 
-    struct MatrixDrop {
-        qreal y = 0.0;
-        qreal speed = 1.0;
-        int length = 10;
-        quint32 seed = 1;
-        bool foreground = true;
-    };
+    // 11 Visualizer modes: original 6 (Hybrid, Spectrum, Scope, Bloom, Nebula, Tunnel)
+    // + 5 exact cliamp ports (Bricks, Nova, TubeAmp, Nightrider, LED Burst)
+    void paintSpectrumBars(QPainter *p, const QRectF &rect, bool withScope); // 0: Hybrid, 1: Spectrum
+    void paintOscilloscope(QPainter *p, const QRectF &rect, bool fullHeight); // 2: Scope
+    void paintRadialBloom(QPainter *p, const QRectF &rect);                   // 3: Bloom
+    void paintCliampBricks(QPainter *p, const QRectF &rect);                  // 6: Bricks (cliamp)
+    void paintCliampNova(QPainter *p, const QRectF &rect);                    // 7: Nova (nova.lua)
+    void paintCliampTubeAmp(QPainter *p, const QRectF &rect);                 // 8: TubeAmp (tubeamp.lua)
+    void paintCliampNightrider(QPainter *p, const QRectF &rect);              // 9: Nightrider (nightrider.lua)
+    void paintCliampLedBurst(QPainter *p, const QRectF &rect);                // 10: LED Burst (led-burst.lua)
 
     static constexpr size_t kHistoryFrames = 14;
 
@@ -155,12 +153,24 @@ private:
     int m_frameCount = 0;
     qreal m_shaderTime = 0.0;
     qreal m_bloomAngle = 0.0;
-    qreal m_prevBass = 0.0;
-    qreal m_prevTreble = 0.0;
-    QVector<MatrixDrop> m_matrixDrops;
-    QVector<float> m_fireHeat;
-    int m_fireCols = 0;
-    int m_fireRows = 0;
+
+    // Nova (nova.lua) per-band phosphor & transient kick flare state
+    std::array<qreal, 10> m_novaSmoothed{};
+    std::array<qreal, 10> m_novaEffective{};
+    std::array<qreal, 10> m_novaBloom{};
+    std::array<qreal, 10> m_novaBleed{};
+    std::array<qreal, 2> m_novaHeat{};
+    std::array<qreal, 2> m_novaBassBase{};
+
+    // TubeAmp (tubeamp.lua) & LED Burst (led-burst.lua) 10-band smooth/peak state
+    std::array<qreal, 10> m_tenSmoothed{};
+    std::array<qreal, 10> m_tenPeaks{};
+    std::array<int, 10> m_tenPeakAge{};
+
+    // Nightrider (nightrider.lua) idle sweep state
+    int m_silentFrames = 0;
+    qreal m_nightriderPhase = 0.0;
+
     QTimer m_timer;
     AudioAnalysisFrame m_frame;
     std::deque<std::array<float, AudioAnalysisFrame::kWaveformPoints>> m_history;
