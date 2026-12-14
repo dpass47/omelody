@@ -978,8 +978,8 @@ ApplicationWindow {
                                                     implicitHeight: 34
                                                     topInset: 0
                                                     bottomInset: 0
-                                                    leftPadding: 14
-                                                    rightPadding: 14
+                                                    leftPadding: 10
+                                                    rightPadding: 10
                                                     Material.roundedScale: theme.radius
                                                     onClicked: backend.setSmartFilter(modelData.id)
                                                     contentItem: Label {
@@ -1853,8 +1853,9 @@ ApplicationWindow {
                                                     { id: 4, label: qsTr("Nebula") },
                                                     { id: 5, label: qsTr("Tunnel") },
                                                     { id: 6, label: qsTr("Matrix") },
-                                                    { id: 7, label: qsTr("Beams") },
-                                                    { id: 8, label: qsTr("Waves") }
+                                                    { id: 7, label: qsTr("Flames") },
+                                                    { id: 8, label: qsTr("Wormhole") },
+                                                    { id: 9, label: qsTr("Waves") }
                                                 ]
                                                 delegate: Button {
                                                     id: modeBtn
@@ -1865,8 +1866,8 @@ ApplicationWindow {
                                                     implicitHeight: 34
                                                     topInset: 0
                                                     bottomInset: 0
-                                                    leftPadding: 14
-                                                    rightPadding: 14
+                                                    leftPadding: 10
+                                                    rightPadding: 10
                                                     Material.roundedScale: theme.radius
                                                     onClicked: backend.setVisualizerMode(modelData.id)
                                                     contentItem: Label {
@@ -2030,10 +2031,10 @@ ApplicationWindow {
                                                 }
                                             }
 
-                                            // Row 2: Style + Sensitivity + Feature toggles
+                                            // Row 2: Style + Sensitivity + Feature toggles (wraps cleanly at any width)
                                             RowLayout {
                                                 Layout.fillWidth: true
-                                                spacing: 12
+                                                spacing: 10
 
                                                 Label {
                                                     Layout.preferredWidth: 74
@@ -2043,8 +2044,10 @@ ApplicationWindow {
                                                     color: win.mutedColor
                                                 }
 
-                                                RowLayout {
-                                                    spacing: 5
+                                                Flow {
+                                                    Layout.fillWidth: true
+                                                    spacing: 8
+
                                                     Repeater {
                                                         model: [
                                                             { id: "bars", label: qsTr("Smooth") },
@@ -2075,67 +2078,80 @@ ApplicationWindow {
                                                             }
                                                         }
                                                     }
-                                                }
 
-                                                Label {
-                                                    text: qsTr("Reactivity")
-                                                    font.pixelSize: 11
-                                                    color: win.mutedColor
-                                                    Layout.leftMargin: 6
-                                                }
+                                                    Row {
+                                                        spacing: 6
+                                                        height: 28
 
-                                                SleekSlider {
-                                                    id: vizSensSlider
-                                                    Layout.preferredWidth: 110
-                                                    accentColor: win.appAccent
-                                                    trackColor: Qt.alpha(win.appForeground, 0.16)
-                                                    from: 0.4
-                                                    to: 2.2
-                                                    stepSize: 0.1
-                                                    focusPolicy: Qt.NoFocus
-                                                    value: pressed ? value : backend.visualizerSensitivity
-                                                    onMoved: backend.setVisualizerSensitivity(value)
-                                                }
+                                                        Label {
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            text: qsTr("Reactivity")
+                                                            font.pixelSize: 11
+                                                            color: win.mutedColor
+                                                        }
 
-                                                Label {
-                                                    Layout.preferredWidth: 34
-                                                    text: backend.visualizerSensitivity.toFixed(1) + "×"
-                                                    font.pixelSize: 11
-                                                    color: win.appAccent
-                                                }
+                                                        SleekSlider {
+                                                            id: vizSensSlider
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            width: 96
+                                                            accentColor: win.appAccent
+                                                            trackColor: Qt.alpha(win.appForeground, 0.16)
+                                                            from: 0.4
+                                                            to: 2.2
+                                                            stepSize: 0.1
+                                                            focusPolicy: Qt.NoFocus
+                                                            value: pressed ? value : backend.visualizerSensitivity
+                                                            onMoved: backend.setVisualizerSensitivity(value)
+                                                        }
 
-                                                Item { Layout.fillWidth: true }
+                                                        Label {
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            width: 30
+                                                            text: backend.visualizerSensitivity.toFixed(1) + "×"
+                                                            font.pixelSize: 11
+                                                            color: win.appAccent
+                                                        }
+                                                    }
 
-                                                CheckBox {
-                                                    text: qsTr("Peaks")
-                                                    checked: backend.visualizerPeakCaps
-                                                    focusPolicy: Qt.NoFocus
-                                                    font.pixelSize: 11
-                                                    onToggled: backend.setVisualizerPeakCaps(checked)
-                                                }
+                                                    CheckBox {
+                                                        height: 28
+                                                        padding: 2
+                                                        text: qsTr("Peaks")
+                                                        checked: backend.visualizerPeakCaps
+                                                        focusPolicy: Qt.NoFocus
+                                                        font.pixelSize: 11
+                                                        onToggled: backend.setVisualizerPeakCaps(checked)
+                                                    }
 
-                                                CheckBox {
-                                                    text: qsTr("Spin")
-                                                    checked: backend.visualizerBloomSpin
-                                                    focusPolicy: Qt.NoFocus
-                                                    font.pixelSize: 11
-                                                    onToggled: backend.setVisualizerBloomSpin(checked)
-                                                }
+                                                    CheckBox {
+                                                        height: 28
+                                                        padding: 2
+                                                        text: qsTr("Spin")
+                                                        checked: backend.visualizerBloomSpin
+                                                        focusPolicy: Qt.NoFocus
+                                                        font.pixelSize: 11
+                                                        onToggled: backend.setVisualizerBloomSpin(checked)
+                                                    }
 
-                                                CheckBox {
-                                                    text: qsTr("Stage glow")
-                                                    checked: backend.visualizerShowGrid
-                                                    focusPolicy: Qt.NoFocus
-                                                    font.pixelSize: 11
-                                                    onToggled: backend.setVisualizerShowGrid(checked)
-                                                }
+                                                    CheckBox {
+                                                        height: 28
+                                                        padding: 2
+                                                        text: qsTr("Stage glow")
+                                                        checked: backend.visualizerShowGrid
+                                                        focusPolicy: Qt.NoFocus
+                                                        font.pixelSize: 11
+                                                        onToggled: backend.setVisualizerShowGrid(checked)
+                                                    }
 
-                                                CheckBox {
-                                                    text: qsTr("Lyrics")
-                                                    checked: backend.visualizerLyricsOverlay
-                                                    focusPolicy: Qt.NoFocus
-                                                    font.pixelSize: 11
-                                                    onToggled: backend.setVisualizerLyricsOverlay(checked)
+                                                    CheckBox {
+                                                        height: 28
+                                                        padding: 2
+                                                        text: qsTr("Lyrics")
+                                                        checked: backend.visualizerLyricsOverlay
+                                                        focusPolicy: Qt.NoFocus
+                                                        font.pixelSize: 11
+                                                        onToggled: backend.setVisualizerLyricsOverlay(checked)
+                                                    }
                                                 }
                                             }
                                         }

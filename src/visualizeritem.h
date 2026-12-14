@@ -121,22 +121,16 @@ private:
     void paintOscilloscope(QPainter *p, const QRectF &rect, bool fullHeight);
     void paintRadialBloom(QPainter *p, const QRectF &rect);
     void paintTteMatrix(QPainter *p, const QRectF &rect);
-    void paintTteBeams(QPainter *p, const QRectF &rect);
-    void paintTteWaves(QPainter *p, const QRectF &rect);
+    void paintCliampFlames(QPainter *p, const QRectF &rect);
+    void paintCliampWormhole(QPainter *p, const QRectF &rect);
+    void paintCliampBrailleWaves(QPainter *p, const QRectF &rect);
 
     struct MatrixDrop {
         qreal y = 0.0;
         qreal speed = 1.0;
         int length = 10;
         quint32 seed = 1;
-    };
-    struct BeamPulse {
-        bool horizontal = true;
-        qreal pos = 0.0;      // 0..1 across axis
-        qreal progress = 0.0; // 0..1 travel across screen
-        qreal speed = 1.0;
-        qreal intensity = 1.0;
-        qreal hueT = 0.5;
+        bool foreground = true;
     };
 
     static constexpr size_t kHistoryFrames = 14;
@@ -164,7 +158,9 @@ private:
     qreal m_prevBass = 0.0;
     qreal m_prevTreble = 0.0;
     QVector<MatrixDrop> m_matrixDrops;
-    QVector<BeamPulse> m_beams;
+    QVector<float> m_fireHeat;
+    int m_fireCols = 0;
+    int m_fireRows = 0;
     QTimer m_timer;
     AudioAnalysisFrame m_frame;
     std::deque<std::array<float, AudioAnalysisFrame::kWaveformPoints>> m_history;

@@ -41,11 +41,60 @@ QChar matrixGlyph(quint32 seed) {
     return kGlyphs.at(static_cast<int>(fastHash(seed) % static_cast<quint32>(kGlyphs.size())));
 }
 
-QChar waveGlyph(qreal level) {
-    static const QString kRamp = QStringLiteral(" ·:-=+*#%@░▒▓█");
-    const int idx = qBound(0, static_cast<int>(level * (kRamp.size() - 1)), static_cast<int>(kRamp.size()) - 1);
-    return kRamp.at(idx);
-}
+// High-resolution 2x4 Unicode Braille canvas (each character cell holds 8 sub-pixels).
+// Standard Braille dot bit mapping:
+//   (0,0)=0x01  (1,0)=0x08
+//   (0,1)=0x02  (1,1)=0x10
+//   (0,2)=0x04  (1,2)=0x20
+//   (0,3)=0x40  (1,3)=0x80
+struct BrailleCanvas {
+    int cols = 0;
+    int rows = 0;
+    int pxW = 0;
+    int pxH = 0;
+    QVector<quint8> masks;
+    QVector<float> heat;
+    QVector<float> hue;
+
+    void resize(int c, int r) {
+        cols = qMax(1, c);
+        rows = qMax(1, r);
+        pxW = cols * 2;
+        pxH = rows * 4;
+        const int n = cols * rows;
+        masks.fill(0, n);
+        heat.fill(0.0f, n);
+        hue.fill(0.5f, n);
+    }
+
+    void setPixel(int x, int y, float intensity, float hueT) {
+        if (x < 0 || x >= pxW || y < 0 || y >= pxH)
+            return;
+        static constexpr quint8 kDotBit[2][4] = {
+            {0x01, 0x02, 0x04, 0x40},
+            {0x08, 0x10, 0x20, 0x80},
+        };
+        const int cx = x >> 1;
+        const int cy = y >> 2;
+        const int idx = cy * cols + cx;
+        masks[idx] |= kDotBit[x & 1][y & 3];
+        if (intensity > heat[idx]) {
+            heat[idx] = intensity;
+            hue[idx] = hueT;
+        }
+    }
+
+    void drawLine(qreal x0, qreal y0, qreal x1, qreal y1, float intensity, float hueT) {
+        const qreal dx = x1 - x0;
+        const qreal dy = y1 - y0;
+        const int steps = qMax(1, static_cast<int>(std::ceil(qMax(std::abs(dx), std::abs(dy)))));
+        for (int i = 0; i <= steps; ++i) {
+            const qreal u = static_cast<qreal>(i) / static_cast<qreal>(steps);
+            setPixel(static_cast<int>(std::lround(x0 + dx * u)),
+                     static_cast<int>(std::lround(y0 + dy * u)), intensity, hueT);
+        }
+    }
+};
 } // namespace
 
 VisualizerItem::VisualizerItem(QQuickItem *parent) : QQuickPaintedItem(parent) {
@@ -88,7 +137,7 @@ void VisualizerItem::setActive(bool active) {
 }
 
 void VisualizerItem::setMode(int mode) {
-    const int clamped = qBound(0, mode, 8);
+    const int clamped = qBound(0, mode, 9);
     if (m_mode == clamped)
         return;
     m_mode = clamped;
@@ -260,64 +309,65 @@ void VisualizerItem::tick() {
     if (m_bloomSpin && !m_reducedMotion)
         m_bloomAngle += dt * (0.18 + midLevel() * 0.55);
 
-    // Advance TTE Matrix rain drops & Beams pulses when active in those modes.
+    // Advance cliamp-inspired Matrix rain & real-time Flames simulation when active.
     if (m_mode == 6) {
-        constexpr int kDropCols = 64;
-        if (m_matrixDrops.size() != kDropCols) {
-            m_matrixDrops.resize(kDropCols);
-            for (int i = 0; i < kDropCols; ++i) {
+        constexpr int kDropCount = 128; // 2 overlapping parallax streams per 64 FFT bands
+        if (m_matrixDrops.size() != kDropCount) {
+            m_matrixDrops.resize(kDropCount);
+            for (int i = 0; i < kDropCount; ++i) {
                 const quint32 h = fastHash(static_cast<quint32>(i * 7919 + 17));
-                m_matrixDrops[i].y = static_cast<qreal>(h % 100) / 100.0;
-                m_matrixDrops[i].speed = 0.25 + static_cast<qreal>((h >> 8) % 100) / 220.0;
-                m_matrixDrops[i].length = 6 + static_cast<int>((h >> 16) % 12);
+                const bool fg = (i < 64);
+                m_matrixDrops[i].y = static_cast<qreal>(h % 120) / 100.0;
+                m_matrixDrops[i].speed = (fg ? 0.34 : 0.18) + static_cast<qreal>((h >> 8) % 100) / (fg ? 180.0 : 280.0);
+                m_matrixDrops[i].length = (fg ? 9 : 6) + static_cast<int>((h >> 16) % 12);
                 m_matrixDrops[i].seed = h;
+                m_matrixDrops[i].foreground = fg;
             }
         }
         const qreal motionScale = m_reducedMotion ? 0.35 : 1.0;
-        for (int i = 0; i < kDropCols; ++i) {
+        for (int i = 0; i < kDropCount; ++i) {
+            const int bandIdx = i % AudioAnalysisFrame::kSpectrumBands;
             const qreal band =
-                qBound<qreal>(0.0, static_cast<qreal>(m_frame.spectrum[static_cast<size_t>(i)]) * m_sensitivity, 1.3);
-            m_matrixDrops[i].y += dt * (m_matrixDrops[i].speed + band * 1.15) * motionScale;
+                qBound<qreal>(0.0, static_cast<qreal>(m_frame.spectrum[static_cast<size_t>(bandIdx)]) * m_sensitivity, 1.4);
+            m_matrixDrops[i].y += dt * (m_matrixDrops[i].speed + band * (m_matrixDrops[i].foreground ? 1.35 : 0.75)) * motionScale;
             if (m_matrixDrops[i].y > 1.55) {
-                m_matrixDrops[i].y = -0.15 - static_cast<qreal>(fastHash(m_matrixDrops[i].seed + m_frameCount) % 40) / 100.0;
-                m_matrixDrops[i].seed = fastHash(m_matrixDrops[i].seed ^ static_cast<quint32>(m_frameCount + i));
+                m_matrixDrops[i].y = -0.10 - static_cast<qreal>(fastHash(m_matrixDrops[i].seed + m_frameCount) % 35) / 100.0;
+                m_matrixDrops[i].seed = fastHash(m_matrixDrops[i].seed ^ static_cast<quint32>(m_frameCount + i * 31));
             }
         }
-    } else if (m_mode == 7) {
-        const qreal motionScale = m_reducedMotion ? 0.45 : 1.0;
-        const qreal b = bassLevel();
-        const qreal tr = trebleLevel();
-        const bool bassKick = (b > 0.28 && (b - m_prevBass) > 0.05) || (m_beams.size() < 3 && (m_frameCount % 22 == 0));
-        const bool trebleKick = (tr > 0.22 && (tr - m_prevTreble) > 0.04) || (m_beams.size() < 4 && (m_frameCount % 31 == 0));
-        if (bassKick && m_beams.size() < 16) {
-            const quint32 h = fastHash(static_cast<quint32>(m_frameCount * 2654435761u + 3));
-            BeamPulse p;
-            p.horizontal = true;
-            p.pos = 0.08 + static_cast<qreal>(h % 84) / 100.0;
-            p.progress = 0.0;
-            p.speed = 1.05 + b * 1.1;
-            p.intensity = qBound<qreal>(0.55, 0.65 + b * 0.6, 1.3);
-            p.hueT = static_cast<qreal>((h >> 10) % 100) / 100.0;
-            m_beams.append(p);
+    } else if (m_mode == 7 && m_fireCols > 0 && m_fireRows > 0) {
+        // Real-time Doom/cliamp cellular fire propagation fueled by 64-band FFT at the base row.
+        const int cols = m_fireCols;
+        const int rows = m_fireRows;
+        if (m_fireHeat.size() == cols * rows) {
+            const qreal bass = bassLevel();
+            // Seed bottom row from live FFT bands + gentle smoldering floor when idle.
+            for (int c = 0; c < cols; ++c) {
+                const int bandIdx = qBound(0, (c * AudioAnalysisFrame::kSpectrumBands) / cols,
+                                           AudioAnalysisFrame::kSpectrumBands - 1);
+                const float spec = static_cast<float>(
+                    qBound<qreal>(0.0, static_cast<qreal>(m_frame.spectrum[static_cast<size_t>(bandIdx)]) * m_sensitivity, 1.35));
+                const quint32 rnd = fastHash(static_cast<quint32>(m_frameCount * 131 + c * 977));
+                const float flicker = static_cast<float>(rnd % 100) / 280.0f;
+                const float idleBed = 0.56f + 0.20f * static_cast<float>(std::sin(m_shaderTime * 2.8 + c * 0.28));
+                const float fuel = qBound(0.0f, qMax(idleBed, 0.45f + spec * 1.15f + static_cast<float>(bass) * 0.35f) + flicker, 1.35f);
+                m_fireHeat[(rows - 1) * cols + c] = fuel;
+            }
+            // Propagate heat upward with turbulent wind drift and cooling.
+            const float coolBase = m_reducedMotion ? 0.040f : 0.025f;
+            for (int r = 0; r < rows - 1; ++r) {
+                for (int c = 0; c < cols; ++c) {
+                    const quint32 rnd = fastHash(static_cast<quint32>(m_frameCount * 733 + r * 193 + c * 47));
+                    const int drift = static_cast<int>(rnd % 3) - 1;
+                    const int srcC = qBound(0, c + drift, cols - 1);
+                    const int below1 = (r + 1) * cols + srcC;
+                    const int below2 = qMin(rows - 1, r + 2) * cols + c;
+                    const float avg = m_fireHeat[below1] * 0.68f + m_fireHeat[below2] * 0.32f;
+                    const float decay = coolBase + static_cast<float>((rnd >> 6) % 100) / 1900.0f;
+                    m_fireHeat[r * cols + c] = qMax(0.0f, avg - decay);
+                }
+            }
         }
-        if (trebleKick && m_beams.size() < 16) {
-            const quint32 h = fastHash(static_cast<quint32>(m_frameCount * 2246822519u + 11));
-            BeamPulse p;
-            p.horizontal = false;
-            p.pos = 0.06 + static_cast<qreal>(h % 88) / 100.0;
-            p.progress = 0.0;
-            p.speed = 1.2 + tr * 1.2;
-            p.intensity = qBound<qreal>(0.5, 0.6 + tr * 0.6, 1.3);
-            p.hueT = static_cast<qreal>((h >> 12) % 100) / 100.0;
-            m_beams.append(p);
-        }
-        for (int i = m_beams.size() - 1; i >= 0; --i) {
-            m_beams[i].progress += dt * m_beams[i].speed * motionScale;
-            if (m_beams[i].progress > 1.65)
-                m_beams.removeAt(i);
-        }
-        m_prevBass = b;
-        m_prevTreble = tr;
     }
 
     if (m_frame.active) {
@@ -389,10 +439,13 @@ void VisualizerItem::paint(QPainter *painter) {
         paintTteMatrix(painter, inner);
         break;
     case 7:
-        paintTteBeams(painter, inner);
+        paintCliampFlames(painter, inner);
         break;
     case 8:
-        paintTteWaves(painter, inner);
+        paintCliampWormhole(painter, inner);
+        break;
+    case 9:
+        paintCliampBrailleWaves(painter, inner);
         break;
     default:
         paintRadialBloom(painter, inner);
@@ -653,62 +706,85 @@ void VisualizerItem::paintTteMatrix(QPainter *p, const QRectF &rect) {
     mono.setBold(true);
     p->setFont(mono);
 
-    const int cols = qBound(24, static_cast<int>(rect.width() / 16.0), 64);
-    const int rows = qBound(12, static_cast<int>(rect.height() / 20.0), 34);
+    const int cols = qBound(28, static_cast<int>(rect.width() / 15.0), 64);
+    const int rows = qBound(14, static_cast<int>(rect.height() / 19.0), 34);
     const qreal cellW = rect.width() / cols;
     const qreal cellH = rect.height() / rows;
     const bool isGlow = (m_barStyle == QStringLiteral("glow"));
 
-    // Ensure drops are initialized even before first audio tick (e.g. offscreen render / paused).
-    if (m_matrixDrops.size() < 64) {
-        m_matrixDrops.resize(64);
-        for (int i = 0; i < 64; ++i) {
+    // Initialize 2 overlapping parallax streams per 64 FFT bands so the stage stays lush and dense.
+    if (m_matrixDrops.size() < 128) {
+        m_matrixDrops.resize(128);
+        for (int i = 0; i < 128; ++i) {
             const quint32 h = fastHash(static_cast<quint32>(i * 7919 + 17));
-            m_matrixDrops[i].y = static_cast<qreal>(h % 100) / 100.0;
-            m_matrixDrops[i].speed = 0.25 + static_cast<qreal>((h >> 8) % 100) / 220.0;
-            m_matrixDrops[i].length = 6 + static_cast<int>((h >> 16) % 12);
+            const bool fg = (i < 64);
+            m_matrixDrops[i].y = static_cast<qreal>(h % 120) / 100.0;
+            m_matrixDrops[i].speed = (fg ? 0.34 : 0.18) + static_cast<qreal>((h >> 8) % 100) / (fg ? 180.0 : 280.0);
+            m_matrixDrops[i].length = (fg ? 9 : 6) + static_cast<int>((h >> 16) % 12);
             m_matrixDrops[i].seed = h;
+            m_matrixDrops[i].foreground = fg;
         }
     }
 
     const qreal bass = bassLevel();
+    for (int pass = 0; pass < 2; ++pass) {
+        const bool fgPass = (pass == 1);
+        for (int c = 0; c < cols; ++c) {
+            const int bandIdx = qBound(0, (c * AudioAnalysisFrame::kSpectrumBands) / cols,
+                                       AudioAnalysisFrame::kSpectrumBands - 1);
+            const qreal band = qBound<qreal>(0.0, static_cast<qreal>(m_frame.spectrum[static_cast<size_t>(bandIdx)]) * m_sensitivity, 1.0);
+            const MatrixDrop &drop = m_matrixDrops[fgPass ? bandIdx : (64 + bandIdx)];
+            const int headRow = static_cast<int>(drop.y * rows);
+            const int trailLen = drop.length + static_cast<int>(band * (fgPass ? 12.0 : 6.0));
+            const qreal freqT = static_cast<qreal>(c) / static_cast<qreal>(qMax(1, cols - 1));
+            const QColor colBase = samplePalette(freqT, band * 0.45);
+
+            for (int k = 0; k < trailLen; ++k) {
+                const int r = headRow - k;
+                if (r < 0 || r >= rows)
+                    continue;
+                const qreal fade = 1.0 - (static_cast<qreal>(k) / static_cast<qreal>(trailLen));
+                const QRectF cell(rect.left() + c * cellW, rect.top() + r * cellH, cellW, cellH);
+                const QChar ch = matrixGlyph(drop.seed + static_cast<quint32>(r * 131 + (m_frameCount / 4) * (k == 0 ? 7 : 1)));
+
+                if (k == 0 && fgPass) {
+                    QColor headCol = lerpColor(colBase.lighter(155), QColor(Qt::white), 0.55 + qMin<qreal>(0.45, bass * 0.5));
+                    headCol.setAlphaF(0.98);
+                    if (isGlow) {
+                        QColor halo = colBase;
+                        halo.setAlphaF(0.35);
+                        p->fillRect(cell.adjusted(-2, -1, 2, 1), halo);
+                    }
+                    p->setPen(headCol);
+                } else {
+                    QColor trailCol = colBase;
+                    const qreal layerAlpha = fgPass ? (0.72 + band * 0.28) : 0.34;
+                    trailCol.setAlphaF(qBound<qreal>(0.06, fade * fade * layerAlpha, 0.94));
+                    p->setPen(trailCol);
+                }
+                p->drawText(cell, Qt::AlignCenter, QString(ch));
+            }
+        }
+    }
+
+    // Subtle rising FFT digital floor along the bottom row.
     for (int c = 0; c < cols; ++c) {
         const int bandIdx = qBound(0, (c * AudioAnalysisFrame::kSpectrumBands) / cols,
                                    AudioAnalysisFrame::kSpectrumBands - 1);
         const qreal band = qBound<qreal>(0.0, static_cast<qreal>(m_frame.spectrum[static_cast<size_t>(bandIdx)]) * m_sensitivity, 1.0);
-        const MatrixDrop &drop = m_matrixDrops[bandIdx];
-        const int headRow = static_cast<int>(drop.y * rows);
-        const int trailLen = drop.length + static_cast<int>(band * 10.0);
+        const int litRows = static_cast<int>(band * rows * 0.28);
         const qreal freqT = static_cast<qreal>(c) / static_cast<qreal>(qMax(1, cols - 1));
-        const QColor colBase = samplePalette(freqT, band * 0.45);
-
-        for (int k = 0; k < trailLen; ++k) {
-            const int r = headRow - k;
-            if (r < 0 || r >= rows)
-                continue;
-            const qreal fade = 1.0 - (static_cast<qreal>(k) / static_cast<qreal>(trailLen));
+        for (int b = 0; b < litRows; ++b) {
+            const int r = rows - 1 - b;
             const QRectF cell(rect.left() + c * cellW, rect.top() + r * cellH, cellW, cellH);
-            const QChar ch = matrixGlyph(drop.seed + static_cast<quint32>(r * 131 + (m_frameCount / 4) * (k == 0 ? 7 : 1)));
-
-            if (k == 0) {
-                QColor headCol = lerpColor(colBase.lighter(155), QColor(Qt::white), 0.55 + qMin<qreal>(0.45, bass * 0.5));
-                headCol.setAlphaF(0.95);
-                if (isGlow) {
-                    QColor halo = colBase;
-                    halo.setAlphaF(0.35);
-                    p->fillRect(cell.adjusted(-2, -1, 2, 1), halo);
-                }
-                p->setPen(headCol);
-            } else {
-                QColor trailCol = colBase;
-                trailCol.setAlphaF(qBound<qreal>(0.08, fade * fade * (0.65 + band * 0.35), 0.92));
-                p->setPen(trailCol);
-            }
-            p->drawText(cell, Qt::AlignCenter, QString(ch));
+            QColor col = samplePalette(freqT, 0.6);
+            col.setAlphaF(0.28 + 0.5 * (1.0 - static_cast<qreal>(b) / qMax(1, litRows)));
+            p->setPen(col);
+            p->drawText(cell, Qt::AlignCenter, b == litRows - 1 ? QStringLiteral("▓") : QStringLiteral("▒"));
         }
     }
 
-    // Signature TTE decrypted track banner floating in center (yields to live lyrics overlay when active).
+    // Floating decrypted track plate (yields cleanly when synced lyrics overlay is active).
     const QString headline = m_trackTitle.isEmpty() ? QStringLiteral("OMELODY") : m_trackTitle.toUpper();
     const QString subline = m_trackArtist;
     if (!m_hideCenterBanner && !headline.isEmpty()) {
@@ -752,209 +828,261 @@ void VisualizerItem::paintTteMatrix(QPainter *p, const QRectF &rect) {
     }
 }
 
-void VisualizerItem::paintTteBeams(QPainter *p, const QRectF &rect) {
+void VisualizerItem::paintCliampFlames(QPainter *p, const QRectF &rect) {
     QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     mono.setPixelSize(14);
     mono.setBold(true);
     p->setFont(mono);
 
-    const int cols = qBound(28, static_cast<int>(rect.width() / 15.0), 70);
-    const int rows = qBound(14, static_cast<int>(rect.height() / 20.0), 32);
+    const int cols = qBound(32, static_cast<int>(rect.width() / 13.0), 76);
+    const int rows = qBound(16, static_cast<int>(rect.height() / 17.0), 34);
     const qreal cellW = rect.width() / cols;
     const qreal cellH = rect.height() / rows;
     const bool isGlow = (m_barStyle == QStringLiteral("glow"));
+    const bool isMirror = (m_barStyle == QStringLiteral("mirror"));
 
-    // Always maintain active criss-crossing beams so the stage stays vivid & unmistakably TTE Beams.
-    QVector<BeamPulse> activeBeams = m_beams;
-    if (activeBeams.size() < 4) {
-        const qreal phase = std::fmod(m_shaderTime * 0.42, 1.4);
-        activeBeams.append({true, 0.28, std::fmod(phase + 0.15, 1.4), 1.0, 1.0, 0.18});
-        activeBeams.append({true, 0.50, std::fmod(phase + 0.55, 1.4), 1.0, 1.15, 0.50});
-        activeBeams.append({true, 0.72, std::fmod(phase + 0.92, 1.4), 1.0, 0.95, 0.82});
-        activeBeams.append({false, 0.24, std::fmod(phase + 0.35, 1.4), 1.0, 0.95, 0.32});
-        activeBeams.append({false, 0.52, std::fmod(phase + 0.78, 1.4), 1.0, 1.10, 0.65});
-        activeBeams.append({false, 0.78, std::fmod(phase + 1.10, 1.4), 1.0, 0.95, 0.90});
+    if (m_fireCols != cols || m_fireRows != rows || m_fireHeat.size() != cols * rows) {
+        m_fireCols = cols;
+        m_fireRows = rows;
+        m_fireHeat.fill(0.0f, cols * rows);
+        // Pre-warm a realistic ember bed so Flames looks immediately alive even on frame 0.
+        for (int r = rows - 1; r >= 0; --r) {
+            const float heightFrac = static_cast<float>(rows - 1 - r) / static_cast<float>(qMax(1, rows - 1));
+            for (int c = 0; c < cols; ++c) {
+                const float wave = 0.5f + 0.5f * static_cast<float>(std::sin(c * 0.35 + r * 0.22));
+                const float ember = qMax(0.0f, (0.72f + wave * 0.28f) - heightFrac * 1.45f);
+                m_fireHeat[r * cols + c] = ember;
+            }
+        }
     }
 
-    // Center text lines embedded directly into the character grid (yields to live lyrics overlay when active).
-    const QString line1 = m_hideCenterBanner
-                              ? QString()
-                              : (m_trackTitle.isEmpty() ? QStringLiteral("OMELODY") : m_trackTitle.toUpper()).left(cols - 4);
-    const QString line2 = m_hideCenterBanner ? QString() : m_trackArtist.left(cols - 4);
-    const int row1 = rows / 2 - (line2.isEmpty() ? 0 : 1);
-    const int row2 = row1 + 2;
-    const int start1 = (cols - static_cast<int>(line1.size())) / 2;
-    const int start2 = (cols - static_cast<int>(line2.size())) / 2;
-
+    static const QString kFlameRamp = QStringLiteral(" ·.:░▒▓█");
     for (int r = 0; r < rows; ++r) {
-        const qreal ny = (r + 0.5) / static_cast<qreal>(rows);
+        const qreal ny = static_cast<qreal>(r) / static_cast<qreal>(qMax(1, rows - 1));
         for (int c = 0; c < cols; ++c) {
-            const qreal nx = (c + 0.5) / static_cast<qreal>(cols);
+            const int srcRow = isMirror ? (rows - 1 - std::abs(r - rows / 2) * 2) : r;
+            const float heat = m_fireHeat[qBound(0, srcRow, rows - 1) * cols + c];
+            if (heat < 0.06f)
+                continue;
 
-            bool isTextCell = false;
-            QChar textChar;
-            if (r == row1 && c >= start1 && c < start1 + line1.size()) {
-                textChar = line1.at(c - start1);
-                isTextCell = !textChar.isSpace();
-            } else if (!line2.isEmpty() && r == row2 && c >= start2 && c < start2 + line2.size()) {
-                textChar = line2.at(c - start2);
-                isTextCell = !textChar.isSpace();
-            }
-
-            qreal energy = 0.0;
-            qreal bestHue = nx;
-            bool hitH = false;
-            bool hitV = false;
-            bool isHead = false;
-
-            for (const BeamPulse &b : activeBeams) {
-                if (b.horizontal) {
-                    const qreal dy = std::abs(ny - b.pos);
-                    if (dy < 0.055) {
-                        const qreal distBehindHead = b.progress - nx;
-                        if (distBehindHead >= -0.05 && distBehindHead <= 0.62) {
-                            const bool nearHead = (distBehindHead < 0.08);
-                            const qreal headBoost = nearHead ? 1.15 : (1.0 - distBehindHead / 0.62);
-                            const qreal contrib = headBoost * (1.0 - dy / 0.055) * b.intensity;
-                            if (contrib > energy) {
-                                energy = contrib;
-                                bestHue = b.hueT;
-                                isHead = nearHead && dy < 0.025;
-                            }
-                            hitH = true;
-                        }
-                    }
-                } else {
-                    const qreal dx = std::abs(nx - b.pos);
-                    if (dx < 0.032) {
-                        const qreal distBehindHead = b.progress - ny;
-                        if (distBehindHead >= -0.05 && distBehindHead <= 0.68) {
-                            const bool nearHead = (distBehindHead < 0.09);
-                            const qreal headBoost = nearHead ? 1.15 : (1.0 - distBehindHead / 0.68);
-                            const qreal contrib = headBoost * (1.0 - dx / 0.032) * b.intensity;
-                            if (contrib > energy) {
-                                energy = contrib;
-                                bestHue = b.hueT;
-                                isHead = nearHead && dx < 0.018;
-                            }
-                            hitV = true;
-                        }
-                    }
-                }
-            }
-
-            const int bandIdx = qBound(0, (c * AudioAnalysisFrame::kSpectrumBands) / cols,
-                                       AudioAnalysisFrame::kSpectrumBands - 1);
-            const qreal spec = qBound<qreal>(0.0, static_cast<qreal>(m_frame.spectrum[static_cast<size_t>(bandIdx)]) * m_sensitivity, 1.0);
+            const qreal h = qBound<qreal>(0.0, static_cast<qreal>(heat), 1.2);
+            const int gIdx = qBound(1, static_cast<int>(qMin<qreal>(1.0, h) * (kFlameRamp.size() - 1)),
+                                    static_cast<int>(kFlameRamp.size()) - 1);
+            const QChar glyph = kFlameRamp.at(gIdx);
             const QRectF cell(rect.left() + c * cellW, rect.top() + r * cellH, cellW, cellH);
 
-            if (!isTextCell && energy < 0.08) {
-                if ((r % 2 == 0) && (c % 2 == 0)) {
-                    QColor dim = samplePalette(nx, 0.0);
-                    dim.setAlphaF(qBound<qreal>(0.07, 0.09 + spec * 0.25, 0.34));
-                    p->setPen(dim);
-                    p->drawText(cell, Qt::AlignCenter, QStringLiteral("·"));
-                }
-                continue;
+            // Map heat through active palette: low heat -> deep color 0, mid -> color 1, hot -> color 2 -> white core!
+            QColor col = samplePalette(qMin<qreal>(1.0, h * 0.92), qMax<qreal>(0.0, h - 0.55));
+            if (h > 0.88)
+                col = lerpColor(col, QColor(Qt::white), qMin<qreal>(0.82, (h - 0.88) * 2.4));
+            col.setAlphaF(qBound<qreal>(0.22, 0.25 + h * 0.78, 1.0));
+
+            if (isGlow && h > 0.55) {
+                QColor halo = col;
+                halo.setAlphaF(qBound<qreal>(0.10, (h - 0.50) * 0.34, 0.32));
+                p->fillRect(cell.adjusted(-1, -1, 1, 1), halo);
             }
-
-            const QColor palCol = samplePalette(bestHue, qMin<qreal>(1.0, energy * 0.75));
-
-            if (isTextCell) {
-                const qreal lit = qBound<qreal>(0.68, 0.72 + energy * 0.45 + spec * 0.25, 1.0);
-                QColor col = lerpColor(palCol.lighter(135), QColor(Qt::white), qBound<qreal>(0.25, 0.35 + energy * 0.60, 0.95));
-                col.setAlphaF(lit);
-                if (energy > 0.25 || isGlow) {
-                    QColor halo = palCol;
-                    halo.setAlphaF(qBound<qreal>(0.16, energy * 0.38, 0.45));
-                    p->fillRect(cell.adjusted(-2, -1, 2, 1), halo);
-                }
-                p->setPen(col);
-                p->drawText(cell, Qt::AlignCenter, QString(textChar));
-            } else {
-                QChar glyph;
-                if (isHead)
-                    glyph = QChar(0x2593); // ▓
-                else if (hitH && hitV)
-                    glyph = QChar(0x254B); // ╋
-                else if (hitH)
-                    glyph = energy > 0.55 ? QChar(0x2501) : QChar(0x2500); // ━ / ─
-                else
-                    glyph = energy > 0.55 ? QChar(0x2503) : QChar(0x2502); // ┃ / │
-
-                QColor col = (isHead || energy > 0.65) ? lerpColor(palCol, QColor(Qt::white), isHead ? 0.75 : 0.45) : palCol;
-                col.setAlphaF(qBound<qreal>(0.22, energy * 0.95, 1.0));
-                if (isHead || (isGlow && energy > 0.40)) {
-                    QColor halo = palCol;
-                    halo.setAlphaF(isHead ? 0.36 : 0.24);
-                    p->fillRect(cell.adjusted(-2, -1, 2, 1), halo);
-                }
-                p->setPen(col);
-                p->drawText(cell, Qt::AlignCenter, QString(glyph));
-            }
+            p->setPen(col);
+            p->drawText(cell, Qt::AlignCenter, QString(glyph));
+            Q_UNUSED(ny);
         }
     }
 }
 
-void VisualizerItem::paintTteWaves(QPainter *p, const QRectF &rect) {
+void VisualizerItem::paintCliampWormhole(QPainter *p, const QRectF &rect) {
     QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    mono.setPixelSize(13);
-    mono.setBold(true);
+    mono.setPixelSize(15);
+    mono.setBold(false);
     p->setFont(mono);
 
-    const int cols = qBound(28, static_cast<int>(rect.width() / 15.0), 64);
-    const int rows = qBound(14, static_cast<int>(rect.height() / 19.0), 34);
+    const int cols = qBound(36, static_cast<int>(rect.width() / 11.5), 92);
+    const int rows = qBound(16, static_cast<int>(rect.height() / 19.0), 34);
+    const qreal cellW = rect.width() / cols;
+    const qreal cellH = rect.height() / rows;
+    const bool isGlow = (m_barStyle == QStringLiteral("glow"));
+    const bool isMirror = (m_barStyle == QStringLiteral("mirror"));
+
+    BrailleCanvas canvas;
+    canvas.resize(cols, rows);
+
+    const qreal cx = canvas.pxW * 0.5;
+    const qreal cy = canvas.pxH * 0.5;
+    const qreal scaleX = canvas.pxW * 0.44;
+    const qreal scaleY = canvas.pxH * 0.46;
+    const qreal t = m_shaderTime * (m_reducedMotion ? 0.55 : 1.15);
+    const qreal bass = bassLevel();
+    const qreal mid = midLevel();
+    const qreal spin = m_bloomSpin ? (t * 0.48 + mid * 0.4) : 0.0;
+
+    // 1. Flying concentric 3D perspective rings warped by live FFT spectrum!
+    constexpr int kRings = 11;
+    constexpr int kSegments = 28;
+    for (int ring = 0; ring < kRings; ++ring) {
+        const qreal zRaw = std::fmod(static_cast<qreal>(ring) / kRings - t * 0.28, 1.0);
+        const qreal z = (zRaw < 0.0 ? zRaw + 1.0 : zRaw) * 0.92 + 0.08; // 0.08 (near) .. 1.0 (far)
+        const qreal invZ = 0.24 / z;
+        const qreal depthFade = qBound<qreal>(0.18, 1.0 - z * 0.85, 1.0);
+        const qreal ringRot = spin + z * 1.4;
+        const qreal hueT = std::fmod(z * 0.8 + t * 0.08, 1.0);
+
+        qreal prevX = 0.0;
+        qreal prevY = 0.0;
+        for (int s = 0; s <= kSegments; ++s) {
+            const int idx = s % kSegments;
+            const double angle = (static_cast<double>(idx) / kSegments) * kTwoPi + ringRot;
+            const int bandIdx = (idx * AudioAnalysisFrame::kSpectrumBands) / kSegments;
+            const qreal spec = qBound<qreal>(0.0, static_cast<qreal>(m_frame.spectrum[static_cast<size_t>(bandIdx)]) * m_sensitivity, 1.0);
+            const qreal wobble = 1.0 + spec * 0.42 + bass * 0.16 * std::sin(angle * 3.0 + t * 2.0);
+            const qreal x = cx + std::cos(angle) * scaleX * invZ * wobble;
+            const qreal y = cy + std::sin(angle) * scaleY * invZ * wobble;
+            if (s > 0) {
+                canvas.drawLine(prevX, prevY, x, y,
+                                static_cast<float>(qBound<qreal>(0.25, depthFade + spec * 0.4, 1.15)),
+                                static_cast<float>(hueT));
+            }
+            prevX = x;
+            prevY = y;
+        }
+    }
+
+    // 2. Radial tunnel wireframe rails converging to the vanishing core.
+    constexpr int kSpokes = 12;
+    for (int k = 0; k < kSpokes; ++k) {
+        const double angle = (static_cast<double>(k) / kSpokes) * kTwoPi + spin * 0.65;
+        const int bandIdx = (k * AudioAnalysisFrame::kSpectrumBands) / kSpokes;
+        const qreal spec = qBound<qreal>(0.0, static_cast<qreal>(m_frame.spectrum[static_cast<size_t>(bandIdx)]) * m_sensitivity, 1.0);
+        const qreal x0 = cx + std::cos(angle) * scaleX * 0.12;
+        const qreal y0 = cy + std::sin(angle) * scaleY * 0.12;
+        const qreal x1 = cx + std::cos(angle) * scaleX * (1.28 + spec * 0.25);
+        const qreal y1 = cy + std::sin(angle) * scaleY * (1.28 + spec * 0.25);
+        canvas.drawLine(x0, y0, x1, y1, static_cast<float>(0.38 + spec * 0.55),
+                        static_cast<float>(static_cast<qreal>(k) / kSpokes));
+    }
+
+    // Optional counter-rotating inner prism in Mirror style.
+    if (isMirror) {
+        constexpr int kInner = 8;
+        qreal px = 0.0, py = 0.0;
+        for (int i = 0; i <= kInner; ++i) {
+            const double angle = (static_cast<double>(i % kInner) / kInner) * kTwoPi - spin * 1.4;
+            const qreal r = 0.26 + bass * 0.16;
+            const qreal x = cx + std::cos(angle) * scaleX * r;
+            const qreal y = cy + std::sin(angle) * scaleY * r;
+            if (i > 0)
+                canvas.drawLine(px, py, x, y, 1.0f, 0.15f);
+            px = x;
+            py = y;
+        }
+    }
+
+    // Flush Braille framebuffer cells to screen.
+    for (int r = 0; r < rows; ++r) {
+        for (int c = 0; c < cols; ++c) {
+            const int idx = r * cols + c;
+            const quint8 mask = canvas.masks[idx];
+            if (mask == 0)
+                continue;
+            const QRectF cell(rect.left() + c * cellW, rect.top() + r * cellH, cellW, cellH);
+            const qreal h = qBound<qreal>(0.0, static_cast<qreal>(canvas.heat[idx]), 1.2);
+            QColor col = samplePalette(static_cast<qreal>(canvas.hue[idx]), qMax<qreal>(0.0, h - 0.5));
+            if (h > 0.9)
+                col = lerpColor(col, QColor(Qt::white), 0.45);
+            col.setAlphaF(qBound<qreal>(0.25, 0.30 + h * 0.70, 1.0));
+            if (isGlow && h > 0.65) {
+                QColor halo = col;
+                halo.setAlphaF(0.22);
+                p->fillRect(cell.adjusted(-1, -1, 1, 1), halo);
+            }
+            p->setPen(col);
+            p->drawText(cell, Qt::AlignCenter, QString(QChar(0x2800 + mask)));
+        }
+    }
+}
+
+void VisualizerItem::paintCliampBrailleWaves(QPainter *p, const QRectF &rect) {
+    QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    mono.setPixelSize(15);
+    mono.setBold(false);
+    p->setFont(mono);
+
+    const int cols = qBound(36, static_cast<int>(rect.width() / 11.5), 92);
+    const int rows = qBound(16, static_cast<int>(rect.height() / 19.0), 34);
     const qreal cellW = rect.width() / cols;
     const qreal cellH = rect.height() / rows;
     const bool isMirror = (m_barStyle == QStringLiteral("mirror"));
     const bool isGlow = (m_barStyle == QStringLiteral("glow"));
 
-    const qreal t = m_shaderTime * 1.4;
+    BrailleCanvas canvas;
+    canvas.resize(cols, rows);
+
+    const qreal t = m_shaderTime * 1.45;
     const qreal bass = bassLevel();
     const qreal mid = midLevel();
 
-    for (int c = 0; c < cols; ++c) {
-        const qreal nx = static_cast<qreal>(c) / static_cast<qreal>(qMax(1, cols - 1));
-        const int bandIdx = qBound(0, (c * AudioAnalysisFrame::kSpectrumBands) / cols,
+    // Draw 3 layered high-resolution Braille audio wave ribbons + vertical Braille spectrum fill.
+    for (int x = 0; x < canvas.pxW; ++x) {
+        const qreal nx = static_cast<qreal>(x) / static_cast<qreal>(qMax(1, canvas.pxW - 1));
+        const int bandIdx = qBound(0, static_cast<int>(nx * AudioAnalysisFrame::kSpectrumBands),
                                    AudioAnalysisFrame::kSpectrumBands - 1);
         const qreal spec = qBound<qreal>(0.0, static_cast<qreal>(m_frame.spectrum[static_cast<size_t>(bandIdx)]) * m_sensitivity, 1.0);
 
-        const qreal w1 = 0.5 + 0.22 * std::sin(nx * 6.2 + t * 1.5) * (0.45 + bass * 0.95)
-                       + 0.12 * std::cos(nx * 12.5 - t * 2.1) * (0.35 + mid * 0.85);
-        const qreal crestHeight = qBound<qreal>(0.08, 0.14 + spec * 0.72 + (w1 - 0.5) * 0.38, 0.96);
+        const qreal w1 = 0.22 * std::sin(nx * 6.5 + t * 1.6) * (0.45 + bass * 0.95)
+                       + 0.10 * std::cos(nx * 14.0 - t * 2.2) * (0.35 + mid * 0.85);
+        const qreal amp = qBound<qreal>(0.08, 0.16 + spec * 0.68 + w1 * 0.55, 0.92);
 
-        for (int r = 0; r < rows; ++r) {
-            const qreal ny = static_cast<qreal>(r) / static_cast<qreal>(qMax(1, rows - 1));
-            qreal depth = 0.0;
-            if (isMirror) {
-                const qreal distFromCenter = std::abs(ny - 0.5) * 2.0;
-                depth = crestHeight - distFromCenter;
-            } else {
-                const qreal fromBottom = 1.0 - ny;
-                depth = crestHeight - fromBottom;
+        if (isMirror) {
+            const int midY = canvas.pxH / 2;
+            const int span = static_cast<int>(amp * (canvas.pxH * 0.45));
+            for (int y = midY - span; y <= midY + span; y += 2) {
+                const qreal edge = 1.0 - std::abs(y - midY) / static_cast<qreal>(qMax(1, span));
+                canvas.setPixel(x, y, static_cast<float>(0.35 + (1.0 - edge) * 0.70), static_cast<float>(nx));
             }
-            if (depth < -0.06)
-                continue;
+            canvas.setPixel(x, midY - span, 1.15f, static_cast<float>(nx));
+            canvas.setPixel(x, midY + span, 1.15f, static_cast<float>(nx));
+        } else {
+            const int crestY = canvas.pxH - 1 - static_cast<int>(amp * (canvas.pxH * 0.82));
+            for (int y = crestY; y < canvas.pxH; y += 2) {
+                const qreal nearCrest = qBound<qreal>(0.0, 1.0 - (y - crestY) / static_cast<qreal>(qMax(6, canvas.pxH / 3)), 1.0);
+                canvas.setPixel(x, y, static_cast<float>(0.28 + nearCrest * 0.78), static_cast<float>(nx));
+            }
+            canvas.setPixel(x, crestY, 1.18f, static_cast<float>(nx));
+        }
+    }
 
-            const qreal crestProximity = qBound<qreal>(0.0, 1.0 - std::abs(depth) * 3.8, 1.0);
-            const qreal intensity = qBound<qreal>(0.12, 0.25 + crestProximity * 0.75 + spec * 0.25, 1.0);
-            const QChar glyph = waveGlyph(intensity);
-            if (glyph == QLatin1Char(' '))
-                continue;
+    // Overlay crisp live Braille PCM oscilloscope curve across the upper-mid stage.
+    constexpr int kPts = AudioAnalysisFrame::kWaveformPoints;
+    qreal prevX = 0.0;
+    qreal prevY = canvas.pxH * 0.42;
+    for (int i = 0; i < kPts; ++i) {
+        const qreal nx = static_cast<qreal>(i) / static_cast<qreal>(kPts - 1);
+        const qreal sample = qBound<qreal>(-1.0, static_cast<qreal>(m_frame.waveform[static_cast<size_t>(i)]) * m_sensitivity, 1.0);
+        const qreal x = nx * (canvas.pxW - 1);
+        const qreal y = canvas.pxH * (isMirror ? 0.5 : 0.36) - sample * (canvas.pxH * 0.24);
+        if (i > 0)
+            canvas.drawLine(prevX, prevY, x, y, 1.15f, static_cast<float>(std::fmod(nx + 0.35, 1.0)));
+        prevX = x;
+        prevY = y;
+    }
 
+    for (int r = 0; r < rows; ++r) {
+        for (int c = 0; c < cols; ++c) {
+            const int idx = r * cols + c;
+            const quint8 mask = canvas.masks[idx];
+            if (mask == 0)
+                continue;
             const QRectF cell(rect.left() + c * cellW, rect.top() + r * cellH, cellW, cellH);
-            QColor col = samplePalette(nx, crestProximity * 0.65);
-            if (crestProximity > 0.72)
-                col = lerpColor(col, QColor(Qt::white), 0.35);
-            col.setAlphaF(qBound<qreal>(0.18, 0.28 + crestProximity * 0.70, 0.98));
-
-            if (isGlow && crestProximity > 0.68) {
+            const qreal h = qBound<qreal>(0.0, static_cast<qreal>(canvas.heat[idx]), 1.2);
+            QColor col = samplePalette(static_cast<qreal>(canvas.hue[idx]), qMax<qreal>(0.0, h - 0.55));
+            if (h > 1.0)
+                col = lerpColor(col, QColor(Qt::white), 0.45);
+            col.setAlphaF(qBound<qreal>(0.25, 0.32 + h * 0.68, 1.0));
+            if (isGlow && h > 0.72) {
                 QColor halo = col;
-                halo.setAlphaF(0.24);
+                halo.setAlphaF(0.22);
                 p->fillRect(cell.adjusted(-1, -1, 1, 1), halo);
             }
             p->setPen(col);
-            p->drawText(cell, Qt::AlignCenter, QString(glyph));
+            p->drawText(cell, Qt::AlignCenter, QString(QChar(0x2800 + mask)));
         }
     }
 }

@@ -521,7 +521,7 @@ private slots:
         QTemporaryDir vizDir;
         {
             Backend v(vizDir.path(), true, false, new FakeFilePicker({}));
-            v.setVisualizerMode(7);
+            v.setVisualizerMode(8);
             v.setVisualizerPalette("neon");
             v.setVisualizerBarStyle("mirror");
             v.setVisualizerSensitivity(1.5);
@@ -534,7 +534,7 @@ private slots:
             QCOMPARE(v.visualizerCustomColor(), QString("#ff00aa"));
         }
         Backend v2(vizDir.path(), true, false, new FakeFilePicker({}));
-        QCOMPARE(v2.visualizerMode(), 7);
+        QCOMPARE(v2.visualizerMode(), 8);
         QCOMPARE(v2.visualizerPalette(), QString("custom"));
         QCOMPARE(v2.visualizerCustomColor(), QString("#ff00aa"));
         QCOMPARE(v2.visualizerBarStyle(), QString("mirror"));
