@@ -16,6 +16,12 @@ Item {
     property real currentTrackId: 0
     property bool isPlaying: false
 
+    property bool appLight: theme.light
+    property color appAccent: theme.accent
+    property color appForeground: theme.foreground
+    property color mutedColor: theme.colors.muted
+    property color selectionColor: theme.colors.selection
+
     signal playRequested(real trackId)
     signal favoriteToggled(real trackId)
     signal playlistPickerRequested(real trackId)
@@ -59,15 +65,15 @@ Item {
                 text: "#"
                 font.pixelSize: 11
                 font.bold: true
-                color: theme.colors.muted
+                color: root.mutedColor
             }
-            Item { Layout.preferredWidth: 36 }
+            Item { Layout.preferredWidth: 38 }
             Label {
                 Layout.fillWidth: true
                 text: qsTr("Title") + root.sortMarker("title")
                 font.pixelSize: 11
                 font.bold: true
-                color: root.sortEnabled && root.sortBy === "title" ? theme.accent : theme.colors.muted
+                color: root.sortEnabled && root.sortBy === "title" ? root.appAccent : root.mutedColor
                 MouseArea {
                     anchors.fill: parent
                     enabled: root.sortEnabled
@@ -81,7 +87,7 @@ Item {
                 text: qsTr("Album") + root.sortMarker("album")
                 font.pixelSize: 11
                 font.bold: true
-                color: root.sortEnabled && root.sortBy === "album" ? theme.accent : theme.colors.muted
+                color: root.sortEnabled && root.sortBy === "album" ? root.appAccent : root.mutedColor
                 elide: Text.ElideRight
                 MouseArea {
                     anchors.fill: parent
@@ -96,7 +102,7 @@ Item {
                 text: qsTr("Time") + root.sortMarker("duration")
                 font.pixelSize: 11
                 font.bold: true
-                color: root.sortEnabled && root.sortBy === "duration" ? theme.accent : theme.colors.muted
+                color: root.sortEnabled && root.sortBy === "duration" ? root.appAccent : root.mutedColor
                 MouseArea {
                     anchors.fill: parent
                     enabled: root.sortEnabled
@@ -111,7 +117,7 @@ Item {
             Layout.fillWidth: true
             Layout.preferredHeight: 1
             visible: list.count > 0
-            color: Qt.alpha(theme.colors.selection, 0.7)
+            color: Qt.alpha(root.selectionColor, 0.7)
         }
 
         ListView {
@@ -140,13 +146,13 @@ Item {
                 readonly property bool isCurrent: trackId === root.currentTrackId
 
                 width: ListView.view.width
-                height: 54
-                radius: Math.min(4, theme.radius)
+                height: 56
+                radius: 6
                 color: {
                     if (isCurrent)
-                        return Qt.alpha(theme.accent, theme.light ? 0.14 : 0.18)
+                        return Qt.alpha(root.appAccent, root.appLight ? 0.14 : 0.17)
                     if (rowHover.hovered)
-                        return Qt.alpha(theme.colors.selection, 0.45)
+                        return Qt.alpha(root.selectionColor, 0.45)
                     return "transparent"
                 }
 
@@ -157,7 +163,7 @@ Item {
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     height: 1
-                    color: Qt.alpha(theme.colors.selection, 0.35)
+                    color: Qt.alpha(root.selectionColor, 0.28)
                 }
 
                 RowLayout {
@@ -166,13 +172,14 @@ Item {
                     anchors.rightMargin: 12
                     spacing: 12
 
-                    // Clickable main track area (single click selects, double-click or play button plays)
+                    // Clickable main track area
                     Item {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
 
                         MouseArea {
                             anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
                             onClicked: root.playRequested(rowItem.trackId)
                         }
 
@@ -180,22 +187,37 @@ Item {
                             anchors.fill: parent
                             spacing: 12
 
-                            Label {
+                            Item {
                                 Layout.preferredWidth: 32
-                                horizontalAlignment: Text.AlignHCenter
-                                text: rowItem.isCurrent && root.isPlaying ? "▶" : String(rowItem.index + 1)
-                                font.pixelSize: 12
-                                font.bold: rowItem.isCurrent
-                                color: rowItem.isCurrent ? theme.accent : theme.colors.muted
+                                Layout.preferredHeight: 24
+
+                                Icon {
+                                    anchors.centerIn: parent
+                                    visible: (rowItem.isCurrent && root.isPlaying) || rowHover.hovered
+                                    name: rowItem.isCurrent && root.isPlaying ? "waveform" : "play"
+                                    size: 13
+                                    color: rowItem.isCurrent ? root.appAccent : root.appForeground
+                                }
+
+                                Label {
+                                    anchors.centerIn: parent
+                                    visible: !((rowItem.isCurrent && root.isPlaying) || rowHover.hovered)
+                                    text: String(rowItem.index + 1)
+                                    font.pixelSize: 12
+                                    font.bold: rowItem.isCurrent
+                                    color: rowItem.isCurrent ? root.appAccent : root.mutedColor
+                                }
                             }
 
                             CoverArt {
-                                Layout.preferredWidth: 36
-                                Layout.preferredHeight: 36
+                                Layout.preferredWidth: 38
+                                Layout.preferredHeight: 38
                                 artworkUrl: rowItem.artworkUrl
                                 accentColor: rowItem.artworkAccent
-                                glyphSize: 14
-                                decodeSize: 72
+                                fallbackAccent: root.appAccent
+                                cornerRadius: 5
+                                glyphSize: 15
+                                decodeSize: 76
                             }
 
                             ColumnLayout {
@@ -207,14 +229,14 @@ Item {
                                     text: rowItem.title
                                     font.pixelSize: 13
                                     font.bold: rowItem.isCurrent
-                                    color: rowItem.isCurrent ? theme.accent : theme.foreground
+                                    color: rowItem.isCurrent ? root.appAccent : root.appForeground
                                     elide: Text.ElideRight
                                 }
                                 Label {
                                     Layout.fillWidth: true
                                     text: rowItem.artist !== "" ? rowItem.artist : qsTr("Unknown artist")
                                     font.pixelSize: 11
-                                    color: theme.colors.muted
+                                    color: root.mutedColor
                                     elide: Text.ElideRight
                                 }
                             }
@@ -224,7 +246,7 @@ Item {
                                 Layout.preferredWidth: Math.min(220, root.width * 0.25)
                                 text: rowItem.album !== "" ? rowItem.album : "—"
                                 font.pixelSize: 12
-                                color: theme.colors.muted
+                                color: root.mutedColor
                                 elide: Text.ElideRight
                             }
 
@@ -233,12 +255,12 @@ Item {
                                 horizontalAlignment: Text.AlignRight
                                 text: root.formatDuration(rowItem.durationSeconds)
                                 font.pixelSize: 12
-                                color: theme.colors.muted
+                                color: root.mutedColor
                             }
                         }
                     }
 
-                    // Row actions (always stay on a single line, fixed total width)
+                    // Row actions
                     RowLayout {
                         visible: !root.playlistMode
                         Layout.preferredWidth: 138
@@ -246,19 +268,19 @@ Item {
 
                         ToolButton {
                             id: infoBtn
-                            Layout.preferredWidth: 32
+                            Layout.preferredWidth: 34
                             Layout.preferredHeight: 34
-                            text: "ⓘ"
                             focusPolicy: Qt.NoFocus
                             Material.roundedScale: theme.radius
                             ToolTip.visible: hovered
                             ToolTip.text: qsTr("Track info & tags")
-                            contentItem: Label {
-                                text: infoBtn.text
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                                font.pixelSize: 13
-                                color: infoBtn.hovered ? theme.accent : theme.colors.muted
+                            contentItem: Item {
+                                Icon {
+                                    anchors.centerIn: parent
+                                    name: "info"
+                                    size: 15
+                                    color: infoBtn.hovered ? root.appAccent : root.mutedColor
+                                }
                             }
                             onClicked: root.infoRequested(rowItem.trackId)
                         }
@@ -267,17 +289,17 @@ Item {
                             id: favBtn
                             Layout.preferredWidth: 34
                             Layout.preferredHeight: 34
-                            text: rowItem.favorite ? "♥" : "♡"
                             focusPolicy: Qt.NoFocus
                             Material.roundedScale: theme.radius
                             ToolTip.visible: hovered
                             ToolTip.text: rowItem.favorite ? qsTr("Remove from favorites") : qsTr("Add to favorites")
-                            contentItem: Label {
-                                text: favBtn.text
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                                font.pixelSize: 15
-                                color: rowItem.favorite ? theme.accent : theme.colors.muted
+                            contentItem: Item {
+                                Icon {
+                                    anchors.centerIn: parent
+                                    name: rowItem.favorite ? "heart-filled" : "heart"
+                                    size: 15
+                                    color: rowItem.favorite ? root.appAccent : (favBtn.hovered ? root.appForeground : root.mutedColor)
+                                }
                             }
                             onClicked: root.favoriteToggled(rowItem.trackId)
                         }
@@ -286,17 +308,17 @@ Item {
                             id: plBtn
                             Layout.preferredWidth: 34
                             Layout.preferredHeight: 34
-                            text: "☷"
                             focusPolicy: Qt.NoFocus
                             Material.roundedScale: theme.radius
                             ToolTip.visible: hovered
                             ToolTip.text: qsTr("Add to playlist")
-                            contentItem: Label {
-                                text: plBtn.text
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                                font.pixelSize: 14
-                                color: plBtn.hovered ? theme.accent : theme.colors.muted
+                            contentItem: Item {
+                                Icon {
+                                    anchors.centerIn: parent
+                                    name: "playlist"
+                                    size: 15
+                                    color: plBtn.hovered ? root.appAccent : root.mutedColor
+                                }
                             }
                             onClicked: root.playlistPickerRequested(rowItem.trackId)
                         }
@@ -305,17 +327,17 @@ Item {
                             id: qBtn
                             Layout.preferredWidth: 34
                             Layout.preferredHeight: 34
-                            text: "+"
                             focusPolicy: Qt.NoFocus
                             Material.roundedScale: theme.radius
                             ToolTip.visible: hovered
                             ToolTip.text: qsTr("Add to queue")
-                            contentItem: Label {
-                                text: qBtn.text
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                                font.pixelSize: 16
-                                color: qBtn.hovered ? theme.accent : theme.colors.muted
+                            contentItem: Item {
+                                Icon {
+                                    anchors.centerIn: parent
+                                    name: "plus"
+                                    size: 15
+                                    color: qBtn.hovered ? root.appAccent : root.mutedColor
+                                }
                             }
                             onClicked: root.enqueueRequested(rowItem.trackId)
                         }
@@ -327,37 +349,60 @@ Item {
                         spacing: 2
 
                         ToolButton {
+                            id: upBtn
                             Layout.preferredWidth: 32
                             Layout.preferredHeight: 32
-                            text: "↑"
                             enabled: rowItem.index > 0
                             focusPolicy: Qt.NoFocus
                             Material.roundedScale: theme.radius
                             ToolTip.visible: hovered
                             ToolTip.text: qsTr("Move up")
+                            contentItem: Item {
+                                Icon {
+                                    anchors.centerIn: parent
+                                    name: "arrow-up"
+                                    size: 14
+                                    color: upBtn.enabled ? root.mutedColor : Qt.alpha(root.mutedColor, 0.35)
+                                }
+                            }
                             onClicked: root.moveRequested(rowItem.trackId, rowItem.index - 1)
                         }
 
                         ToolButton {
+                            id: downBtn
                             Layout.preferredWidth: 32
                             Layout.preferredHeight: 32
-                            text: "↓"
                             enabled: rowItem.index + 1 < list.count
                             focusPolicy: Qt.NoFocus
                             Material.roundedScale: theme.radius
                             ToolTip.visible: hovered
                             ToolTip.text: qsTr("Move down")
+                            contentItem: Item {
+                                Icon {
+                                    anchors.centerIn: parent
+                                    name: "arrow-down"
+                                    size: 14
+                                    color: downBtn.enabled ? root.mutedColor : Qt.alpha(root.mutedColor, 0.35)
+                                }
+                            }
                             onClicked: root.moveRequested(rowItem.trackId, rowItem.index + 1)
                         }
 
                         ToolButton {
                             Layout.preferredWidth: 32
                             Layout.preferredHeight: 32
-                            text: "×"
                             focusPolicy: Qt.NoFocus
                             Material.roundedScale: theme.radius
                             ToolTip.visible: hovered
                             ToolTip.text: qsTr("Remove from playlist")
+                            contentItem: Item {
+                                Icon {
+                                    anchors.centerIn: parent
+                                    name: "close"
+                                    size: 14
+                                    color: root.mutedColor
+                                }
+                            }
                             onClicked: root.removeRequested(rowItem.trackId)
                         }
                     }
@@ -370,7 +415,7 @@ Item {
         anchors.centerIn: parent
         visible: list.count === 0
         text: root.emptyText
-        color: theme.colors.muted
+        color: root.mutedColor
         font.pixelSize: 14
     }
 }

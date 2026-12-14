@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls
 
 Rectangle {
     id: root
@@ -7,7 +6,7 @@ Rectangle {
     property string artworkUrl: ""
     property string accentColor: ""
     property color fallbackAccent: theme.accent
-    property real cornerRadius: Math.min(4, theme.radius)
+    property real cornerRadius: 6
     property int glyphSize: 16
     property int decodeSize: 128
 
@@ -18,14 +17,14 @@ Rectangle {
             return Qt.darker(accentColor, 1.8)
         return theme.light ? Qt.darker(theme.background, 1.08) : Qt.lighter(theme.background, 1.35)
     }
-    border.color: Qt.alpha(accentColor !== "" ? accentColor : fallbackAccent, 0.32)
+    border.color: Qt.alpha(accentColor !== "" ? accentColor : fallbackAccent, 0.28)
     border.width: 1
 
-    Label {
+    Icon {
         anchors.centerIn: parent
         visible: coverImage.status !== Image.Ready
-        text: "♪"
-        font.pixelSize: root.glyphSize
+        name: "music"
+        size: root.glyphSize
         color: root.accentColor !== "" ? root.accentColor : root.fallbackAccent
     }
 

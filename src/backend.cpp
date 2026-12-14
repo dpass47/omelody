@@ -1278,6 +1278,42 @@ void Backend::setVisualizerMode(int mode) {
     emit audioSettingsChanged();
 }
 
+void Backend::setThemeMode(const QString &mode) {
+    const QString clean =
+        (mode == QStringLiteral("dark") || mode == QStringLiteral("amoled") || mode == QStringLiteral("light"))
+            ? mode
+            : QStringLiteral("desktop");
+    if (m_settings.themeMode == clean)
+        return;
+    m_settings.themeMode = clean;
+    persistSettings();
+    emit audioSettingsChanged();
+}
+
+void Backend::setCustomAccent(const QString &hexColor) {
+    const QString trimmed = hexColor.trimmed();
+    QString validated;
+    if (!trimmed.isEmpty()) {
+        static const QRegularExpression hexRe(QStringLiteral(R"(^#[0-9a-fA-F]{6}$)"));
+        if (!hexRe.match(trimmed).hasMatch())
+            return;
+        validated = trimmed.toLower();
+    }
+    if (m_settings.customAccent == validated)
+        return;
+    m_settings.customAccent = validated;
+    persistSettings();
+    emit audioSettingsChanged();
+}
+
+void Backend::setAmbientGlow(bool enabled) {
+    if (m_settings.ambientGlow == enabled)
+        return;
+    m_settings.ambientGlow = enabled;
+    persistSettings();
+    emit audioSettingsChanged();
+}
+
 void Backend::loadLyricsForCurrentTrack() {
     if (!hasCurrentTrack()) {
         m_lyricsModel.clear();

@@ -82,6 +82,9 @@ struct PlaybackSettings {
     bool notificationsEnabled = true;
     bool reducedMotion = false;
     int visualizerMode = 0;
+    QString themeMode = QStringLiteral("desktop"); // "desktop", "dark", "amoled", "light"
+    QString customAccent;                          // empty = follow desktop accent
+    bool ambientGlow = true;
 };
 
 struct OutputDevice {

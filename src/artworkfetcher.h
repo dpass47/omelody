@@ -2,8 +2,8 @@
 
 #include <QNetworkAccessManager>
 #include <QObject>
-#include <QPointer>
-#include <QTimer>
+#include <QSet>
+#include <QString>
 #include <QVector>
 
 #include "models.h"
@@ -12,9 +12,9 @@ class ArtworkCache;
 class Database;
 class QNetworkReply;
 
-// Explicit, user-triggered remote artwork lookup. Queries MusicBrainz Cover Art
-// Archive first and falls back to Apple's public iTunes Search API. Normal scans,
-// watches, and playback stay 100% offline.
+// Explicit, user-triggered concurrent artwork lookup across iTunes Album Search,
+// Deezer Public API, and iTunes Song Search (for singles). Normal scans, watches,
+// and playback stay 100% offline.
 class ArtworkFetcher : public QObject {
     Q_OBJECT
 
@@ -28,28 +28,35 @@ public:
     void cancel();
 
     static QString normalizedKey(const QString &value);
+    static QString primaryArtist(const QString &artist);
+    static QString cleanAlbumTitle(const QString &title);
+    static double matchScore(const QString &wantedTitle, const QString &wantedArtist,
+                             const QString &candTitle, const QString &candArtist);
 
 signals:
     void progressChanged();
     void finished(const ArtworkFetchReport &report, bool canceled);
 
 private:
-    void processNext();
-    void queryMusicBrainz(const Album &album);
-    void queryItunes(const Album &album);
-    void downloadCover(const Album &album, const QUrl &imageUrl, bool fallbackToItunes);
-    void scheduleNext();
+    void pumpQueue();
+    void lookupAlbum(const Album &album);
+    void queryItunesAlbum(const Album &album);
+    void queryDeezerAlbum(const Album &album);
+    void queryItunesSong(const Album &album);
+    void downloadCover(const Album &album, const QUrl &imageUrl, int fallbackStage);
+    void completeOne();
     void finishRun(bool wasCanceled);
 
-    static constexpr int kMaxLookupsPerRun = 100;
+    static constexpr int kMaxLookupsPerRun = 500;
+    static constexpr int kConcurrency = 6;
 
     Database &m_database;
     ArtworkCache &m_cache;
     QNetworkAccessManager m_network;
-    QPointer<QNetworkReply> m_activeReply;
-    QTimer m_rateTimer;
+    QSet<QNetworkReply *> m_activeReplies;
     QVector<Album> m_pending;
-    int m_index = 0;
+    int m_nextIndex = 0;
+    int m_inFlight = 0;
     int m_progressCurrent = 0;
     int m_progressTotal = 0;
     bool m_running = false;

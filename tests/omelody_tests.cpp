@@ -478,6 +478,42 @@ private slots:
     void artworkFetcherNormalizesKeysConservatively() {
         QCOMPARE(ArtworkFetcher::normalizedKey("The Rise & Fall"), ArtworkFetcher::normalizedKey("the rise fall"));
         QVERIFY(ArtworkFetcher::normalizedKey("Discovery") != ArtworkFetcher::normalizedKey("Discovery (Deluxe)"));
+        // Punctuation-only titles like XXXTENTACION's "?" must remain non-empty.
+        QCOMPARE(ArtworkFetcher::normalizedKey("?"), QString("?"));
+        QCOMPARE(ArtworkFetcher::primaryArtist("XXXTENTACION, Trippie Redd"), QString("XXXTENTACION"));
+        QCOMPARE(ArtworkFetcher::primaryArtist("Kota The Friend feat. Liana Banks"), QString("Kota The Friend"));
+        QCOMPARE(ArtworkFetcher::cleanAlbumTitle("24 (feat. Lil Baby) - Single"), QString("24"));
+        QCOMPARE(ArtworkFetcher::cleanAlbumTitle("Discovery (Deluxe Edition)"), QString("Discovery"));
+        // Fuzzy match scoring handles multi-artist tags and remaster/deluxe editions cleanly.
+        QVERIFY(ArtworkFetcher::matchScore("24", "Moneybagg Yo, Lil Baby", "24 - Single", "Moneybagg Yo") >= 0.85);
+        QVERIFY(ArtworkFetcher::matchScore("?", "XXXTENTACION", "?", "XXXTENTACION") >= 0.95);
+        QCOMPARE(ArtworkFetcher::matchScore("Random Album", "Artist A", "Totally Different", "Artist B"), 0.0);
+    }
+
+    void themeCustomizationPersistsAcrossRestarts() {
+        QTemporaryDir dataDir;
+        {
+            Backend backend(dataDir.path(), true, false, new FakeFilePicker({}));
+            QCOMPARE(backend.themeMode(), QString("desktop"));
+            QCOMPARE(backend.customAccent(), QString(""));
+            QCOMPARE(backend.ambientGlow(), true);
+
+            backend.setThemeMode("amoled");
+            backend.setCustomAccent("#1db954");
+            backend.setAmbientGlow(false);
+            QCOMPARE(backend.themeMode(), QString("amoled"));
+            QCOMPARE(backend.customAccent(), QString("#1db954"));
+            QCOMPARE(backend.ambientGlow(), false);
+
+            // Invalid hex is safely rejected without clobbering the saved accent.
+            backend.setCustomAccent("not-a-color");
+            QCOMPARE(backend.customAccent(), QString("#1db954"));
+        }
+
+        Backend restored(dataDir.path(), true, false, new FakeFilePicker({}));
+        QCOMPARE(restored.themeMode(), QString("amoled"));
+        QCOMPARE(restored.customAccent(), QString("#1db954"));
+        QCOMPARE(restored.ambientGlow(), false);
     }
 
     // --- Milestone 1: DSP, Gapless, Resume Position & Play History ---
@@ -958,8 +994,15 @@ private slots:
         QTest::keyClick(window, Qt::Key_L);
         QTRY_VERIFY(lyricsPane->isVisible());
         QVERIFY(!queuePane->isVisible());
-        QTest::keyClick(window, Qt::Key_L);
-        QTRY_VERIFY(!lyricsPane->isVisible());
+
+        // Toggle Now Playing pane with N (closes lyrics mutually exclusively).
+        auto *nowPlayingPane = item(window->contentItem(), "nowPlayingPane");
+        QVERIFY(nowPlayingPane);
+        QTest::keyClick(window, Qt::Key_N);
+        QTRY_VERIFY(nowPlayingPane->isVisible());
+        QVERIFY(!lyricsPane->isVisible());
+        QTest::keyClick(window, Qt::Key_N);
+        QTRY_VERIFY(!nowPlayingPane->isVisible());
 
         // Pop-out mini-player window opens on M and returns to main window on Escape.
         auto *miniWindow = window->findChild<QQuickWindow *>("miniWindow");

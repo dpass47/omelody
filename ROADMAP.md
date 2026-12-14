@@ -39,6 +39,13 @@
 - [x] Qt 6 RHI GLSL `ShaderEffect` (`.qsb`) MilkDrop-inspired audio-reactive visualizer presets + fullscreen HUD + reduced-motion support
 - [x] Optional desktop track-change notifications (`org.freedesktop.Notifications`) suppressed while focused
 
+## Visual Polish, Theme Customizer & Fast Artwork (`v0.6.0` — Complete)
+
+- [x] Unified monochrome Lucide-style vector icon system (`Icon.qml`) across sidebar, track rows, transport bar, drawers, and mini-player
+- [x] Appearance & Theme Customizer in Settings: Desktop / Dark / AMOLED / Light modes, curated accent swatches + custom `#RRGGBB` hex picker, and Album-Art Ambient Glow toggle (persisted via SQLite migration v5)
+- [x] Spotify / Apple Music-inspired UI polish: ambient album-art header wash, hover-revealed Play overlays on album cards, tinted gradient Hero Headers on Album/Artist/Playlist detail views, `SleekSlider` seek/volume bars, and collapsible right-side `NowPlayingPane` (`N`)
+- [x] Fast 6-worker concurrent artwork fetcher (`Deezer Album → iTunes Album → iTunes Song`) with primary-artist extraction, edition/single/feature stripping, punctuation-title preservation, and fuzzy word-overlap matching
+
 ## Milestone 4 — Production Polish, CLI, Shell Plugin & Packaging (`v1.0.0`)
 
 - [ ] Single-instance D-Bus activation and CLI control (`omelody open`, `play|pause|next|prev|status --json`)

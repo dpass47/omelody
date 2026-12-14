@@ -7,10 +7,16 @@ Rectangle {
     id: root
     objectName: "lyricsPane"
 
+    property color panelColor: theme.light ? Qt.darker(theme.background, 1.04) : Qt.lighter(theme.background, 1.12)
     property color borderColor: Qt.alpha(theme.colors.selection, 0.75)
+    property color appAccent: theme.accent
+    property color appForeground: theme.foreground
+    property color mutedColor: theme.colors.muted
+    property color selectionColor: theme.colors.selection
+
     signal closeRequested()
 
-    color: theme.light ? Qt.darker(theme.background, 1.04) : Qt.lighter(theme.background, 1.12)
+    color: root.panelColor
 
     Rectangle {
         anchors.top: parent.top
@@ -31,8 +37,8 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 16
-        spacing: 10
+        anchors.margins: 18
+        spacing: 12
 
         RowLayout {
             Layout.fillWidth: true
@@ -41,8 +47,9 @@ Rectangle {
             Label {
                 Layout.fillWidth: true
                 text: qsTr("Lyrics")
-                font.pixelSize: 16
+                font.pixelSize: 15
                 font.bold: true
+                color: root.appForeground
             }
 
             Label {
@@ -50,14 +57,16 @@ Rectangle {
                 text: backend.lyricsModel.synced ? qsTr("Synced") : qsTr("Plain")
                 font.pixelSize: 10
                 font.bold: true
-                color: backend.lyricsModel.synced ? theme.accent : theme.colors.muted
+                color: backend.lyricsModel.synced ? root.appAccent : root.mutedColor
             }
 
             ToolButton {
                 Layout.preferredWidth: 28
                 Layout.preferredHeight: 28
-                text: "×"
                 focusPolicy: Qt.NoFocus
+                contentItem: Item {
+                    Icon { anchors.centerIn: parent; name: "close"; size: 15; color: root.mutedColor }
+                }
                 onClicked: root.closeRequested()
             }
         }
@@ -81,10 +90,10 @@ Rectangle {
 
                 width: ListView.view.width
                 height: lyricLabel.implicitHeight + 12
-                radius: Math.min(4, theme.radius)
+                radius: 6
                 color: lyricRow.active
-                       ? Qt.alpha(theme.accent, 0.14)
-                       : (lyricHover.hovered && lyricRow.timeSeconds >= 0 ? Qt.alpha(theme.colors.selection, 0.35) : "transparent")
+                       ? Qt.alpha(root.appAccent, 0.14)
+                       : (lyricHover.hovered && lyricRow.timeSeconds >= 0 ? Qt.alpha(root.selectionColor, 0.35) : "transparent")
 
                 HoverHandler { id: lyricHover }
 
@@ -106,7 +115,7 @@ Rectangle {
                     text: lyricRow.text
                     font.pixelSize: lyricRow.active ? 15 : 13
                     font.bold: lyricRow.active
-                    color: lyricRow.active ? theme.accent : Qt.alpha(theme.foreground, backend.lyricsModel.synced ? 0.65 : 0.9)
+                    color: lyricRow.active ? root.appAccent : Qt.alpha(root.appForeground, backend.lyricsModel.synced ? 0.65 : 0.9)
                 }
             }
         }
@@ -118,11 +127,18 @@ Rectangle {
             spacing: 8
 
             Item { Layout.fillHeight: true }
+            Icon {
+                Layout.alignment: Qt.AlignHCenter
+                name: "lyrics"
+                size: 28
+                color: Qt.alpha(root.mutedColor, 0.6)
+            }
             Label {
                 Layout.alignment: Qt.AlignHCenter
                 text: qsTr("No lyrics found")
                 font.pixelSize: 14
                 font.bold: true
+                color: root.appForeground
             }
             Label {
                 Layout.fillWidth: true
@@ -130,7 +146,7 @@ Rectangle {
                 wrapMode: Text.Wrap
                 text: qsTr("Place a matching .lrc file beside the track or embed lyrics in its metadata tags.")
                 font.pixelSize: 12
-                color: theme.colors.muted
+                color: root.mutedColor
             }
             Item { Layout.fillHeight: true }
         }

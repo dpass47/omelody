@@ -1,25 +1,24 @@
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Controls.Material
 
 Rectangle {
     id: root
 
     property var covers: []
-    property real cornerRadius: Math.min(4, theme.radius)
+    property color appAccent: theme.accent
+    property real cornerRadius: 6
 
     radius: cornerRadius
     clip: true
     color: theme.light ? Qt.darker(theme.background, 1.08) : Qt.lighter(theme.background, 1.35)
-    border.color: Qt.alpha(theme.accent, 0.32)
+    border.color: Qt.alpha(root.appAccent, 0.30)
     border.width: 1
 
-    Label {
+    Icon {
         anchors.centerIn: parent
         visible: !root.covers || root.covers.length === 0
-        text: "☷"
-        font.pixelSize: Math.max(14, root.width * 0.34)
-        color: theme.accent
+        name: "playlist"
+        size: Math.max(16, root.width * 0.36)
+        color: root.appAccent
     }
 
     Image {

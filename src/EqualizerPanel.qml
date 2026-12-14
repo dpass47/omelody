@@ -7,6 +7,9 @@ ColumnLayout {
     id: root
     spacing: 12
 
+    property color appAccent: theme.accent
+    property color mutedColor: theme.colors.muted
+
     readonly property var bandLabels: ["29", "59", "119", "237", "474", "947", "1.8k", "3.7k", "7.5k", "15k"]
 
     RowLayout {
@@ -69,7 +72,7 @@ ColumnLayout {
                     Layout.alignment: Qt.AlignHCenter
                     text: (bandCol.bandValue > 0.05 ? "+" : "") + bandCol.bandValue.toFixed(1)
                     font.pixelSize: 10
-                    color: Math.abs(bandCol.bandValue) > 0.05 && backend.eqEnabled ? theme.accent : theme.colors.muted
+                    color: Math.abs(bandCol.bandValue) > 0.05 && backend.eqEnabled ? root.appAccent : root.mutedColor
                 }
 
                 Slider {
@@ -90,7 +93,7 @@ ColumnLayout {
                     Layout.alignment: Qt.AlignHCenter
                     text: root.bandLabels[bandCol.index]
                     font.pixelSize: 10
-                    color: theme.colors.muted
+                    color: root.mutedColor
                 }
             }
         }

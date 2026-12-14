@@ -7,9 +7,16 @@ Rectangle {
     id: root
     objectName: "miniPlayerView"
 
+    property color appBackground: theme.background
+    property color appForeground: theme.foreground
+    property color appAccent: theme.accent
+    property color appAccentForeground: theme.accentForeground
+    property color mutedColor: theme.colors.muted
+    property color selectionColor: theme.colors.selection
+
     signal expandRequested()
 
-    color: theme.background
+    color: root.appBackground
 
     function formatTime(seconds) {
         if (seconds === undefined || seconds === null || seconds < 0 || isNaN(seconds))
@@ -34,7 +41,9 @@ Rectangle {
                 Layout.preferredHeight: 78
                 artworkUrl: backend.currentArtworkUrl
                 accentColor: backend.currentArtworkAccent
-                glyphSize: 28
+                fallbackAccent: root.appAccent
+                cornerRadius: 8
+                glyphSize: 26
                 decodeSize: 160
             }
 
@@ -51,16 +60,25 @@ Rectangle {
                         text: backend.hasCurrentTrack ? backend.currentTitle : qsTr("Nothing playing")
                         font.pixelSize: 14
                         font.bold: true
+                        color: root.appForeground
                         elide: Text.ElideRight
                     }
 
                     ToolButton {
+                        id: expandBtn
                         Layout.preferredWidth: 28
                         Layout.preferredHeight: 28
-                        text: "⤢"
                         focusPolicy: Qt.NoFocus
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Exit mini-player")
+                        contentItem: Item {
+                            Icon {
+                                anchors.centerIn: parent
+                                name: "expand"
+                                size: 15
+                                color: expandBtn.hovered ? root.appAccent : root.mutedColor
+                            }
+                        }
                         onClicked: root.expandRequested()
                     }
                 }
@@ -71,7 +89,7 @@ Rectangle {
                           ? (backend.currentArtist !== "" ? backend.currentArtist : qsTr("Unknown artist"))
                           : qsTr("Choose a track from your library")
                     font.pixelSize: 11
-                    color: theme.colors.muted
+                    color: root.mutedColor
                     elide: Text.ElideRight
                 }
 
@@ -83,24 +101,32 @@ Rectangle {
                         id: miniShuffle
                         Layout.preferredWidth: 28
                         Layout.preferredHeight: 28
-                        text: "⇄"
                         focusPolicy: Qt.NoFocus
-                        contentItem: Label {
-                            text: miniShuffle.text
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                            color: backend.shuffle ? theme.accent : theme.colors.muted
-                            font.pixelSize: 12
+                        contentItem: Item {
+                            Icon {
+                                anchors.centerIn: parent
+                                name: "shuffle"
+                                size: 14
+                                color: backend.shuffle ? root.appAccent : root.mutedColor
+                            }
                         }
                         onClicked: backend.toggleShuffle()
                     }
 
                     ToolButton {
+                        id: miniPrev
                         Layout.preferredWidth: 28
                         Layout.preferredHeight: 28
-                        text: "◀"
                         enabled: backend.hasCurrentTrack
                         focusPolicy: Qt.NoFocus
+                        contentItem: Item {
+                            Icon {
+                                anchors.centerIn: parent
+                                name: "prev"
+                                size: 14
+                                color: miniPrev.enabled ? root.appForeground : Qt.alpha(root.mutedColor, 0.4)
+                            }
+                        }
                         onClicked: backend.previousTrack()
                     }
 
@@ -126,25 +152,34 @@ Rectangle {
                         focusPolicy: Qt.NoFocus
                         background: Rectangle {
                             radius: 17
-                            color: miniPlayBtn.enabled ? theme.accent : theme.colors.selection
+                            color: miniPlayBtn.enabled ? root.appAccent : root.selectionColor
                         }
-                        contentItem: Label {
-                            text: backend.playing ? "Ⅱ" : "▶"
-                            color: miniPlayBtn.enabled ? theme.accentForeground : theme.colors.muted
-                            font.pixelSize: 12
-                            font.bold: true
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
+                        contentItem: Item {
+                            Icon {
+                                anchors.centerIn: parent
+                                anchors.horizontalCenterOffset: backend.playing ? 0 : 1
+                                name: backend.playing ? "pause" : "play"
+                                size: 14
+                                color: miniPlayBtn.enabled ? root.appAccentForeground : root.mutedColor
+                            }
                         }
                         onClicked: backend.togglePlayback()
                     }
 
                     ToolButton {
+                        id: miniNext
                         Layout.preferredWidth: 28
                         Layout.preferredHeight: 28
-                        text: "▶"
                         enabled: backend.hasCurrentTrack
                         focusPolicy: Qt.NoFocus
+                        contentItem: Item {
+                            Icon {
+                                anchors.centerIn: parent
+                                name: "next"
+                                size: 14
+                                color: miniNext.enabled ? root.appForeground : Qt.alpha(root.mutedColor, 0.4)
+                            }
+                        }
                         onClicked: backend.nextTrack()
                     }
 
@@ -152,14 +187,14 @@ Rectangle {
                         id: miniRepeat
                         Layout.preferredWidth: 28
                         Layout.preferredHeight: 28
-                        text: backend.repeatMode === "one" ? "↻1" : "↻"
                         focusPolicy: Qt.NoFocus
-                        contentItem: Label {
-                            text: miniRepeat.text
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                            color: backend.repeatMode !== "off" ? theme.accent : theme.colors.muted
-                            font.pixelSize: 12
+                        contentItem: Item {
+                            Icon {
+                                anchors.centerIn: parent
+                                name: backend.repeatMode === "one" ? "repeat-one" : "repeat"
+                                size: 14
+                                color: backend.repeatMode !== "off" ? root.appAccent : root.mutedColor
+                            }
                         }
                         onClicked: backend.cycleRepeat()
                     }
@@ -178,15 +213,15 @@ Rectangle {
                 horizontalAlignment: Text.AlignRight
                 text: root.formatTime(miniSeek.pressed ? miniSeek.value : backend.positionSeconds)
                 font.pixelSize: 10
-                color: theme.colors.muted
+                color: root.mutedColor
             }
 
-            Slider {
+            SleekSlider {
                 id: miniSeek
                 Layout.fillWidth: true
-                Layout.preferredHeight: 24
-                topPadding: 2
-                bottomPadding: 2
+                Layout.preferredHeight: 22
+                accentColor: root.appAccent
+                trackColor: Qt.alpha(root.appForeground, 0.16)
                 from: 0
                 to: Math.max(1, backend.durationSeconds)
                 enabled: backend.hasCurrentTrack && backend.durationSeconds > 0
@@ -202,7 +237,7 @@ Rectangle {
                 Layout.preferredWidth: 34
                 text: root.formatTime(backend.durationSeconds > 0 ? backend.durationSeconds : -1)
                 font.pixelSize: 10
-                color: theme.colors.muted
+                color: root.mutedColor
             }
         }
     }

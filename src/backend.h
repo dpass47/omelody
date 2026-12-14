@@ -76,6 +76,9 @@ class Backend : public QObject {
     Q_PROPERTY(bool notificationsEnabled READ notificationsEnabled NOTIFY audioSettingsChanged)
     Q_PROPERTY(bool reducedMotion READ reducedMotion NOTIFY audioSettingsChanged)
     Q_PROPERTY(int visualizerMode READ visualizerMode NOTIFY audioSettingsChanged)
+    Q_PROPERTY(QString themeMode READ themeMode NOTIFY audioSettingsChanged)
+    Q_PROPERTY(QString customAccent READ customAccent NOTIFY audioSettingsChanged)
+    Q_PROPERTY(bool ambientGlow READ ambientGlow NOTIFY audioSettingsChanged)
 
     // Library & view state
     Q_PROPERTY(int totalTrackCount READ totalTrackCount NOTIFY libraryChanged)
@@ -158,6 +161,9 @@ public:
     bool notificationsEnabled() const { return m_settings.notificationsEnabled; }
     bool reducedMotion() const { return m_settings.reducedMotion; }
     int visualizerMode() const { return m_settings.visualizerMode; }
+    QString themeMode() const { return m_settings.themeMode; }
+    QString customAccent() const { return m_settings.customAccent; }
+    bool ambientGlow() const { return m_settings.ambientGlow; }
 
     int totalTrackCount() const { return m_totalTrackCount; }
     QString trackSortBy() const { return m_trackSortBy; }
@@ -253,6 +259,9 @@ public:
     Q_INVOKABLE void setNotificationsEnabled(bool enabled);
     Q_INVOKABLE void setReducedMotion(bool reduced);
     Q_INVOKABLE void setVisualizerMode(int mode);
+    Q_INVOKABLE void setThemeMode(const QString &mode);
+    Q_INVOKABLE void setCustomAccent(const QString &hexColor);
+    Q_INVOKABLE void setAmbientGlow(bool enabled);
 
     Q_INVOKABLE void enqueueTrack(qint64 trackId, bool playNext = false);
     Q_INVOKABLE void removeQueueItem(qint64 queueItemId);

@@ -9,11 +9,17 @@ Dialog {
     anchors.centerIn: Overlay.overlay
     modal: true
     title: qsTr("Track info")
+    property color appBackground: theme.background
+    property color appAccent: theme.accent
+    property color appAccentForeground: theme.accentForeground
+    property color mutedColor: theme.colors.muted
+    property color selectionColor: theme.colors.selection
+
     Material.roundedScale: theme.radius
     background: Rectangle {
-        color: theme.background
-        border.color: theme.colors.selection
-        radius: theme.radius
+        color: dlg.appBackground
+        border.color: dlg.selectionColor
+        radius: Math.max(8, theme.radius)
     }
 
     property bool editMode: false
@@ -72,6 +78,7 @@ Dialog {
                     Layout.preferredHeight: 72
                     artworkUrl: backend.inspectedTrack.artworkUrl || ""
                     accentColor: backend.inspectedTrack.artworkAccent || ""
+                    fallbackAccent: dlg.appAccent
                     glyphSize: 26
                     decodeSize: 144
                 }
@@ -91,7 +98,7 @@ Dialog {
                         Layout.fillWidth: true
                         text: backend.inspectedTrack.artist || qsTr("Unknown artist")
                         font.pixelSize: 12
-                        color: theme.colors.muted
+                        color: dlg.mutedColor
                         elide: Text.ElideRight
                     }
                     Label {
@@ -99,14 +106,14 @@ Dialog {
                         visible: text !== ""
                         text: dlg.techSummary()
                         font.pixelSize: 11
-                        color: theme.accent
+                        color: dlg.appAccent
                         elide: Text.ElideRight
                     }
                     Label {
                         Layout.fillWidth: true
                         text: backend.inspectedTrack.path || ""
                         font.pixelSize: 10
-                        color: theme.colors.muted
+                        color: dlg.mutedColor
                         elide: Text.ElideMiddle
                     }
                 }
@@ -253,7 +260,7 @@ Dialog {
                     contentItem: Label {
                         text: saveTagsBtn.text
                         font: saveTagsBtn.font
-                        color: theme.accentForeground
+                        color: dlg.appAccentForeground
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                     }

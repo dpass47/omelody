@@ -5,6 +5,8 @@
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRegularExpression>
+#include <QSet>
 #include <QUrlQuery>
 
 #include "database.h"
@@ -12,23 +14,46 @@
 
 namespace {
 
-constexpr const char *kUserAgent = "Omelody/0.4 (https://github.com/omacom/omelody)";
+constexpr const char *kUserAgent = "Omelody/0.6 (https://github.com/omacom/omelody)";
 
-QString escapeLucene(const QString &input) {
-    QString out = input;
-    out.replace('\\', QStringLiteral("\\\\"));
-    out.replace('"', QStringLiteral("\\\""));
+QStringList significantWords(const QString &text) {
+    static const QSet<QString> kStop = {
+        QStringLiteral("the"), QStringLiteral("a"), QStringLiteral("an"), QStringLiteral("of"),
+    };
+    static const QRegularExpression nonWord(QStringLiteral(R"([^\p{L}\p{N}]+)"));
+    const QStringList raw = text.toLower().split(nonWord, Qt::SkipEmptyParts);
+    QStringList out;
+    for (const QString &w : raw) {
+        if (!kStop.contains(w) || raw.size() <= 2)
+            out << w;
+    }
     return out;
+}
+
+double wordOverlap(const QString &a, const QString &b) {
+    const QStringList wa = significantWords(a);
+    const QStringList wb = significantWords(b);
+    if (wa.isEmpty() || wb.isEmpty())
+        return 0.0;
+    const QSet<QString> setA(wa.begin(), wa.end());
+    const QSet<QString> setB(wb.begin(), wb.end());
+    int shared = 0;
+    for (const QString &w : setA) {
+        if (setB.contains(w))
+            ++shared;
+    }
+    const int minLen = qMin(setA.size(), setB.size());
+    const int maxLen = qMax(setA.size(), setB.size());
+    if (minLen == 0)
+        return 0.0;
+    // Blend containment and Jaccard so "Chronicle: 20 Greatest Hits" matches "Chronicle: The 20 Greatest Hits".
+    return 0.65 * (static_cast<double>(shared) / minLen) + 0.35 * (static_cast<double>(shared) / maxLen);
 }
 
 } // namespace
 
 ArtworkFetcher::ArtworkFetcher(Database &database, ArtworkCache &cache, QObject *parent)
-    : QObject(parent), m_database(database), m_cache(cache) {
-    m_rateTimer.setSingleShot(true);
-    m_rateTimer.setInterval(250);
-    connect(&m_rateTimer, &QTimer::timeout, this, &ArtworkFetcher::processNext);
-}
+    : QObject(parent), m_database(database), m_cache(cache) {}
 
 QString ArtworkFetcher::normalizedKey(const QString &value) {
     QString out;
@@ -37,7 +62,93 @@ QString ArtworkFetcher::normalizedKey(const QString &value) {
         if (c.isLetterOrNumber())
             out.append(c.toLower());
     }
+    // Preserve punctuation-only titles like "?" by returning trimmed lowercase.
+    if (out.isEmpty())
+        return value.trimmed().toLower();
     return out;
+}
+
+QString ArtworkFetcher::primaryArtist(const QString &artist) {
+    QString s = artist.trimmed();
+    if (s.isEmpty())
+        return s;
+
+    // Split on comma/semicolon lists first (e.g. "XXXTENTACION, Trippie Redd" -> "XXXTENTACION").
+    static const QRegularExpression listSep(QStringLiteral(R"(\s*[,;/]\s*)"));
+    const int commaIdx = s.indexOf(listSep);
+    if (commaIdx > 0)
+        s = s.left(commaIdx).trimmed();
+
+    // Strip featured credits ("feat.", "ft.", "featuring", "with").
+    static const QRegularExpression featSep(QStringLiteral(R"(\s+(?:feat\.?|ft\.?|featuring)\s+.*$)"),
+                                            QRegularExpression::CaseInsensitiveOption);
+    s.remove(featSep);
+    return s.trimmed();
+}
+
+QString ArtworkFetcher::cleanAlbumTitle(const QString &title) {
+    QString s = title.trimmed();
+    // Strip trailing parenthetical/bracket edition or feature tags.
+    static const QRegularExpression trailingMeta(
+        QStringLiteral(R"(\s*[\(\[]\s*(?:feat\.?|ft\.?|deluxe|super deluxe|expanded|remaster|explicit|clean|bonus|anniversary|edition|single|ep|version)[^\)\]]*[\)\]]\s*$)"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression trailingSuffix(QStringLiteral(R"(\s*-\s*(?:single|ep)\s*$)"),
+                                                   QRegularExpression::CaseInsensitiveOption);
+    for (int i = 0; i < 4; ++i) {
+        const QString before = s;
+        s.remove(trailingSuffix);
+        s.remove(trailingMeta);
+        s = s.trimmed();
+        if (s == before)
+            break;
+    }
+    return s.trimmed();
+}
+
+double ArtworkFetcher::matchScore(const QString &wantedTitle, const QString &wantedArtist,
+                                  const QString &candTitle, const QString &candArtist) {
+    const QString wArtistFull = normalizedKey(wantedArtist);
+    const QString wArtistPrim = normalizedKey(primaryArtist(wantedArtist));
+    const QString cArtistFull = normalizedKey(candArtist);
+    const QString cArtistPrim = normalizedKey(primaryArtist(candArtist));
+
+    double artistScore = 0.0;
+    if (cArtistFull == wArtistFull || cArtistFull == wArtistPrim || cArtistPrim == wArtistPrim) {
+        artistScore = 1.0;
+    } else if (!wArtistPrim.isEmpty() && !cArtistPrim.isEmpty()
+               && (cArtistFull.contains(wArtistPrim) || wArtistFull.contains(cArtistPrim))) {
+        artistScore = 0.85;
+    } else if (wordOverlap(primaryArtist(wantedArtist), primaryArtist(candArtist)) >= 0.75) {
+        artistScore = 0.78;
+    }
+    if (artistScore < 0.70)
+        return 0.0;
+
+    const QString wTitleRaw = normalizedKey(wantedTitle);
+    const QString wTitleClean = normalizedKey(cleanAlbumTitle(wantedTitle));
+    const QString cTitleRaw = normalizedKey(candTitle);
+    const QString cTitleClean = normalizedKey(cleanAlbumTitle(candTitle));
+
+    double titleScore = 0.0;
+    if (cTitleRaw == wTitleRaw) {
+        titleScore = 1.0;
+    } else if (!wTitleClean.isEmpty() && (cTitleClean == wTitleClean || cTitleRaw == wTitleClean)) {
+        titleScore = 0.94;
+    } else if (wTitleClean.size() >= 3 && cTitleClean.size() >= 3
+               && (cTitleClean.contains(wTitleClean) || wTitleClean.contains(cTitleClean))) {
+        const double lenRatio = static_cast<double>(qMin(wTitleClean.size(), cTitleClean.size()))
+                                / static_cast<double>(qMax(wTitleClean.size(), cTitleClean.size()));
+        if (lenRatio >= 0.55)
+            titleScore = 0.80 + 0.12 * lenRatio;
+    } else {
+        const double overlap = wordOverlap(cleanAlbumTitle(wantedTitle), cleanAlbumTitle(candTitle));
+        if (overlap >= 0.72)
+            titleScore = overlap * 0.90;
+    }
+
+    if (titleScore < 0.65)
+        return 0.0;
+    return artistScore * 0.45 + titleScore * 0.55;
 }
 
 void ArtworkFetcher::start() {
@@ -54,229 +165,302 @@ void ArtworkFetcher::start() {
     for (int i = 0; i < count; ++i)
         m_pending.append(missing[i]);
 
-    m_index = 0;
+    m_nextIndex = 0;
+    m_inFlight = 0;
     m_progressCurrent = 0;
     m_progressTotal = static_cast<int>(m_pending.size());
     m_cancelRequested = false;
     m_running = true;
     emit progressChanged();
-    processNext();
+    pumpQueue();
 }
 
 void ArtworkFetcher::cancel() {
     if (!m_running)
         return;
     m_cancelRequested = true;
-    m_rateTimer.stop();
-    if (m_activeReply)
-        m_activeReply->abort();
-    else
+    const QList<QNetworkReply *> replies = m_activeReplies.values();
+    for (QNetworkReply *reply : replies)
+        reply->abort();
+    if (m_inFlight == 0)
         finishRun(true);
 }
 
 void ArtworkFetcher::finishRun(bool wasCanceled) {
+    if (!m_running)
+        return;
     m_running = false;
     m_cancelRequested = false;
-    m_activeReply = nullptr;
+    m_activeReplies.clear();
+    m_inFlight = 0;
     emit progressChanged();
     emit finished(m_report, wasCanceled);
 }
 
-void ArtworkFetcher::scheduleNext() {
-    if (m_cancelRequested) {
-        finishRun(true);
-        return;
-    }
-    ++m_index;
-    m_progressCurrent = qMin(m_index, m_progressTotal);
+void ArtworkFetcher::completeOne() {
+    --m_inFlight;
+    ++m_progressCurrent;
     emit progressChanged();
-    if (m_index >= m_pending.size()) {
-        finishRun(false);
+    if (m_cancelRequested) {
+        if (m_inFlight <= 0)
+            finishRun(true);
         return;
     }
-    m_rateTimer.start();
+    pumpQueue();
 }
 
-void ArtworkFetcher::processNext() {
+void ArtworkFetcher::pumpQueue() {
     if (m_cancelRequested) {
-        finishRun(true);
+        if (m_inFlight <= 0)
+            finishRun(true);
         return;
     }
 
-    while (m_index < m_pending.size()) {
-        const Album &album = m_pending[m_index];
+    while (m_inFlight < kConcurrency && m_nextIndex < m_pending.size()) {
+        const Album album = m_pending[m_nextIndex++];
         if (album.title == QStringLiteral("Unknown album") || album.artist == QStringLiteral("Unknown artist")) {
             ++m_report.unavailable;
-            ++m_index;
-            m_progressCurrent = qMin(m_index, m_progressTotal);
+            ++m_progressCurrent;
             continue;
         }
-        break;
+        ++m_report.considered;
+        ++m_inFlight;
+        lookupAlbum(album);
     }
+
     emit progressChanged();
-
-    if (m_index >= m_pending.size()) {
+    if (m_inFlight == 0 && m_nextIndex >= m_pending.size())
         finishRun(false);
-        return;
-    }
-
-    const Album album = m_pending[m_index];
-    ++m_report.considered;
-    queryMusicBrainz(album);
 }
 
-void ArtworkFetcher::queryMusicBrainz(const Album &album) {
-    QUrl url(QStringLiteral("https://musicbrainz.org/ws/2/release/"));
+void ArtworkFetcher::lookupAlbum(const Album &album) {
+    queryDeezerAlbum(album);
+}
+
+void ArtworkFetcher::queryItunesAlbum(const Album &album) {
+    const QString artist = primaryArtist(album.artist);
+    const QString title = cleanAlbumTitle(album.title);
+    const QString searchTerm = artist + QLatin1Char(' ') + (title.isEmpty() ? album.title : title);
+
+    QUrl url(QStringLiteral("https://itunes.apple.com/search"));
     QUrlQuery query;
-    query.addQueryItem(QStringLiteral("query"),
-                       QStringLiteral("release:\"%1\" AND artist:\"%2\"")
-                           .arg(escapeLucene(album.title), escapeLucene(album.artist)));
-    query.addQueryItem(QStringLiteral("fmt"), QStringLiteral("json"));
-    query.addQueryItem(QStringLiteral("limit"), QStringLiteral("5"));
+    query.addQueryItem(QStringLiteral("term"), searchTerm);
+    query.addQueryItem(QStringLiteral("entity"), QStringLiteral("album"));
+    query.addQueryItem(QStringLiteral("limit"), QStringLiteral("15"));
     url.setQuery(query);
 
     QNetworkRequest req(url);
+    req.setTransferTimeout(9000);
+    req.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(kUserAgent));
+
+    QNetworkReply *reply = m_network.get(req);
+    m_activeReplies.insert(reply);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, album] {
+        m_activeReplies.remove(reply);
+        reply->deleteLater();
+        if (m_cancelRequested) {
+            completeOne();
+            return;
+        }
+
+        QString bestUrl;
+        double bestScore = 0.0;
+        if (reply->error() == QNetworkReply::NoError) {
+            const QJsonArray results =
+                QJsonDocument::fromJson(reply->readAll()).object().value(QStringLiteral("results")).toArray();
+            for (const QJsonValue &val : results) {
+                const QJsonObject item = val.toObject();
+                const QString candTitle = item.value(QStringLiteral("collectionName")).toString();
+                const QString candArtist = item.value(QStringLiteral("artistName")).toString();
+                const QString artUrl = item.value(QStringLiteral("artworkUrl100")).toString();
+                if (artUrl.isEmpty())
+                    continue;
+                const double score = matchScore(album.title, album.artist, candTitle, candArtist);
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestUrl = artUrl;
+                }
+            }
+        }
+
+        if (!bestUrl.isEmpty()) {
+            bestUrl.replace(QStringLiteral("100x100bb"), QStringLiteral("600x600bb"));
+            downloadCover(album, QUrl(bestUrl), 2 /* fallback to iTunes song */);
+        } else {
+            queryItunesSong(album);
+        }
+    });
+}
+
+void ArtworkFetcher::queryDeezerAlbum(const Album &album) {
+    if (m_cancelRequested) {
+        completeOne();
+        return;
+    }
+
+    const QString artist = primaryArtist(album.artist);
+    const QString title = cleanAlbumTitle(album.title);
+    const QString term = artist + QLatin1Char(' ') + (title.isEmpty() ? album.title : title);
+
+    QUrl url(QStringLiteral("https://api.deezer.com/search/album"));
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("q"), term);
+    query.addQueryItem(QStringLiteral("limit"), QStringLiteral("12"));
+    url.setQuery(query);
+
+    QNetworkRequest req(url);
+    req.setTransferTimeout(9000);
+    req.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(kUserAgent));
+
+    QNetworkReply *reply = m_network.get(req);
+    m_activeReplies.insert(reply);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, album] {
+        m_activeReplies.remove(reply);
+        reply->deleteLater();
+        if (m_cancelRequested) {
+            completeOne();
+            return;
+        }
+
+        QString bestUrl;
+        double bestScore = 0.0;
+        if (reply->error() == QNetworkReply::NoError) {
+            const QJsonArray data =
+                QJsonDocument::fromJson(reply->readAll()).object().value(QStringLiteral("data")).toArray();
+            for (const QJsonValue &val : data) {
+                const QJsonObject item = val.toObject();
+                const QString candTitle = item.value(QStringLiteral("title")).toString();
+                const QString candArtist =
+                    item.value(QStringLiteral("artist")).toObject().value(QStringLiteral("name")).toString();
+                QString artUrl = item.value(QStringLiteral("cover_xl")).toString();
+                if (artUrl.isEmpty())
+                    artUrl = item.value(QStringLiteral("cover_big")).toString();
+                if (artUrl.isEmpty())
+                    continue;
+                const double score = matchScore(album.title, album.artist, candTitle, candArtist);
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestUrl = artUrl;
+                }
+            }
+        }
+
+        if (!bestUrl.isEmpty()) {
+            downloadCover(album, QUrl(bestUrl), 1 /* fallback to iTunes album */);
+        } else {
+            queryItunesAlbum(album);
+        }
+    });
+}
+
+void ArtworkFetcher::queryItunesSong(const Album &album) {
+    if (m_cancelRequested) {
+        completeOne();
+        return;
+    }
+
+    const QString artist = primaryArtist(album.artist);
+    const QString title = cleanAlbumTitle(album.title);
+    const QString searchTerm = artist + QLatin1Char(' ') + (title.isEmpty() ? album.title : title);
+
+    QUrl url(QStringLiteral("https://itunes.apple.com/search"));
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("term"), searchTerm);
+    query.addQueryItem(QStringLiteral("entity"), QStringLiteral("song"));
+    query.addQueryItem(QStringLiteral("limit"), QStringLiteral("15"));
+    url.setQuery(query);
+
+    QNetworkRequest req(url);
+    req.setTransferTimeout(9000);
+    req.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(kUserAgent));
+
+    QNetworkReply *reply = m_network.get(req);
+    m_activeReplies.insert(reply);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, album] {
+        m_activeReplies.remove(reply);
+        reply->deleteLater();
+        if (m_cancelRequested) {
+            completeOne();
+            return;
+        }
+
+        QString bestUrl;
+        double bestScore = 0.0;
+        if (reply->error() == QNetworkReply::NoError) {
+            const QJsonArray results =
+                QJsonDocument::fromJson(reply->readAll()).object().value(QStringLiteral("results")).toArray();
+            for (const QJsonValue &val : results) {
+                const QJsonObject item = val.toObject();
+                const QString candAlbum = item.value(QStringLiteral("collectionName")).toString();
+                const QString candTrack = item.value(QStringLiteral("trackName")).toString();
+                const QString candArtist = item.value(QStringLiteral("artistName")).toString();
+                const QString artUrl = item.value(QStringLiteral("artworkUrl100")).toString();
+                if (artUrl.isEmpty())
+                    continue;
+                const double s1 = matchScore(album.title, album.artist, candAlbum, candArtist);
+                const double s2 = matchScore(album.title, album.artist, candTrack, candArtist);
+                const double score = qMax(s1, s2);
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestUrl = artUrl;
+                }
+            }
+        }
+
+        if (!bestUrl.isEmpty()) {
+            bestUrl.replace(QStringLiteral("100x100bb"), QStringLiteral("600x600bb"));
+            downloadCover(album, QUrl(bestUrl), 0);
+        } else {
+            ++m_report.unavailable;
+            completeOne();
+        }
+    });
+}
+
+void ArtworkFetcher::downloadCover(const Album &album, const QUrl &imageUrl, int fallbackStage) {
+    if (m_cancelRequested) {
+        completeOne();
+        return;
+    }
+
+    QNetworkRequest req(imageUrl);
     req.setTransferTimeout(10000);
     req.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(kUserAgent));
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
 
     QNetworkReply *reply = m_network.get(req);
-    m_activeReply = reply;
-    connect(reply, &QNetworkReply::finished, this, [this, reply, album] {
+    m_activeReplies.insert(reply);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, album, fallbackStage] {
+        m_activeReplies.remove(reply);
         reply->deleteLater();
-        if (m_activeReply == reply)
-            m_activeReply = nullptr;
         if (m_cancelRequested) {
-            finishRun(true);
-            return;
-        }
-
-        QString mbid;
-        if (reply->error() == QNetworkReply::NoError) {
-            const QJsonObject root = QJsonDocument::fromJson(reply->readAll()).object();
-            const QJsonArray releases = root.value(QStringLiteral("releases")).toArray();
-            const QString titleKey = normalizedKey(album.title);
-            const QString artistKey = normalizedKey(album.artist);
-
-            for (const QJsonValue &val : releases) {
-                const QJsonObject rel = val.toObject();
-                if (normalizedKey(rel.value(QStringLiteral("title")).toString()) != titleKey)
-                    continue;
-                const QJsonArray credits = rel.value(QStringLiteral("artist-credit")).toArray();
-                QString artistJoined;
-                for (const QJsonValue &c : credits)
-                    artistJoined += c.toObject().value(QStringLiteral("name")).toString();
-                if (normalizedKey(artistJoined) == artistKey) {
-                    mbid = rel.value(QStringLiteral("id")).toString();
-                    if (!mbid.isEmpty())
-                        break;
-                }
-            }
-        }
-
-        if (!mbid.isEmpty()) {
-            const QUrl coverUrl(QStringLiteral("https://coverartarchive.org/release/%1/front-500").arg(mbid));
-            downloadCover(album, coverUrl, true /* fallbackToItunes */);
-        } else {
-            queryItunes(album);
-        }
-    });
-}
-
-void ArtworkFetcher::queryItunes(const Album &album) {
-    if (m_cancelRequested) {
-        finishRun(true);
-        return;
-    }
-
-    QUrl url(QStringLiteral("https://itunes.apple.com/search"));
-    QUrlQuery query;
-    query.addQueryItem(QStringLiteral("term"), album.artist + QLatin1Char(' ') + album.title);
-    query.addQueryItem(QStringLiteral("entity"), QStringLiteral("album"));
-    query.addQueryItem(QStringLiteral("limit"), QStringLiteral("10"));
-    url.setQuery(query);
-
-    QNetworkRequest req(url);
-    req.setTransferTimeout(12000);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(kUserAgent));
-
-    QNetworkReply *reply = m_network.get(req);
-    m_activeReply = reply;
-    connect(reply, &QNetworkReply::finished, this, [this, reply, album] {
-        reply->deleteLater();
-        if (m_activeReply == reply)
-            m_activeReply = nullptr;
-        if (m_cancelRequested) {
-            finishRun(true);
+            completeOne();
             return;
         }
 
         if (reply->error() != QNetworkReply::NoError) {
+            if (fallbackStage == 1) {
+                queryItunesAlbum(album);
+                return;
+            }
+            if (fallbackStage == 2) {
+                queryItunesSong(album);
+                return;
+            }
             ++m_report.failed;
-            scheduleNext();
-            return;
-        }
-        const QJsonObject root = QJsonDocument::fromJson(reply->readAll()).object();
-        const QJsonArray results = root.value(QStringLiteral("results")).toArray();
-        const QString titleKey = normalizedKey(album.title);
-        const QString artistKey = normalizedKey(album.artist);
-
-        QString matchedUrl;
-        for (const QJsonValue &val : results) {
-            const QJsonObject item = val.toObject();
-            if (normalizedKey(item.value(QStringLiteral("collectionName")).toString()) == titleKey
-                && normalizedKey(item.value(QStringLiteral("artistName")).toString()) == artistKey) {
-                matchedUrl = item.value(QStringLiteral("artworkUrl100")).toString();
-                if (!matchedUrl.isEmpty())
-                    break;
-            }
-        }
-        if (matchedUrl.isEmpty()) {
-            ++m_report.unavailable;
-            scheduleNext();
-            return;
-        }
-        matchedUrl.replace(QStringLiteral("100x100bb"), QStringLiteral("600x600bb"));
-        downloadCover(album, QUrl(matchedUrl), false);
-    });
-}
-
-void ArtworkFetcher::downloadCover(const Album &album, const QUrl &imageUrl, bool fallbackToItunes) {
-    if (m_cancelRequested) {
-        finishRun(true);
-        return;
-    }
-
-    QNetworkRequest req(imageUrl);
-    req.setTransferTimeout(12000);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(kUserAgent));
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-
-    QNetworkReply *reply = m_network.get(req);
-    m_activeReply = reply;
-    connect(reply, &QNetworkReply::finished, this, [this, reply, album, fallbackToItunes] {
-        reply->deleteLater();
-        if (m_activeReply == reply)
-            m_activeReply = nullptr;
-        if (m_cancelRequested) {
-            finishRun(true);
+            completeOne();
             return;
         }
 
-        if (reply->error() != QNetworkReply::NoError) {
-            if (fallbackToItunes) {
-                queryItunes(album);
-            } else {
-                ++m_report.failed;
-                scheduleNext();
-            }
-            return;
-        }
         const QString contentType = reply->header(QNetworkRequest::ContentTypeHeader).toString();
         const ArtworkResult art = m_cache.storeRemote(reply->readAll(), contentType);
         if (art.path.isEmpty()) {
-            if (fallbackToItunes) {
-                queryItunes(album);
+            if (fallbackStage == 1) {
+                queryItunesAlbum(album);
+                return;
+            }
+            if (fallbackStage == 2) {
+                queryItunesSong(album);
                 return;
             }
             ++m_report.failed;
@@ -285,6 +469,6 @@ void ArtworkFetcher::downloadCover(const Album &album, const QUrl &imageUrl, boo
         } else {
             ++m_report.failed;
         }
-        scheduleNext();
+        completeOne();
     });
 }
