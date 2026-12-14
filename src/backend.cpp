@@ -1498,7 +1498,7 @@ void Backend::setReducedMotion(bool reduced) {
 }
 
 void Backend::setVisualizerMode(int mode) {
-    const int clamped = qBound(0, mode, 5);
+    const int clamped = qBound(0, mode, 8);
     if (m_settings.visualizerMode == clamped)
         return;
     m_settings.visualizerMode = clamped;

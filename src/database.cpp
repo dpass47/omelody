@@ -1347,7 +1347,7 @@ StoredQueue Database::loadQueue() const {
             out.settings.outputDevice = s.colText(13);
             out.settings.notificationsEnabled = s.colInt(14) != 0;
             out.settings.reducedMotion = s.colInt(15) != 0;
-            out.settings.visualizerMode = qBound(0, s.colInt(16), 5);
+            out.settings.visualizerMode = qBound(0, s.colInt(16), 8);
             out.settings.themeMode = s.colText(17);
             if (out.settings.themeMode.isEmpty())
                 out.settings.themeMode = QStringLiteral("desktop");
@@ -1418,7 +1418,7 @@ bool Database::saveSettings(const PlaybackSettings &settings, QString *error) {
     s.bindText(14, settings.outputDevice);
     s.bindInt(15, settings.notificationsEnabled ? 1 : 0);
     s.bindInt(16, settings.reducedMotion ? 1 : 0);
-    s.bindInt(17, qBound(0, settings.visualizerMode, 5));
+    s.bindInt(17, qBound(0, settings.visualizerMode, 8));
     s.bindText(18, settings.themeMode);
     s.bindText(19, settings.customAccent);
     s.bindInt(20, settings.ambientGlow ? 1 : 0);

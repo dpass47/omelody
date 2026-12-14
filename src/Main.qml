@@ -1851,7 +1851,10 @@ ApplicationWindow {
                                                     { id: 2, label: qsTr("Scope") },
                                                     { id: 3, label: qsTr("Bloom") },
                                                     { id: 4, label: qsTr("Nebula") },
-                                                    { id: 5, label: qsTr("Tunnel") }
+                                                    { id: 5, label: qsTr("Tunnel") },
+                                                    { id: 6, label: qsTr("Matrix") },
+                                                    { id: 7, label: qsTr("Beams") },
+                                                    { id: 8, label: qsTr("Waves") }
                                                 ]
                                                 delegate: Button {
                                                     id: modeBtn
@@ -2157,14 +2160,17 @@ ApplicationWindow {
                                             peakCaps: backend.visualizerPeakCaps
                                             showGrid: backend.visualizerShowGrid
                                             bloomSpin: backend.visualizerBloomSpin
+                                            trackTitle: backend.hasCurrentTrack ? backend.currentTitle : ""
+                                            trackArtist: backend.hasCurrentTrack ? backend.currentArtist : ""
                                             active: win.currentView === 5 && win.visible && !win.miniPlayer
-                                            visible: backend.visualizerMode < 4
+                                            visible: backend.visualizerMode !== 4 && backend.visualizerMode !== 5
                                         }
 
                                         // GPU RHI fragment shader modes (Nebula & Tunnel)
                                         Loader {
                                             anchors.fill: parent
-                                            active: backend.visualizerMode >= 4 && win.currentView === 5 && win.visible && !win.miniPlayer
+                                            active: (backend.visualizerMode === 4 || backend.visualizerMode === 5)
+                                                    && win.currentView === 5 && win.visible && !win.miniPlayer
                                             sourceComponent: ShaderEffect {
                                                 property real uTime: visualizer.shaderTime
                                                 property real uBass: visualizer.bassLevel

@@ -23,6 +23,8 @@ class VisualizerItem : public QQuickPaintedItem {
     Q_PROPERTY(bool peakCaps READ peakCaps WRITE setPeakCaps NOTIFY styleChanged)
     Q_PROPERTY(bool showGrid READ showGrid WRITE setShowGrid NOTIFY styleChanged)
     Q_PROPERTY(bool bloomSpin READ bloomSpin WRITE setBloomSpin NOTIFY styleChanged)
+    Q_PROPERTY(QString trackTitle READ trackTitle WRITE setTrackTitle NOTIFY trackInfoChanged)
+    Q_PROPERTY(QString trackArtist READ trackArtist WRITE setTrackArtist NOTIFY trackInfoChanged)
     Q_PROPERTY(QColor primaryColor READ primaryColor NOTIFY primaryColorChanged)
     Q_PROPERTY(bool receivingAudio READ receivingAudio NOTIFY telemetryChanged)
     Q_PROPERTY(int frameCount READ frameCount NOTIFY telemetryChanged)
@@ -73,6 +75,12 @@ public:
     bool bloomSpin() const { return m_bloomSpin; }
     void setBloomSpin(bool enabled);
 
+    QString trackTitle() const { return m_trackTitle; }
+    void setTrackTitle(const QString &title);
+
+    QString trackArtist() const { return m_trackArtist; }
+    void setTrackArtist(const QString &artist);
+
     QColor primaryColor() const;
 
     bool receivingAudio() const { return m_receivingAudio; }
@@ -95,6 +103,7 @@ signals:
     void modeChanged();
     void reducedMotionChanged();
     void styleChanged();
+    void trackInfoChanged();
     void primaryColorChanged();
     void telemetryChanged();
     void shaderUniformsChanged();
@@ -107,6 +116,24 @@ private:
     void paintSpectrumBars(QPainter *p, const QRectF &rect, bool withScope);
     void paintOscilloscope(QPainter *p, const QRectF &rect, bool fullHeight);
     void paintRadialBloom(QPainter *p, const QRectF &rect);
+    void paintTteMatrix(QPainter *p, const QRectF &rect);
+    void paintTteBeams(QPainter *p, const QRectF &rect);
+    void paintTteWaves(QPainter *p, const QRectF &rect);
+
+    struct MatrixDrop {
+        qreal y = 0.0;
+        qreal speed = 1.0;
+        int length = 10;
+        quint32 seed = 1;
+    };
+    struct BeamPulse {
+        bool horizontal = true;
+        qreal pos = 0.0;      // 0..1 across axis
+        qreal progress = 0.0; // 0..1 travel across screen
+        qreal speed = 1.0;
+        qreal intensity = 1.0;
+        qreal hueT = 0.5;
+    };
 
     static constexpr size_t kHistoryFrames = 14;
 
@@ -123,10 +150,16 @@ private:
     bool m_peakCaps = true;
     bool m_showGrid = true;
     bool m_bloomSpin = true;
+    QString m_trackTitle;
+    QString m_trackArtist;
     bool m_receivingAudio = false;
     int m_frameCount = 0;
     qreal m_shaderTime = 0.0;
     qreal m_bloomAngle = 0.0;
+    qreal m_prevBass = 0.0;
+    qreal m_prevTreble = 0.0;
+    QVector<MatrixDrop> m_matrixDrops;
+    QVector<BeamPulse> m_beams;
     QTimer m_timer;
     AudioAnalysisFrame m_frame;
     std::deque<std::array<float, AudioAnalysisFrame::kWaveformPoints>> m_history;

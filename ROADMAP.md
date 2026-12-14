@@ -58,6 +58,7 @@
 - [x] Collapsible **Visualizer Studio** customization bar (`Customize` button or `V` on Visualizer page) persisted via SQLite migration v8
 - [x] 9 live color palettes (`Album`, `Theme`, `Neon`, `Sunset`, `Aurora`, `Inferno`, `Ocean`, `Prism` animated rainbow, and `Custom` `#RRGGBB` hex) driving Spectrum, Hybrid, Scope, Bloom, Nebula, and Tunnel
 - [x] 4 visual styles (`Smooth`, `Mirror`, `LED`, `Neon glow`), live `Reactivity` gain slider (`0.4×`–`2.2×`), and toggles for `Peaks` (including radial peak dots in Bloom), `Spin` (audio-reactive Bloom rotation), and `Stage glow`
+- [x] 3 TTE (TerminalTextEffects)-inspired audio-reactive monospace modes: **Matrix** (FFT digital rain + center track plate), **Beams** (criss-crossing scanner beams illuminating the playing track title in the grid), and **Waves** (rolling ASCII/block audio ocean)
 
 ## Milestone 4 — Production Polish, CLI, Shell Plugin & Packaging (`v1.0.0`)
 
