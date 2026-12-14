@@ -85,6 +85,7 @@ struct PlaybackSettings {
     QString themeMode = QStringLiteral("desktop"); // "desktop", "dark", "amoled", "light"
     QString customAccent;                          // empty = follow desktop accent
     bool ambientGlow = true;
+    bool autoFetchLyrics = true;
 };
 
 struct OutputDevice {

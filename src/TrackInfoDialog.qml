@@ -24,6 +24,14 @@ Dialog {
 
     property bool editMode: false
 
+    Connections {
+        target: backend
+        function onInspectedTrackChanged() {
+            if (dlg.opened && !dlg.editMode)
+                dlg.syncFields()
+        }
+    }
+
     function openForTrack(trackId) {
         backend.inspectTrack(trackId)
         editMode = false
@@ -223,6 +231,14 @@ Dialog {
                 Layout.fillWidth: true
                 Layout.topMargin: 6
                 spacing: 8
+
+                Button {
+                    text: backend.matchingMetadata ? qsTr("Matching…") : qsTr("Match album online")
+                    enabled: !backend.matchingMetadata && (backend.inspectedTrack.id || 0) > 0
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: backend.matchTrackMetadata(backend.inspectedTrack.id)
+                }
 
                 Item { Layout.fillWidth: true }
 

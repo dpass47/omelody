@@ -23,6 +23,8 @@
 #include "database.h"
 #include "filepicker.h"
 #include "lyrics.h"
+#include "lyricsfetcher.h"
+#include "metadatamatcher.h"
 #include "playlistio.h"
 #include "scanner.h"
 #include "theme.h"
@@ -514,6 +516,97 @@ private slots:
         QCOMPARE(restored.themeMode(), QString("amoled"));
         QCOMPARE(restored.customAccent(), QString("#1db954"));
         QCOMPARE(restored.ambientGlow(), false);
+    }
+
+    void lrclibLyricsCacheAndUnknownAlbumMatcherWorkSafely() {
+        // 1. Cached LRC lyrics save & reload cleanly without touching audio files.
+        QTemporaryDir dir;
+        const QString fakeAudio = dir.filePath("song.opus");
+        const QString lyricsCache = dir.filePath("lyrics");
+        QVERIFY(LyricsParser::saveCachedLyrics(lyricsCache, fakeAudio, "[00:01.20]First line\n[00:04.50]Second line\n"));
+        QVERIFY(LyricsParser::hasLocalOrCachedLyrics(fakeAudio, lyricsCache));
+        const LoadedLyrics loaded = LyricsParser::loadForAudioFile(fakeAudio, lyricsCache);
+        QVERIFY(loaded.synced);
+        QCOMPARE(loaded.source, QString("lrclib"));
+        QCOMPARE(loaded.lines.size(), 2);
+        QCOMPARE(loaded.lines[0].text, QString("First line"));
+
+        // 2. LRCLIB candidate selection prefers synced lyrics and checks duration.
+        Track wanted;
+        wanted.title = QStringLiteral("All My Life (feat. J. Cole)");
+        wanted.artist = QStringLiteral("Lil Durk, J. Cole");
+        wanted.durationSeconds = 223;
+
+        QVariantMap plainCand{{"trackName", "All My Life"}, {"artistName", "Lil Durk"}, {"duration", 223.0},
+                              {"plainLyrics", "Plain only"}, {"syncedLyrics", ""}};
+        QVariantMap wrongDurCand{{"trackName", "All My Life"}, {"artistName", "Lil Durk"}, {"duration", 310.0},
+                                 {"plainLyrics", ""}, {"syncedLyrics", "[00:01.00]Wrong remix"}};
+        QVariantMap syncedCand{{"trackName", "All My Life"}, {"artistName", "Lil Durk"}, {"duration", 224.0},
+                               {"plainLyrics", "Plain"}, {"syncedLyrics", "[00:00.72]Synced line"}};
+
+        bool synced = false;
+        const QString picked = LyricsFetcher::selectBestCandidate({plainCand, wrongDurCand, syncedCand}, wanted, &synced);
+        QVERIFY(synced);
+        QCOMPARE(picked, QString("[00:00.72]Synced line"));
+
+        // 3. Unknown-album metadata matcher extracts Artist - Title from filenames and enforces duration tolerance.
+        Track untagged;
+        untagged.path = QStringLiteral("/music/03 - Daft Punk - Digital Love (Official Audio).mp3");
+        untagged.title = QStringLiteral("03 - Daft Punk - Digital Love (Official Audio)");
+        untagged.artist = QString();
+        untagged.album = QString();
+        untagged.durationSeconds = 298;
+
+        const TrackMatchHint hint = MetadataMatcher::extractSearchHint(untagged);
+        QCOMPARE(hint.artist, QString("Daft Punk"));
+        QCOMPARE(hint.title, QString("Digital Love"));
+
+        TrackMetadataCandidate goodCand;
+        goodCand.title = QStringLiteral("Digital Love");
+        goodCand.artist = QStringLiteral("Daft Punk");
+        goodCand.album = QStringLiteral("Discovery");
+        goodCand.durationSeconds = 301;
+
+        TrackMetadataCandidate badRemix;
+        badRemix.title = QStringLiteral("Digital Love");
+        badRemix.artist = QStringLiteral("Daft Punk");
+        badRemix.album = QStringLiteral("Discovery Remix");
+        badRemix.durationSeconds = 420;
+
+        QVERIFY(MetadataMatcher::scoreCandidate(untagged, hint, goodCand) >= 0.85);
+        QCOMPARE(MetadataMatcher::scoreCandidate(untagged, hint, badRemix), 0.0);
+
+        // 4. Database tracksNeedingAlbumMetadata + non-destructive applyMatchedTrackMetadata + autoFetchLyrics persistence.
+        Database db;
+        QString err;
+        QVERIFY2(db.open(dir.filePath("meta.sqlite3"), &err), qPrintable(err));
+        db.reconcileSource("/music", {untagged}, &err);
+        const QVector<Track> needing = db.tracksNeedingAlbumMetadata();
+        QCOMPARE(needing.size(), 1);
+
+        Track matched = needing[0];
+        matched.artist = QStringLiteral("Daft Punk");
+        matched.albumArtist = QStringLiteral("Daft Punk");
+        matched.album = QStringLiteral("Discovery");
+        matched.year = 2001;
+        matched.trackNumber = 3;
+        QVERIFY(db.applyMatchedTrackMetadata(needing[0].id, matched, &err));
+        QVERIFY(db.tracksNeedingAlbumMetadata().isEmpty());
+        const Track updated = db.trackById(needing[0].id);
+        QCOMPARE(updated.album, QString("Discovery"));
+        QCOMPARE(updated.year, 2001);
+        QCOMPARE(updated.trackNumber, 3);
+
+        // autoFetchLyrics setting persists cleanly across Backend restarts.
+        QTemporaryDir backendDir;
+        {
+            Backend b(backendDir.path(), true, false, new FakeFilePicker({}));
+            QCOMPARE(b.autoFetchLyrics(), true);
+            b.setAutoFetchLyrics(false);
+            QCOMPARE(b.autoFetchLyrics(), false);
+        }
+        Backend b2(backendDir.path(), true, false, new FakeFilePicker({}));
+        QCOMPARE(b2.autoFetchLyrics(), false);
     }
 
     // --- Milestone 1: DSP, Gapless, Resume Position & Play History ---

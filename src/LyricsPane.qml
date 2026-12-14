@@ -10,6 +10,7 @@ Rectangle {
     property color panelColor: theme.light ? Qt.darker(theme.background, 1.04) : Qt.lighter(theme.background, 1.12)
     property color borderColor: Qt.alpha(theme.colors.selection, 0.75)
     property color appAccent: theme.accent
+    property color appAccentForeground: theme.accentForeground
     property color appForeground: theme.foreground
     property color mutedColor: theme.colors.muted
     property color selectionColor: theme.colors.selection
@@ -42,7 +43,7 @@ Rectangle {
 
         RowLayout {
             Layout.fillWidth: true
-            spacing: 8
+            spacing: 6
 
             Label {
                 Layout.fillWidth: true
@@ -61,6 +62,26 @@ Rectangle {
             }
 
             ToolButton {
+                id: fetchLyricsHeaderBtn
+                visible: backend.hasCurrentTrack
+                enabled: !backend.fetchingLyrics
+                Layout.preferredWidth: 28
+                Layout.preferredHeight: 28
+                focusPolicy: Qt.NoFocus
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Fetch synced lyrics")
+                contentItem: Item {
+                    Icon {
+                        anchors.centerIn: parent
+                        name: "refresh"
+                        size: 14
+                        color: fetchLyricsHeaderBtn.hovered ? root.appAccent : root.mutedColor
+                    }
+                }
+                onClicked: backend.fetchLyricsForCurrentTrack()
+            }
+
+            ToolButton {
                 Layout.preferredWidth: 28
                 Layout.preferredHeight: 28
                 focusPolicy: Qt.NoFocus
@@ -73,6 +94,7 @@ Rectangle {
 
         ListView {
             id: lyricsList
+            visible: backend.lyricsModel.hasLyrics
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
@@ -89,11 +111,11 @@ Rectangle {
                 required property bool active
 
                 width: ListView.view.width
-                height: lyricLabel.implicitHeight + 12
-                radius: 6
+                height: lyricLabel.implicitHeight + 14
+                radius: 8
                 color: lyricRow.active
-                       ? Qt.alpha(root.appAccent, 0.14)
-                       : (lyricHover.hovered && lyricRow.timeSeconds >= 0 ? Qt.alpha(root.selectionColor, 0.35) : "transparent")
+                       ? Qt.alpha(root.appAccent, 0.16)
+                       : (lyricHover.hovered && lyricRow.timeSeconds >= 0 ? Qt.alpha(root.selectionColor, 0.4) : "transparent")
 
                 HoverHandler { id: lyricHover }
 
@@ -109,8 +131,8 @@ Rectangle {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    anchors.leftMargin: 8
-                    anchors.rightMargin: 8
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
                     wrapMode: Text.Wrap
                     text: lyricRow.text
                     font.pixelSize: lyricRow.active ? 15 : 13
@@ -124,18 +146,18 @@ Rectangle {
             visible: !backend.lyricsModel.hasLyrics
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: 8
+            spacing: 10
 
             Item { Layout.fillHeight: true }
             Icon {
                 Layout.alignment: Qt.AlignHCenter
                 name: "lyrics"
-                size: 28
+                size: 30
                 color: Qt.alpha(root.mutedColor, 0.6)
             }
             Label {
                 Layout.alignment: Qt.AlignHCenter
-                text: qsTr("No lyrics found")
+                text: backend.fetchingLyrics ? qsTr("Searching for lyrics…") : qsTr("No lyrics loaded yet")
                 font.pixelSize: 14
                 font.bold: true
                 color: root.appForeground
@@ -144,9 +166,29 @@ Rectangle {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
-                text: qsTr("Place a matching .lrc file beside the track or embed lyrics in its metadata tags.")
+                text: qsTr("Fetch timestamped live lyrics from LRCLIB, or place a matching .lrc file beside the track.")
                 font.pixelSize: 12
                 color: root.mutedColor
+            }
+            Button {
+                id: fetchLyricsEmptyBtn
+                visible: backend.hasCurrentTrack
+                enabled: !backend.fetchingLyrics
+                Layout.alignment: Qt.AlignHCenter
+                Layout.topMargin: 4
+                text: backend.fetchingLyrics ? qsTr("Fetching…") : qsTr("Fetch synced lyrics")
+                highlighted: true
+                focusPolicy: Qt.NoFocus
+                Material.roundedScale: theme.radius
+                onClicked: backend.fetchLyricsForCurrentTrack()
+                contentItem: Label {
+                    text: fetchLyricsEmptyBtn.text
+                    font.pixelSize: 12
+                    font.bold: true
+                    color: root.appAccentForeground
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
             }
             Item { Layout.fillHeight: true }
         }

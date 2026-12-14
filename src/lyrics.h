@@ -12,13 +12,16 @@ struct LyricLine {
 struct LoadedLyrics {
     QVector<LyricLine> lines;
     bool synced = false;
-    QString source; // "sidecar" or "embedded"
+    QString source; // "sidecar", "embedded", or "lrclib"
 };
 
 class LyricsParser {
 public:
     static LoadedLyrics parseText(const QString &rawText, const QString &sourceLabel = {});
-    static LoadedLyrics loadForAudioFile(const QString &audioPath);
+    static LoadedLyrics loadForAudioFile(const QString &audioPath, const QString &cacheDir = {});
+    static QString cacheFilePath(const QString &cacheDir, const QString &audioPath);
+    static bool saveCachedLyrics(const QString &cacheDir, const QString &audioPath, const QString &rawText);
+    static bool hasLocalOrCachedLyrics(const QString &audioPath, const QString &cacheDir);
 };
 
 class LyricsModel : public QAbstractListModel {

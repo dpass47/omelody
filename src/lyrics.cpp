@@ -1,5 +1,6 @@
 #include "lyrics.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -52,6 +53,37 @@ QString extractEmbeddedLyrics(const QString &audioPath) {
 }
 
 } // namespace
+
+QString LyricsParser::cacheFilePath(const QString &cacheDir, const QString &audioPath) {
+    if (cacheDir.isEmpty() || audioPath.isEmpty())
+        return {};
+    const QByteArray hash =
+        QCryptographicHash::hash(audioPath.toUtf8(), QCryptographicHash::Sha256).toHex().left(24);
+    return cacheDir + QLatin1Char('/') + QString::fromLatin1(hash) + QStringLiteral(".lrc");
+}
+
+bool LyricsParser::saveCachedLyrics(const QString &cacheDir, const QString &audioPath, const QString &rawText) {
+    const QString trimmed = rawText.trimmed();
+    if (cacheDir.isEmpty() || audioPath.isEmpty() || trimmed.isEmpty())
+        return false;
+    QDir().mkpath(cacheDir);
+    const QString path = cacheFilePath(cacheDir, audioPath);
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+        return false;
+    const QByteArray utf8 = trimmed.toUtf8();
+    return f.write(utf8) == utf8.size();
+}
+
+bool LyricsParser::hasLocalOrCachedLyrics(const QString &audioPath, const QString &cacheDir) {
+    if (audioPath.isEmpty())
+        return false;
+    if (!cacheDir.isEmpty() && QFileInfo::exists(cacheFilePath(cacheDir, audioPath)))
+        return true;
+    if (!findSidecarLrc(audioPath).isEmpty())
+        return true;
+    return !extractEmbeddedLyrics(audioPath).isEmpty();
+}
 
 LoadedLyrics LyricsParser::parseText(const QString &rawText, const QString &sourceLabel) {
     LoadedLyrics out;
@@ -126,7 +158,7 @@ LoadedLyrics LyricsParser::parseText(const QString &rawText, const QString &sour
     return out;
 }
 
-LoadedLyrics LyricsParser::loadForAudioFile(const QString &audioPath) {
+LoadedLyrics LyricsParser::loadForAudioFile(const QString &audioPath, const QString &cacheDir) {
     if (audioPath.isEmpty())
         return {};
 
@@ -145,6 +177,18 @@ LoadedLyrics LyricsParser::loadForAudioFile(const QString &audioPath) {
         LoadedLyrics parsed = parseText(embedded, QStringLiteral("embedded"));
         if (!parsed.lines.isEmpty())
             return parsed;
+    }
+
+    if (!cacheDir.isEmpty()) {
+        const QString cached = cacheFilePath(cacheDir, audioPath);
+        if (QFileInfo::exists(cached)) {
+            QFile f(cached);
+            if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                LoadedLyrics parsed = parseText(QString::fromUtf8(f.readAll()), QStringLiteral("lrclib"));
+                if (!parsed.lines.isEmpty())
+                    return parsed;
+            }
+        }
     }
     return {};
 }

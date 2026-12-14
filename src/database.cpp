@@ -395,6 +395,19 @@ bool Database::migrate(QString *error) {
             return false;
         }
     }
+
+    if (version < 6) {
+        const char *ddl6 = R"SQL(
+            BEGIN IMMEDIATE;
+            ALTER TABLE playback_settings ADD COLUMN auto_fetch_lyrics INTEGER NOT NULL DEFAULT 1;
+            INSERT OR IGNORE INTO schema_migrations(version) VALUES (6);
+            COMMIT;
+        )SQL";
+        if (!exec(ddl6, error)) {
+            exec("ROLLBACK;");
+            return false;
+        }
+    }
     return true;
 }
 
@@ -716,6 +729,22 @@ QVector<Album> Database::albumsMissingArtwork() const {
     return out;
 }
 
+QVector<Track> Database::tracksNeedingAlbumMetadata() const {
+    QMutexLocker lock(&m_mutex);
+    QVector<Track> out;
+    if (!m_db)
+        return out;
+    const QByteArray sql =
+        QByteArray("SELECT ") + kTrackColumns
+        + " FROM tracks WHERE album IS NULL OR trim(album) = '' OR album = 'Unknown album' "
+          "OR artist IS NULL OR trim(artist) = '' OR artist = 'Unknown artist' "
+          "ORDER BY lower(title), id";
+    Stmt s(m_db, sql.constData());
+    while (s.valid() && s.step() == SQLITE_ROW)
+        out.append(readTrack(s));
+    return out;
+}
+
 QVector<Album> Database::artistAlbums(const QString &artist) const {
     QMutexLocker lock(&m_mutex);
     QVector<Album> out;
@@ -870,6 +899,35 @@ bool Database::updateTrackMetadata(qint64 trackId, const Track &updated, QString
     s.bindInt64(9, updated.fileSize);
     s.bindInt64(10, updated.modifiedAt);
     s.bindInt64(11, trackId);
+    if (s.step() != SQLITE_DONE) {
+        if (error)
+            *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+        return false;
+    }
+    return true;
+}
+
+bool Database::applyMatchedTrackMetadata(qint64 trackId, const Track &matched, QString *error) {
+    QMutexLocker lock(&m_mutex);
+    if (!m_db || trackId <= 0)
+        return false;
+    Stmt s(m_db,
+           "UPDATE tracks SET artist = COALESCE(NULLIF(?1, ''), artist), "
+           "album_artist = COALESCE(NULLIF(?2, ''), album_artist), "
+           "album = COALESCE(NULLIF(?3, ''), album), "
+           "year = CASE WHEN ?4 > 0 THEN ?4 ELSE year END, "
+           "track_number = CASE WHEN ?5 > 0 THEN ?5 ELSE track_number END, "
+           "artwork_path = COALESCE(NULLIF(?6, ''), artwork_path), "
+           "artwork_accent = COALESCE(NULLIF(?7, ''), artwork_accent) "
+           "WHERE id = ?8");
+    s.bindNullableText(1, matched.artist);
+    s.bindNullableText(2, matched.albumArtist);
+    s.bindNullableText(3, matched.album);
+    s.bindInt(4, matched.year);
+    s.bindInt(5, matched.trackNumber);
+    s.bindNullableText(6, matched.artworkPath);
+    s.bindNullableText(7, matched.artworkAccent);
+    s.bindInt64(8, trackId);
     if (s.step() != SQLITE_DONE) {
         if (error)
             *error = QString::fromUtf8(sqlite3_errmsg(m_db));
@@ -1236,7 +1294,7 @@ StoredQueue Database::loadQueue() const {
                "SELECT current_queue_item_id, position_seconds, volume, muted, shuffle, repeat_mode, "
                "gapless, crossfade_seconds, replaygain_mode, replaygain_preamp, eq_enabled, eq_preset, "
                "eq_bands, output_device, notifications_enabled, reduced_motion, visualizer_mode, "
-               "theme_mode, custom_accent, ambient_glow "
+               "theme_mode, custom_accent, ambient_glow, auto_fetch_lyrics "
                "FROM playback_settings WHERE id = 1");
         if (s.valid() && s.step() == SQLITE_ROW) {
             out.settings.currentQueueItemId = s.colIsNull(0) ? 0 : s.colInt64(0);
@@ -1261,6 +1319,7 @@ StoredQueue Database::loadQueue() const {
                 out.settings.themeMode = QStringLiteral("desktop");
             out.settings.customAccent = s.colText(18);
             out.settings.ambientGlow = s.colInt(19) != 0;
+            out.settings.autoFetchLyrics = s.colInt(20) != 0;
         }
     }
     {
@@ -1287,7 +1346,8 @@ bool Database::saveSettings(const PlaybackSettings &settings, QString *error) {
            "muted = ?4, shuffle = ?5, repeat_mode = ?6, gapless = ?7, crossfade_seconds = ?8, "
            "replaygain_mode = ?9, replaygain_preamp = ?10, eq_enabled = ?11, eq_preset = ?12, "
            "eq_bands = ?13, output_device = ?14, notifications_enabled = ?15, reduced_motion = ?16, "
-           "visualizer_mode = ?17, theme_mode = ?18, custom_accent = ?19, ambient_glow = ?20 WHERE id = 1");
+           "visualizer_mode = ?17, theme_mode = ?18, custom_accent = ?19, ambient_glow = ?20, "
+           "auto_fetch_lyrics = ?21 WHERE id = 1");
     if (settings.currentQueueItemId > 0)
         s.bindInt64(1, settings.currentQueueItemId);
     else
@@ -1311,6 +1371,7 @@ bool Database::saveSettings(const PlaybackSettings &settings, QString *error) {
     s.bindText(18, settings.themeMode);
     s.bindText(19, settings.customAccent);
     s.bindInt(20, settings.ambientGlow ? 1 : 0);
+    s.bindInt(21, settings.autoFetchLyrics ? 1 : 0);
     if (s.step() != SQLITE_DONE) {
         if (error)
             *error = QString::fromUtf8(sqlite3_errmsg(m_db));

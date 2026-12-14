@@ -36,6 +36,7 @@ public:
     Track trackByPath(const QString &canonicalPath, bool *found = nullptr) const;
     QVector<Album> albums() const;
     QVector<Album> albumsMissingArtwork() const;
+    QVector<Track> tracksNeedingAlbumMetadata() const;
     QVector<Album> artistAlbums(const QString &artist) const;
     QVector<Artist> artists() const;
     QVector<Track> albumTracks(const QString &title, const QString &artist) const;
@@ -44,6 +45,7 @@ public:
     bool setAlbumArtwork(const QString &title, const QString &artist, const QString &artworkPath,
                          const QString &artworkAccent, QString *error = nullptr);
     bool updateTrackMetadata(qint64 trackId, const Track &updated, QString *error = nullptr);
+    bool applyMatchedTrackMetadata(qint64 trackId, const Track &matched, QString *error = nullptr);
     QSet<QString> referencedArtworkPaths() const;
 
     // Favorites

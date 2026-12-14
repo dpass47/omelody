@@ -2388,7 +2388,7 @@ ApplicationWindow {
                                             }
                                         }
 
-                                        // Online artwork fallback card (fast concurrent iTunes + Deezer)
+                                        // Metadata, artwork & synced lyrics card
                                         Rectangle {
                                             Layout.fillWidth: true
                                             Layout.preferredHeight: artCard.implicitHeight + 36
@@ -2400,66 +2400,207 @@ ApplicationWindow {
                                                 id: artCard
                                                 anchors.fill: parent
                                                 anchors.margins: 18
-                                                spacing: 10
+                                                spacing: 14
 
                                                 Label {
-                                                    text: qsTr("Missing album art")
+                                                    text: qsTr("Metadata, artwork & lyrics")
                                                     font.pixelSize: 16
                                                     font.bold: true
                                                     color: win.appForeground
                                                 }
-                                                Label {
-                                                    Layout.fillWidth: true
-                                                    wrapMode: Text.Wrap
-                                                    text: qsTr("Embedded and local sidecar artwork stay offline. This manual action runs fast parallel lookups across iTunes and Deezer, caching high-resolution matches locally.")
-                                                    font.pixelSize: 12
-                                                    color: win.mutedColor
-                                                }
-                                                RowLayout {
-                                                    Layout.fillWidth: true
-                                                    spacing: 10
 
-                                                    Button {
-                                                        id: fetchArtBtn
-                                                        text: backend.fetchingArtwork
-                                                              ? qsTr("Fetching %1 / %2…").arg(backend.artworkProgressCurrent).arg(backend.artworkProgressTotal)
-                                                              : qsTr("Fetch missing artwork")
-                                                        enabled: !backend.fetchingArtwork && backend.totalTrackCount > 0
-                                                        highlighted: true
-                                                        focusPolicy: Qt.NoFocus
-                                                        Material.roundedScale: theme.radius
-                                                        onClicked: backend.fetchMissingArtwork()
-                                                        contentItem: Label {
-                                                            text: fetchArtBtn.text
-                                                            font: fetchArtBtn.font
-                                                            color: win.appAccentForeground
-                                                            horizontalAlignment: Text.AlignHCenter
-                                                            verticalAlignment: Text.AlignVCenter
+                                                // 1. Missing album artwork
+                                                ColumnLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 8
+
+                                                    Label {
+                                                        text: qsTr("Missing album art")
+                                                        font.pixelSize: 13
+                                                        font.bold: true
+                                                        color: win.appForeground
+                                                    }
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        wrapMode: Text.Wrap
+                                                        text: qsTr("Embedded and local sidecar artwork stay offline. This manual action runs fast parallel lookups across Deezer and iTunes, caching high-resolution covers locally.")
+                                                        font.pixelSize: 11
+                                                        color: win.mutedColor
+                                                    }
+                                                    RowLayout {
+                                                        Layout.fillWidth: true
+                                                        spacing: 10
+
+                                                        Button {
+                                                            id: fetchArtBtn
+                                                            text: backend.fetchingArtwork
+                                                                  ? qsTr("Fetching %1 / %2…").arg(backend.artworkProgressCurrent).arg(backend.artworkProgressTotal)
+                                                                  : qsTr("Fetch missing artwork")
+                                                            enabled: !backend.fetchingArtwork && backend.totalTrackCount > 0
+                                                            highlighted: true
+                                                            focusPolicy: Qt.NoFocus
+                                                            Material.roundedScale: theme.radius
+                                                            onClicked: backend.fetchMissingArtwork()
+                                                            contentItem: Label {
+                                                                text: fetchArtBtn.text
+                                                                font: fetchArtBtn.font
+                                                                color: win.appAccentForeground
+                                                                horizontalAlignment: Text.AlignHCenter
+                                                                verticalAlignment: Text.AlignVCenter
+                                                            }
+                                                        }
+
+                                                        Button {
+                                                            visible: backend.fetchingArtwork
+                                                            text: qsTr("Cancel")
+                                                            focusPolicy: Qt.NoFocus
+                                                            Material.roundedScale: theme.radius
+                                                            onClicked: backend.cancelArtworkFetch()
+                                                        }
+
+                                                        Button {
+                                                            text: qsTr("Clean artwork cache")
+                                                            enabled: !backend.fetchingArtwork
+                                                            focusPolicy: Qt.NoFocus
+                                                            Material.roundedScale: theme.radius
+                                                            onClicked: backend.pruneArtworkCache()
+                                                        }
+                                                    }
+                                                    ProgressBar {
+                                                        visible: backend.fetchingArtwork && backend.artworkProgressTotal > 0
+                                                        Layout.fillWidth: true
+                                                        from: 0
+                                                        to: Math.max(1, backend.artworkProgressTotal)
+                                                        value: backend.artworkProgressCurrent
+                                                    }
+                                                }
+
+                                                Rectangle {
+                                                    Layout.fillWidth: true
+                                                    Layout.preferredHeight: 1
+                                                    color: Qt.alpha(win.selectionColor, 0.5)
+                                                }
+
+                                                // 2. Unknown album metadata matcher
+                                                ColumnLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 8
+
+                                                    Label {
+                                                        text: qsTr("Unknown album matching")
+                                                        font.pixelSize: 13
+                                                        font.bold: true
+                                                        color: win.appForeground
+                                                    }
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        wrapMode: Text.Wrap
+                                                        text: qsTr("Links tracks missing album or artist tags to their real album, year, track number, and cover art using duration-verified Deezer & iTunes lookups. Source files stay untouched.")
+                                                        font.pixelSize: 11
+                                                        color: win.mutedColor
+                                                    }
+                                                    RowLayout {
+                                                        Layout.fillWidth: true
+                                                        spacing: 10
+
+                                                        Button {
+                                                            id: matchMetaBtn
+                                                            text: backend.matchingMetadata
+                                                                  ? qsTr("Matching %1 / %2…").arg(backend.metadataProgressCurrent).arg(backend.metadataProgressTotal)
+                                                                  : qsTr("Match unknown albums")
+                                                            enabled: !backend.matchingMetadata && backend.totalTrackCount > 0
+                                                            focusPolicy: Qt.NoFocus
+                                                            Material.roundedScale: theme.radius
+                                                            onClicked: backend.matchUnknownAlbums()
+                                                        }
+
+                                                        Button {
+                                                            visible: backend.matchingMetadata
+                                                            text: qsTr("Cancel")
+                                                            focusPolicy: Qt.NoFocus
+                                                            Material.roundedScale: theme.radius
+                                                            onClicked: backend.cancelMetadataMatch()
+                                                        }
+                                                    }
+                                                    ProgressBar {
+                                                        visible: backend.matchingMetadata && backend.metadataProgressTotal > 0
+                                                        Layout.fillWidth: true
+                                                        from: 0
+                                                        to: Math.max(1, backend.metadataProgressTotal)
+                                                        value: backend.metadataProgressCurrent
+                                                    }
+                                                }
+
+                                                Rectangle {
+                                                    Layout.fillWidth: true
+                                                    Layout.preferredHeight: 1
+                                                    color: Qt.alpha(win.selectionColor, 0.5)
+                                                }
+
+                                                // 3. Synced lyrics via LRCLIB
+                                                ColumnLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 8
+
+                                                    RowLayout {
+                                                        Layout.fillWidth: true
+                                                        spacing: 10
+
+                                                        ColumnLayout {
+                                                            Layout.fillWidth: true
+                                                            spacing: 1
+                                                            Label {
+                                                                text: qsTr("Auto-fetch synced lyrics")
+                                                                font.pixelSize: 13
+                                                                font.bold: true
+                                                                color: win.appForeground
+                                                            }
+                                                            Label {
+                                                                Layout.fillWidth: true
+                                                                wrapMode: Text.Wrap
+                                                                text: qsTr("Automatically fetches timestamped live follow-along lyrics from LRCLIB when playing tracks without local .lrc files, caching them locally.")
+                                                                font.pixelSize: 11
+                                                                color: win.mutedColor
+                                                            }
+                                                        }
+
+                                                        Switch {
+                                                            checked: backend.autoFetchLyrics
+                                                            focusPolicy: Qt.NoFocus
+                                                            onToggled: backend.setAutoFetchLyrics(checked)
                                                         }
                                                     }
 
-                                                    Button {
-                                                        visible: backend.fetchingArtwork
-                                                        text: qsTr("Cancel")
-                                                        focusPolicy: Qt.NoFocus
-                                                        Material.roundedScale: theme.radius
-                                                        onClicked: backend.cancelArtworkFetch()
-                                                    }
+                                                    RowLayout {
+                                                        Layout.fillWidth: true
+                                                        spacing: 10
 
-                                                    Button {
-                                                        text: qsTr("Clean artwork cache")
-                                                        enabled: !backend.fetchingArtwork
-                                                        focusPolicy: Qt.NoFocus
-                                                        Material.roundedScale: theme.radius
-                                                        onClicked: backend.pruneArtworkCache()
+                                                        Button {
+                                                            id: fetchLyricsBatchBtn
+                                                            text: backend.fetchingLyricsBatch
+                                                                  ? qsTr("Fetching lyrics %1 / %2…").arg(backend.lyricsProgressCurrent).arg(backend.lyricsProgressTotal)
+                                                                  : qsTr("Fetch missing lyrics")
+                                                            enabled: !backend.fetchingLyricsBatch && backend.totalTrackCount > 0
+                                                            focusPolicy: Qt.NoFocus
+                                                            Material.roundedScale: theme.radius
+                                                            onClicked: backend.fetchMissingLyrics()
+                                                        }
+
+                                                        Button {
+                                                            visible: backend.fetchingLyricsBatch
+                                                            text: qsTr("Cancel")
+                                                            focusPolicy: Qt.NoFocus
+                                                            Material.roundedScale: theme.radius
+                                                            onClicked: backend.cancelLyricsFetch()
+                                                        }
                                                     }
-                                                }
-                                                ProgressBar {
-                                                    visible: backend.fetchingArtwork && backend.artworkProgressTotal > 0
-                                                    Layout.fillWidth: true
-                                                    from: 0
-                                                    to: Math.max(1, backend.artworkProgressTotal)
-                                                    value: backend.artworkProgressCurrent
+                                                    ProgressBar {
+                                                        visible: backend.fetchingLyricsBatch && backend.lyricsProgressTotal > 0
+                                                        Layout.fillWidth: true
+                                                        from: 0
+                                                        to: Math.max(1, backend.lyricsProgressTotal)
+                                                        value: backend.lyricsProgressCurrent
+                                                    }
                                                 }
                                             }
                                         }
@@ -2821,6 +2962,7 @@ ApplicationWindow {
                     panelColor: win.panelColor
                     borderColor: win.borderColor
                     appAccent: win.appAccent
+                    appAccentForeground: win.appAccentForeground
                     appForeground: win.appForeground
                     mutedColor: win.mutedColor
                     selectionColor: win.selectionColor

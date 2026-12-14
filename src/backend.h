@@ -17,6 +17,8 @@
 #include "database.h"
 #include "filepicker.h"
 #include "lyrics.h"
+#include "lyricsfetcher.h"
+#include "metadatamatcher.h"
 #include "models.h"
 #include "mpris.h"
 #include "notifier.h"
@@ -79,6 +81,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString themeMode READ themeMode NOTIFY audioSettingsChanged)
     Q_PROPERTY(QString customAccent READ customAccent NOTIFY audioSettingsChanged)
     Q_PROPERTY(bool ambientGlow READ ambientGlow NOTIFY audioSettingsChanged)
+    Q_PROPERTY(bool autoFetchLyrics READ autoFetchLyrics NOTIFY audioSettingsChanged)
 
     // Library & view state
     Q_PROPERTY(int totalTrackCount READ totalTrackCount NOTIFY libraryChanged)
@@ -89,6 +92,13 @@ class Backend : public QObject {
     Q_PROPERTY(bool fetchingArtwork READ fetchingArtwork NOTIFY busyChanged)
     Q_PROPERTY(int artworkProgressCurrent READ artworkProgressCurrent NOTIFY artworkProgressChanged)
     Q_PROPERTY(int artworkProgressTotal READ artworkProgressTotal NOTIFY artworkProgressChanged)
+    Q_PROPERTY(bool fetchingLyrics READ fetchingLyrics NOTIFY busyChanged)
+    Q_PROPERTY(bool fetchingLyricsBatch READ fetchingLyricsBatch NOTIFY busyChanged)
+    Q_PROPERTY(int lyricsProgressCurrent READ lyricsProgressCurrent NOTIFY lyricsProgressChanged)
+    Q_PROPERTY(int lyricsProgressTotal READ lyricsProgressTotal NOTIFY lyricsProgressChanged)
+    Q_PROPERTY(bool matchingMetadata READ matchingMetadata NOTIFY busyChanged)
+    Q_PROPERTY(int metadataProgressCurrent READ metadataProgressCurrent NOTIFY metadataProgressChanged)
+    Q_PROPERTY(int metadataProgressTotal READ metadataProgressTotal NOTIFY metadataProgressChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY messagesChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY messagesChanged)
     Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY searchChanged)
@@ -164,6 +174,7 @@ public:
     QString themeMode() const { return m_settings.themeMode; }
     QString customAccent() const { return m_settings.customAccent; }
     bool ambientGlow() const { return m_settings.ambientGlow; }
+    bool autoFetchLyrics() const { return m_settings.autoFetchLyrics; }
 
     int totalTrackCount() const { return m_totalTrackCount; }
     QString trackSortBy() const { return m_trackSortBy; }
@@ -173,6 +184,13 @@ public:
     bool fetchingArtwork() const { return m_artworkFetcher.running(); }
     int artworkProgressCurrent() const { return m_artworkFetcher.progressCurrent(); }
     int artworkProgressTotal() const { return m_artworkFetcher.progressTotal(); }
+    bool fetchingLyrics() const { return m_lyricsFetcher.singleRunning() || m_lyricsFetcher.batchRunning(); }
+    bool fetchingLyricsBatch() const { return m_lyricsFetcher.batchRunning(); }
+    int lyricsProgressCurrent() const { return m_lyricsFetcher.progressCurrent(); }
+    int lyricsProgressTotal() const { return m_lyricsFetcher.progressTotal(); }
+    bool matchingMetadata() const { return m_metadataMatcher.running(); }
+    int metadataProgressCurrent() const { return m_metadataMatcher.progressCurrent(); }
+    int metadataProgressTotal() const { return m_metadataMatcher.progressTotal(); }
     QString statusMessage() const { return m_statusMessage; }
     QString errorMessage() const { return m_errorMessage; }
     QString searchQuery() const { return m_searchQuery; }
@@ -197,6 +215,12 @@ public:
     Q_INVOKABLE void removeSource(qint64 sourceId);
     Q_INVOKABLE void fetchMissingArtwork();
     Q_INVOKABLE void cancelArtworkFetch();
+    Q_INVOKABLE void fetchLyricsForCurrentTrack();
+    Q_INVOKABLE void fetchMissingLyrics();
+    Q_INVOKABLE void cancelLyricsFetch();
+    Q_INVOKABLE void matchUnknownAlbums();
+    Q_INVOKABLE void matchTrackMetadata(qint64 trackId);
+    Q_INVOKABLE void cancelMetadataMatch();
     Q_INVOKABLE void chooseAlbumCover(const QString &title, const QString &artist);
     Q_INVOKABLE void setAlbumCoverFile(const QString &title, const QString &artist, const QString &imagePath);
     Q_INVOKABLE void pruneArtworkCache();
@@ -262,6 +286,7 @@ public:
     Q_INVOKABLE void setThemeMode(const QString &mode);
     Q_INVOKABLE void setCustomAccent(const QString &hexColor);
     Q_INVOKABLE void setAmbientGlow(bool enabled);
+    Q_INVOKABLE void setAutoFetchLyrics(bool enabled);
 
     Q_INVOKABLE void enqueueTrack(qint64 trackId, bool playNext = false);
     Q_INVOKABLE void removeQueueItem(qint64 queueItemId);
@@ -292,6 +317,8 @@ signals:
     void libraryChanged();
     void busyChanged();
     void artworkProgressChanged();
+    void lyricsProgressChanged();
+    void metadataProgressChanged();
     void messagesChanged();
     void searchChanged();
     void detailChanged();
@@ -302,7 +329,7 @@ private:
     void reloadLibrary();
     void reloadTracksModel();
     void reloadPlaylistsOnly();
-    void loadLyricsForCurrentTrack();
+    void loadLyricsForCurrentTrack(bool allowAutoFetch = false);
     void notifyCurrentTrack();
     void executeSearch();
     void playCollection(QVector<Track> tracks, qint64 startTrackId = 0);
@@ -335,7 +362,13 @@ private:
     MprisService m_mpris;
     DesktopNotifier m_notifier;
     ArtworkFetcher m_artworkFetcher;
+    LyricsFetcher m_lyricsFetcher;
+    MetadataMatcher m_metadataMatcher;
     FilePicker *m_picker = nullptr;
+    bool m_useFakeAudio = false;
+    QSet<qint64> m_lyricsTriedSession;
+    bool m_manualLyricsRequest = false;
+    qint64 m_pendingMatchedInspectId = 0;
 
     TrackListModel m_tracksModel;
     TrackListModel m_favoritesModel;

@@ -46,6 +46,13 @@
 - [x] Spotify / Apple Music-inspired UI polish: ambient album-art header wash, hover-revealed Play overlays on album cards, tinted gradient Hero Headers on Album/Artist/Playlist detail views, `SleekSlider` seek/volume bars, and collapsible right-side `NowPlayingPane` (`N`)
 - [x] Fast 6-worker concurrent artwork fetcher (`Deezer Album → iTunes Album → iTunes Song`) with primary-artist extraction, edition/single/feature stripping, punctuation-title preservation, and fuzzy word-overlap matching
 
+## Synced Lyrics & Unknown-Album Metadata Matcher (`v0.7.0` — Complete)
+
+- [x] LRCLIB (`lrclib.net`) synced `.lrc` lyrics fetcher with automatic live follow-along fetching on playback, 6-worker concurrent library batch fetch, and local cache (`~/.local/share/omelody/lyrics/`)
+- [x] One-click **Fetch synced lyrics** button & refresh control in `LyricsPane.qml`, plus **Auto-fetch synced lyrics** toggle in Settings (SQLite migration v6)
+- [x] Unknown-album metadata matcher (`MetadataMatcher`) backed by duration-verified Deezer Track + iTunes Song search with `Artist - Title` filename parsing — links untagged tracks to their real album, album artist, year, track number, and cover art without modifying source files
+- [x] Batch **Match unknown albums** action in Settings and per-track **Match album online** button inside `TrackInfoDialog.qml`
+
 ## Milestone 4 — Production Polish, CLI, Shell Plugin & Packaging (`v1.0.0`)
 
 - [ ] Single-instance D-Bus activation and CLI control (`omelody open`, `play|pause|next|prev|status --json`)
