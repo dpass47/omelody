@@ -58,6 +58,10 @@ public:
     bool removeFromPlaylist(qint64 playlistId, qint64 trackId, QString *error = nullptr);
     bool movePlaylistTrack(qint64 playlistId, qint64 trackId, int toIndex, QString *error = nullptr);
 
+    // Play history & counts
+    bool recordPlay(qint64 trackId, QString *error = nullptr);
+    QVector<Track> recentlyPlayedTracks(int limit = 50) const;
+
     // Queue & playback settings (stable queue_items IDs)
     StoredQueue loadQueue() const;
     bool saveSettings(const PlaybackSettings &settings, QString *error = nullptr);

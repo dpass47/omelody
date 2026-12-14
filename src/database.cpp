@@ -59,6 +59,28 @@ private:
     sqlite3_stmt *m_stmt = nullptr;
 };
 
+QString encodeEqBands(const QVector<double> &bands) {
+    QStringList parts;
+    parts.reserve(10);
+    for (int i = 0; i < 10; ++i) {
+        const double val = i < bands.size() ? qBound(-12.0, bands[i], 12.0) : 0.0;
+        parts << QString::number(val, 'f', 1);
+    }
+    return parts.join(',');
+}
+
+QVector<double> decodeEqBands(const QString &encoded) {
+    QVector<double> out(10, 0.0);
+    const QStringList parts = encoded.split(',', Qt::SkipEmptyParts);
+    for (int i = 0; i < 10 && i < parts.size(); ++i) {
+        bool ok = false;
+        const double val = parts[i].toDouble(&ok);
+        if (ok)
+            out[i] = qBound(-12.0, val, 12.0);
+    }
+    return out;
+}
+
 Track readTrack(const Stmt &stmt, int offset = 0) {
     Track t;
     t.id = stmt.colInt64(offset + 0);
@@ -72,6 +94,8 @@ Track readTrack(const Stmt &stmt, int offset = 0) {
     t.durationSeconds = stmt.colIsNull(offset + 8) ? -1 : stmt.colInt(offset + 8);
     t.artworkPath = stmt.colText(offset + 9);
     t.artworkAccent = stmt.colText(offset + 10);
+    t.playCount = stmt.colInt(offset + 11);
+    t.lastPlayedAt = stmt.colIsNull(offset + 12) ? 0 : stmt.colInt64(offset + 12);
     return t;
 }
 
@@ -105,7 +129,11 @@ LibrarySource readSource(const Stmt &stmt) {
 
 constexpr const char *kTrackColumns =
     "id, path, title, artist, album_artist, album, track_number, disc_number, "
-    "duration_seconds, artwork_path, artwork_accent";
+    "duration_seconds, artwork_path, artwork_accent, play_count, last_played_at";
+
+constexpr const char *kJoinedTrackColumns =
+    "t.id, t.path, t.title, t.artist, t.album_artist, t.album, t.track_number, t.disc_number, "
+    "t.duration_seconds, t.artwork_path, t.artwork_accent, t.play_count, t.last_played_at";
 
 constexpr const char *kAlbumArtistExpr =
     "COALESCE(NULLIF(album_artist, ''), NULLIF(artist, ''), 'Unknown artist')";
@@ -257,6 +285,39 @@ bool Database::migrate(QString *error) {
             COMMIT;
         )SQL";
         if (!exec(ddl, error)) {
+            exec("ROLLBACK;");
+            return false;
+        }
+    }
+
+    if (version < 2) {
+        const char *ddl2 = R"SQL(
+            BEGIN IMMEDIATE;
+            ALTER TABLE tracks ADD COLUMN play_count INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE tracks ADD COLUMN last_played_at INTEGER;
+
+            CREATE TABLE IF NOT EXISTS play_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+                played_at INTEGER NOT NULL DEFAULT (unixepoch())
+            );
+            CREATE INDEX IF NOT EXISTS idx_play_history_played_at ON play_history(played_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_play_history_track ON play_history(track_id);
+
+            ALTER TABLE playback_settings ADD COLUMN position_seconds REAL NOT NULL DEFAULT 0.0;
+            ALTER TABLE playback_settings ADD COLUMN gapless INTEGER NOT NULL DEFAULT 1;
+            ALTER TABLE playback_settings ADD COLUMN crossfade_seconds REAL NOT NULL DEFAULT 0.0;
+            ALTER TABLE playback_settings ADD COLUMN replaygain_mode TEXT NOT NULL DEFAULT 'off';
+            ALTER TABLE playback_settings ADD COLUMN replaygain_preamp REAL NOT NULL DEFAULT 0.0;
+            ALTER TABLE playback_settings ADD COLUMN eq_enabled INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE playback_settings ADD COLUMN eq_preset TEXT NOT NULL DEFAULT 'Flat';
+            ALTER TABLE playback_settings ADD COLUMN eq_bands TEXT NOT NULL DEFAULT '0,0,0,0,0,0,0,0,0,0';
+            ALTER TABLE playback_settings ADD COLUMN output_device TEXT NOT NULL DEFAULT '';
+
+            INSERT OR IGNORE INTO schema_migrations(version) VALUES (2);
+            COMMIT;
+        )SQL";
+        if (!exec(ddl2, error)) {
             exec("ROLLBACK;");
             return false;
         }
@@ -431,13 +492,14 @@ QHash<QString, Track> Database::sourceScanCache(qint64 sourceId) const {
         return cache;
     Stmt s(m_db,
            "SELECT t.id, t.path, t.title, t.artist, t.album_artist, t.album, t.track_number, "
-           "t.disc_number, t.duration_seconds, t.artwork_path, t.artwork_accent, t.file_size, t.modified_at "
+           "t.disc_number, t.duration_seconds, t.artwork_path, t.artwork_accent, t.play_count, "
+           "t.last_played_at, t.file_size, t.modified_at "
            "FROM source_tracks st JOIN tracks t ON t.id = st.track_id WHERE st.source_id = ?1");
     s.bindInt64(1, sourceId);
     while (s.valid() && s.step() == SQLITE_ROW) {
         Track t = readTrack(s, 0);
-        t.fileSize = s.colInt64(11);
-        t.modifiedAt = s.colInt64(12);
+        t.fileSize = s.colInt64(13);
+        t.modifiedAt = s.colInt64(14);
         cache.insert(t.path, t);
     }
     return cache;
@@ -707,10 +769,10 @@ QVector<Track> Database::favoriteTracks() const {
     QVector<Track> out;
     if (!m_db)
         return out;
-    Stmt s(m_db,
-           "SELECT t.id, t.path, t.title, t.artist, t.album_artist, t.album, t.track_number, t.disc_number, "
-           "t.duration_seconds, t.artwork_path, t.artwork_accent "
-           "FROM favorites f JOIN tracks t ON t.id = f.track_id ORDER BY f.added_at DESC, t.id");
+    const QByteArray sql =
+        QByteArray("SELECT ") + kJoinedTrackColumns
+        + " FROM favorites f JOIN tracks t ON t.id = f.track_id ORDER BY f.added_at DESC, t.id";
+    Stmt s(m_db, sql.constData());
     while (s.valid() && s.step() == SQLITE_ROW)
         out.append(readTrack(s));
     return out;
@@ -819,11 +881,11 @@ QVector<Track> Database::playlistTracks(qint64 playlistId) const {
     QVector<Track> out;
     if (!m_db)
         return out;
-    Stmt s(m_db,
-           "SELECT t.id, t.path, t.title, t.artist, t.album_artist, t.album, t.track_number, t.disc_number, "
-           "t.duration_seconds, t.artwork_path, t.artwork_accent "
-           "FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id "
-           "WHERE pt.playlist_id = ?1 ORDER BY pt.position, t.id");
+    const QByteArray sql =
+        QByteArray("SELECT ") + kJoinedTrackColumns
+        + " FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id "
+          "WHERE pt.playlist_id = ?1 ORDER BY pt.position, t.id";
+    Stmt s(m_db, sql.constData());
     s.bindInt64(1, playlistId);
     while (s.valid() && s.step() == SQLITE_ROW)
         out.append(readTrack(s));
@@ -906,6 +968,51 @@ bool Database::movePlaylistTrack(qint64 playlistId, qint64 trackId, int toIndex,
     return exec("COMMIT;", error);
 }
 
+bool Database::recordPlay(qint64 trackId, QString *error) {
+    QMutexLocker lock(&m_mutex);
+    if (!m_db || trackId <= 0)
+        return false;
+    if (!exec("BEGIN IMMEDIATE;", error))
+        return false;
+    {
+        Stmt ins(m_db, "INSERT INTO play_history(track_id, played_at) VALUES (?1, unixepoch())");
+        ins.bindInt64(1, trackId);
+        if (ins.step() != SQLITE_DONE) {
+            if (error)
+                *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+            exec("ROLLBACK;");
+            return false;
+        }
+    }
+    {
+        Stmt upd(m_db,
+                 "UPDATE tracks SET play_count = play_count + 1, last_played_at = unixepoch() WHERE id = ?1");
+        upd.bindInt64(1, trackId);
+        if (upd.step() != SQLITE_DONE) {
+            if (error)
+                *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+            exec("ROLLBACK;");
+            return false;
+        }
+    }
+    return exec("COMMIT;", error);
+}
+
+QVector<Track> Database::recentlyPlayedTracks(int limit) const {
+    QMutexLocker lock(&m_mutex);
+    QVector<Track> out;
+    if (!m_db)
+        return out;
+    const QByteArray sql =
+        QByteArray("SELECT ") + kTrackColumns
+        + " FROM tracks WHERE last_played_at IS NOT NULL ORDER BY last_played_at DESC, id LIMIT ?1";
+    Stmt s(m_db, sql.constData());
+    s.bindInt(1, qMax(1, limit));
+    while (s.valid() && s.step() == SQLITE_ROW)
+        out.append(readTrack(s));
+    return out;
+}
+
 StoredQueue Database::loadQueue() const {
     QMutexLocker lock(&m_mutex);
     StoredQueue out;
@@ -913,21 +1020,32 @@ StoredQueue Database::loadQueue() const {
         return out;
     {
         Stmt s(m_db,
-               "SELECT current_queue_item_id, volume, muted, shuffle, repeat_mode "
+               "SELECT current_queue_item_id, position_seconds, volume, muted, shuffle, repeat_mode, "
+               "gapless, crossfade_seconds, replaygain_mode, replaygain_preamp, eq_enabled, eq_preset, "
+               "eq_bands, output_device "
                "FROM playback_settings WHERE id = 1");
         if (s.valid() && s.step() == SQLITE_ROW) {
             out.settings.currentQueueItemId = s.colIsNull(0) ? 0 : s.colInt64(0);
-            out.settings.volume = s.colDouble(1);
-            out.settings.muted = s.colInt(2) != 0;
-            out.settings.shuffle = s.colInt(3) != 0;
-            out.settings.repeatMode = s.colText(4);
+            out.settings.positionSeconds = qMax(0.0, s.colDouble(1));
+            out.settings.volume = qBound(0.0, s.colDouble(2), 1.0);
+            out.settings.muted = s.colInt(3) != 0;
+            out.settings.shuffle = s.colInt(4) != 0;
+            out.settings.repeatMode = s.colText(5);
+            out.settings.gapless = s.colInt(6) != 0;
+            out.settings.crossfadeSeconds = qBound(0.0, s.colDouble(7), 12.0);
+            out.settings.replayGainMode = s.colText(8);
+            out.settings.replayGainPreamp = qBound(-12.0, s.colDouble(9), 12.0);
+            out.settings.eqEnabled = s.colInt(10) != 0;
+            out.settings.eqPreset = s.colText(11);
+            out.settings.eqBands = decodeEqBands(s.colText(12));
+            out.settings.outputDevice = s.colText(13);
         }
     }
     {
-        Stmt s(m_db,
-               "SELECT q.id, t.id, t.path, t.title, t.artist, t.album_artist, t.album, t.track_number, "
-               "t.disc_number, t.duration_seconds, t.artwork_path, t.artwork_accent "
-               "FROM queue_items q JOIN tracks t ON t.id = q.track_id ORDER BY q.position, q.id");
+        const QByteArray sql =
+            QByteArray("SELECT q.id, ") + kJoinedTrackColumns
+            + " FROM queue_items q JOIN tracks t ON t.id = q.track_id ORDER BY q.position, q.id";
+        Stmt s(m_db, sql.constData());
         while (s.valid() && s.step() == SQLITE_ROW) {
             QueueItem item;
             item.id = s.colInt64(0);
@@ -943,16 +1061,27 @@ bool Database::saveSettings(const PlaybackSettings &settings, QString *error) {
     if (!m_db)
         return false;
     Stmt s(m_db,
-           "UPDATE playback_settings SET current_queue_item_id = ?1, volume = ?2, muted = ?3, "
-           "shuffle = ?4, repeat_mode = ?5 WHERE id = 1");
+           "UPDATE playback_settings SET current_queue_item_id = ?1, position_seconds = ?2, volume = ?3, "
+           "muted = ?4, shuffle = ?5, repeat_mode = ?6, gapless = ?7, crossfade_seconds = ?8, "
+           "replaygain_mode = ?9, replaygain_preamp = ?10, eq_enabled = ?11, eq_preset = ?12, "
+           "eq_bands = ?13, output_device = ?14 WHERE id = 1");
     if (settings.currentQueueItemId > 0)
         s.bindInt64(1, settings.currentQueueItemId);
     else
         s.bindNull(1);
-    s.bindDouble(2, settings.volume);
-    s.bindInt(3, settings.muted ? 1 : 0);
-    s.bindInt(4, settings.shuffle ? 1 : 0);
-    s.bindText(5, settings.repeatMode);
+    s.bindDouble(2, qMax(0.0, settings.positionSeconds));
+    s.bindDouble(3, qBound(0.0, settings.volume, 1.0));
+    s.bindInt(4, settings.muted ? 1 : 0);
+    s.bindInt(5, settings.shuffle ? 1 : 0);
+    s.bindText(6, settings.repeatMode);
+    s.bindInt(7, settings.gapless ? 1 : 0);
+    s.bindDouble(8, qBound(0.0, settings.crossfadeSeconds, 12.0));
+    s.bindText(9, settings.replayGainMode);
+    s.bindDouble(10, qBound(-12.0, settings.replayGainPreamp, 12.0));
+    s.bindInt(11, settings.eqEnabled ? 1 : 0);
+    s.bindText(12, settings.eqPreset);
+    s.bindText(13, encodeEqBands(settings.eqBands));
+    s.bindText(14, settings.outputDevice);
     if (s.step() != SQLITE_DONE) {
         if (error)
             *error = QString::fromUtf8(sqlite3_errmsg(m_db));
@@ -973,39 +1102,43 @@ bool Database::replaceQueue(QVector<QueueItem> &items, const PlaybackSettings &s
         return false;
     }
 
-    Stmt ins(m_db, "INSERT INTO queue_items(track_id, position) VALUES (?1, ?2)");
-    for (int i = 0; i < items.size(); ++i) {
-        ins.reset();
-        ins.bindInt64(1, items[i].track.id);
-        ins.bindInt(2, i);
-        if (ins.step() != SQLITE_DONE) {
-            if (error)
-                *error = QString::fromUtf8(sqlite3_errmsg(m_db));
-            exec("ROLLBACK;");
-            return false;
+    {
+        Stmt ins(m_db, "INSERT INTO queue_items(track_id, position) VALUES (?1, ?2)");
+        for (int i = 0; i < items.size(); ++i) {
+            ins.reset();
+            ins.bindInt64(1, items[i].track.id);
+            ins.bindInt(2, i);
+            if (ins.step() != SQLITE_DONE) {
+                if (error)
+                    *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+                exec("ROLLBACK;");
+                return false;
+            }
+            items[i].id = sqlite3_last_insert_rowid(m_db);
         }
-        items[i].id = sqlite3_last_insert_rowid(m_db);
     }
 
     const qint64 currentId = settings.currentQueueItemId > 0
                                  ? settings.currentQueueItemId
                                  : (items.isEmpty() ? 0 : items.first().id);
-    Stmt upd(m_db,
-             "UPDATE playback_settings SET current_queue_item_id = ?1, volume = ?2, muted = ?3, "
-             "shuffle = ?4, repeat_mode = ?5 WHERE id = 1");
-    if (currentId > 0)
-        upd.bindInt64(1, currentId);
-    else
-        upd.bindNull(1);
-    upd.bindDouble(2, settings.volume);
-    upd.bindInt(3, settings.muted ? 1 : 0);
-    upd.bindInt(4, settings.shuffle ? 1 : 0);
-    upd.bindText(5, settings.repeatMode);
-    if (upd.step() != SQLITE_DONE) {
-        if (error)
-            *error = QString::fromUtf8(sqlite3_errmsg(m_db));
-        exec("ROLLBACK;");
-        return false;
+    {
+        Stmt upd(m_db,
+                 "UPDATE playback_settings SET current_queue_item_id = ?1, position_seconds = 0.0, "
+                 "volume = ?2, muted = ?3, shuffle = ?4, repeat_mode = ?5 WHERE id = 1");
+        if (currentId > 0)
+            upd.bindInt64(1, currentId);
+        else
+            upd.bindNull(1);
+        upd.bindDouble(2, settings.volume);
+        upd.bindInt(3, settings.muted ? 1 : 0);
+        upd.bindInt(4, settings.shuffle ? 1 : 0);
+        upd.bindText(5, settings.repeatMode);
+        if (upd.step() != SQLITE_DONE) {
+            if (error)
+                *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+            exec("ROLLBACK;");
+            return false;
+        }
     }
     return exec("COMMIT;", error);
 }
@@ -1133,18 +1266,20 @@ bool Database::clearQueue(const PlaybackSettings &settings, QString *error) {
         exec("ROLLBACK;");
         return false;
     }
-    Stmt upd(m_db,
-             "UPDATE playback_settings SET current_queue_item_id = NULL, volume = ?1, muted = ?2, "
-             "shuffle = ?3, repeat_mode = ?4 WHERE id = 1");
-    upd.bindDouble(1, settings.volume);
-    upd.bindInt(2, settings.muted ? 1 : 0);
-    upd.bindInt(3, settings.shuffle ? 1 : 0);
-    upd.bindText(4, settings.repeatMode);
-    if (upd.step() != SQLITE_DONE) {
-        if (error)
-            *error = QString::fromUtf8(sqlite3_errmsg(m_db));
-        exec("ROLLBACK;");
-        return false;
+    {
+        Stmt upd(m_db,
+                 "UPDATE playback_settings SET current_queue_item_id = NULL, position_seconds = 0.0, "
+                 "volume = ?1, muted = ?2, shuffle = ?3, repeat_mode = ?4 WHERE id = 1");
+        upd.bindDouble(1, settings.volume);
+        upd.bindInt(2, settings.muted ? 1 : 0);
+        upd.bindInt(3, settings.shuffle ? 1 : 0);
+        upd.bindText(4, settings.repeatMode);
+        if (upd.step() != SQLITE_DONE) {
+            if (error)
+                *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+            exec("ROLLBACK;");
+            return false;
+        }
     }
     return exec("COMMIT;", error);
 }

@@ -13,6 +13,21 @@
 
 namespace {
 
+struct EqPresetDef {
+    const char *name;
+    std::array<double, 10> bands;
+};
+
+constexpr std::array<EqPresetDef, 7> kEqPresets = {{
+    {"Flat", {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0}},
+    {"Bass Boost", {5.5, 4.5, 3.0, 1.5, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0}},
+    {"Acoustic", {2.0, 2.0, 1.5, 0.5, 1.5, 1.5, 2.5, 3.0, 2.5, 1.5}},
+    {"Electronic", {4.5, 3.5, 1.5, -1.0, -1.5, 1.0, 2.0, 3.0, 4.0, 4.5}},
+    {"Vocal", {-2.0, -1.5, 0.0, 2.0, 4.0, 4.0, 2.5, 1.0, 0.0, -1.0}},
+    {"Rock", {4.0, 3.0, 1.5, -1.0, -1.5, 0.5, 2.5, 3.5, 4.0, 3.5}},
+    {"Late Night", {2.5, 2.0, 0.5, -1.5, -1.0, 0.0, 1.5, 2.0, 1.0, -1.0}},
+}};
+
 QString defaultDataDirectory() {
     QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     if (dir.isEmpty())
@@ -44,14 +59,20 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
 
     // Audio signals
     connect(&m_audio, &AudioEngine::statusChanged, this, [this] {
+        if (m_audio.status() == AudioEngine::Status::Playing)
+            m_positionSaveTimer.start();
+        else
+            m_positionSaveTimer.stop();
         emit playbackChanged();
         pushMprisStatus();
     });
     connect(&m_audio, &AudioEngine::positionChanged, this, &Backend::positionChanged);
     connect(&m_audio, &AudioEngine::durationChanged, this, &Backend::durationChanged);
+    connect(&m_audio, &AudioEngine::gaplessTransitioned, this, &Backend::onGaplessTransitioned);
+    connect(&m_audio, &AudioEngine::outputDevicesChanged, this, &Backend::outputDevicesChanged);
     connect(&m_audio, &AudioEngine::endOfStream, this, [this] {
         m_consecutiveErrors = 0;
-        advanceTrack(true);
+        advanceTrack(true, m_settings.crossfadeSeconds > 0.1);
     });
     connect(&m_audio, &AudioEngine::playbackError, this, [this](const QString &msg) {
         ++m_consecutiveErrors;
@@ -64,6 +85,15 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
         }
         setError(tr("Playback error: %1").arg(msg));
         advanceTrack(false);
+    });
+
+    // Periodically save playback position while playing so restarts resume cleanly.
+    m_positionSaveTimer.setInterval(5000);
+    connect(&m_positionSaveTimer, &QTimer::timeout, this, [this] {
+        if (hasCurrentTrack() && m_audio.status() == AudioEngine::Status::Playing) {
+            m_settings.positionSeconds = m_audio.positionSeconds();
+            persistSettings();
+        }
     });
 
     // Portal picker
@@ -130,12 +160,13 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
             setError(tr("%Ln artwork lookups failed", "", report.failed));
     });
 
-    // Restore persisted queue and settings (always starts stopped).
+    // Restore persisted queue and settings (always starts stopped, preserving resume position).
     const StoredQueue stored = m_database.loadQueue();
     m_queue = stored.items;
     m_settings = stored.settings;
-    m_audio.setVolume(m_settings.volume);
-    m_audio.setMuted(m_settings.muted);
+    if (m_settings.eqBands.size() != 10)
+        m_settings.eqBands = QVector<double>(10, 0.0);
+    m_resumePositionSeconds = m_settings.positionSeconds;
     m_currentIndex = -1;
     if (m_settings.currentQueueItemId > 0) {
         for (int i = 0; i < m_queue.size(); ++i) {
@@ -146,6 +177,7 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
         }
     }
     m_queueModel.setItems(m_queue);
+    applyAllAudioSettings();
 
     reloadLibrary();
 
@@ -167,8 +199,74 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
 }
 
 Backend::~Backend() {
+    m_positionSaveTimer.stop();
+    if (hasCurrentTrack() && m_audio.status() != AudioEngine::Status::Stopped) {
+        m_settings.positionSeconds = m_audio.positionSeconds();
+        persistSettings();
+    }
     if (m_scanWatcher.isRunning())
         m_scanWatcher.waitForFinished();
+}
+
+double Backend::positionSeconds() const {
+    if (m_audio.status() == AudioEngine::Status::Stopped && hasCurrentTrack())
+        return m_resumePositionSeconds;
+    return m_audio.positionSeconds();
+}
+
+double Backend::durationSeconds() const {
+    const double d = m_audio.durationSeconds();
+    if (d > 0.0)
+        return d;
+    if (hasCurrentTrack() && m_queue[m_currentIndex].track.durationSeconds > 0)
+        return static_cast<double>(m_queue[m_currentIndex].track.durationSeconds);
+    return 0.0;
+}
+
+QStringList Backend::eqPresetNames() const {
+    QStringList names;
+    for (const auto &p : kEqPresets)
+        names << QString::fromLatin1(p.name);
+    names << QStringLiteral("Custom");
+    return names;
+}
+
+QVariantList Backend::eqBands() const {
+    QVariantList list;
+    list.reserve(10);
+    for (int i = 0; i < 10; ++i)
+        list << (i < m_settings.eqBands.size() ? m_settings.eqBands[i] : 0.0);
+    return list;
+}
+
+QVariantList Backend::outputDevices() const {
+    QVariantList list;
+    for (const OutputDevice &dev : m_audio.outputDevices()) {
+        QVariantMap map;
+        map.insert(QStringLiteral("id"), dev.id);
+        map.insert(QStringLiteral("name"), dev.name);
+        list << map;
+    }
+    return list;
+}
+
+int Backend::outputDeviceIndex() const {
+    const QVector<OutputDevice> devs = m_audio.outputDevices();
+    for (int i = 0; i < devs.size(); ++i) {
+        if (devs[i].id == m_settings.outputDevice)
+            return i;
+    }
+    return 0;
+}
+
+void Backend::applyAllAudioSettings() {
+    m_audio.setVolume(m_settings.volume);
+    m_audio.setMuted(m_settings.muted);
+    m_audio.setGapless(m_settings.gapless);
+    m_audio.setCrossfadeSeconds(m_settings.gapless ? 0.0 : m_settings.crossfadeSeconds);
+    m_audio.setReplayGain(m_settings.replayGainMode, m_settings.replayGainPreamp);
+    m_audio.setEqualizer(m_settings.eqEnabled, m_settings.eqBands);
+    m_audio.setOutputDevice(m_settings.outputDevice);
 }
 
 QString Backend::currentArtworkUrl() const {
@@ -446,7 +544,9 @@ void Backend::playCollection(QVector<Track> tracks, qint64 startTrackId) {
     }
     m_queue = std::move(items);
     m_currentIndex = 0;
+    m_resumePositionSeconds = 0.0;
     m_settings.currentQueueItemId = m_queue.first().id;
+    m_settings.positionSeconds = 0.0;
     m_history.clear();
     m_shuffleSeen.clear();
     m_consecutiveErrors = 0;
@@ -530,9 +630,11 @@ void Backend::playQueueItem(qint64 queueItemId) {
     }
 }
 
-void Backend::startCurrentTrack() {
+void Backend::startCurrentTrack(double startPosition, bool fadeIn) {
     if (!hasCurrentTrack()) {
         m_audio.stop();
+        m_audio.setNextFile({});
+        m_gaplessNextIndex = -1;
         emit playbackChanged();
         pushMprisStatus();
         pushMprisMetadata();
@@ -556,7 +658,7 @@ void Backend::startCurrentTrack() {
 
     clearError();
     QString err;
-    if (!m_audio.playFile(track.path, track.durationSeconds, &err)) {
+    if (!m_audio.playFile(track.path, track.durationSeconds, startPosition, fadeIn, &err)) {
         ++m_consecutiveErrors;
         if (m_consecutiveErrors >= static_cast<int>(m_queue.size())) {
             m_audio.stop();
@@ -570,7 +672,57 @@ void Backend::startCurrentTrack() {
     }
 
     m_consecutiveErrors = 0;
+    m_resumePositionSeconds = 0.0;
+    m_database.recordPlay(track.id);
+    syncGaplessNextTrack();
     emit playbackChanged();
+    pushMprisStatus();
+    pushMprisMetadata();
+}
+
+void Backend::syncGaplessNextTrack() {
+    m_gaplessNextIndex = -1;
+    if (!m_settings.gapless || m_queue.isEmpty() || !hasCurrentTrack()) {
+        m_audio.setNextFile({});
+        return;
+    }
+
+    int nextIdx = -1;
+    if (m_settings.repeatMode == QStringLiteral("one")) {
+        nextIdx = m_currentIndex;
+    } else if (m_settings.shuffle) {
+        nextIdx = pickShuffledNext(true);
+    } else if (m_currentIndex + 1 < m_queue.size()) {
+        nextIdx = m_currentIndex + 1;
+    } else if (m_settings.repeatMode == QStringLiteral("all")) {
+        nextIdx = 0;
+    }
+
+    if (nextIdx >= 0 && nextIdx < m_queue.size() && QFileInfo(m_queue[nextIdx].track.path).isFile()) {
+        m_gaplessNextIndex = nextIdx;
+        m_audio.setNextFile(m_queue[nextIdx].track.path);
+    } else {
+        m_audio.setNextFile({});
+    }
+}
+
+void Backend::onGaplessTransitioned() {
+    if (m_gaplessNextIndex < 0 || m_gaplessNextIndex >= m_queue.size()) {
+        advanceTrack(true);
+        return;
+    }
+    if (hasCurrentTrack() && m_gaplessNextIndex != m_currentIndex)
+        m_history.append(m_queue[m_currentIndex].id);
+    m_currentIndex = m_gaplessNextIndex;
+    m_gaplessNextIndex = -1;
+    m_settings.currentQueueItemId = m_queue[m_currentIndex].id;
+    m_settings.positionSeconds = 0.0;
+    m_consecutiveErrors = 0;
+    m_database.recordPlay(m_queue[m_currentIndex].track.id);
+    persistSettings();
+    syncGaplessNextTrack();
+    emit playbackChanged();
+    emit durationChanged();
     pushMprisStatus();
     pushMprisMetadata();
 }
@@ -587,8 +739,12 @@ void Backend::pausePlayback() {
     if (!hasCurrentTrack())
         return;
     QString err;
-    if (!m_audio.pause(&err))
+    if (!m_audio.pause(&err)) {
         setError(err);
+        return;
+    }
+    m_settings.positionSeconds = m_audio.positionSeconds();
+    persistSettings();
 }
 
 void Backend::resumePlayback() {
@@ -598,7 +754,9 @@ void Backend::resumePlayback() {
         return;
     }
     if (m_audio.status() == AudioEngine::Status::Stopped) {
-        startCurrentTrack();
+        const double resumeAt = m_resumePositionSeconds;
+        m_resumePositionSeconds = 0.0;
+        startCurrentTrack(resumeAt, false);
         return;
     }
     QString err;
@@ -608,6 +766,9 @@ void Backend::resumePlayback() {
 
 void Backend::stopPlayback() {
     m_audio.stop();
+    m_resumePositionSeconds = 0.0;
+    m_settings.positionSeconds = 0.0;
+    persistSettings();
     emit playbackChanged();
     pushMprisStatus();
 }
@@ -653,19 +814,20 @@ void Backend::nextTrack() {
     advanceTrack(false);
 }
 
-void Backend::advanceTrack(bool fromEos) {
+void Backend::advanceTrack(bool fromEos, bool fadeInNext) {
     if (m_queue.isEmpty()) {
         stopPlayback();
         return;
     }
     if (fromEos && m_settings.repeatMode == QStringLiteral("one")) {
-        startCurrentTrack();
+        startCurrentTrack(0.0, fadeInNext);
         return;
     }
 
     int candidate = -1;
     if (m_settings.shuffle) {
-        candidate = pickShuffledNext();
+        candidate = (m_gaplessNextIndex >= 0 && m_gaplessNextIndex < m_queue.size()) ? m_gaplessNextIndex
+                                                                                      : pickShuffledNext(true);
     } else if (m_currentIndex + 1 < m_queue.size()) {
         candidate = m_currentIndex + 1;
     } else if (m_settings.repeatMode == QStringLiteral("all")) {
@@ -677,8 +839,9 @@ void Backend::advanceTrack(bool fromEos) {
             m_history.append(m_queue[m_currentIndex].id);
         m_currentIndex = candidate;
         m_settings.currentQueueItemId = m_queue[m_currentIndex].id;
+        m_settings.positionSeconds = 0.0;
         persistSettings();
-        startCurrentTrack();
+        startCurrentTrack(0.0, fadeInNext);
     } else {
         stopPlayback();
     }
@@ -716,10 +879,10 @@ void Backend::previousTrack() {
     }
 }
 
-int Backend::pickShuffledNext() {
+int Backend::pickShuffledNext(bool recordCurrent) {
     if (m_queue.isEmpty())
         return -1;
-    if (hasCurrentTrack())
+    if (recordCurrent && hasCurrentTrack())
         m_shuffleSeen.insert(m_queue[m_currentIndex].id);
 
     auto collectUnseen = [&] {
@@ -757,6 +920,7 @@ void Backend::setShuffle(bool enabled) {
     m_settings.shuffle = enabled;
     m_shuffleSeen.clear();
     persistSettings();
+    syncGaplessNextTrack();
     emit settingsChanged();
     pushMprisSettings();
 }
@@ -777,8 +941,126 @@ void Backend::setRepeatMode(const QString &mode) {
         return;
     m_settings.repeatMode = clean;
     persistSettings();
+    syncGaplessNextTrack();
     emit settingsChanged();
     pushMprisSettings();
+}
+
+void Backend::setGapless(bool enabled) {
+    if (m_settings.gapless == enabled)
+        return;
+    m_settings.gapless = enabled;
+    if (enabled && m_settings.crossfadeSeconds > 0.0)
+        m_settings.crossfadeSeconds = 0.0;
+    m_audio.setGapless(enabled);
+    m_audio.setCrossfadeSeconds(m_settings.crossfadeSeconds);
+    syncGaplessNextTrack();
+    persistSettings();
+    emit audioSettingsChanged();
+}
+
+void Backend::setCrossfadeSeconds(double seconds) {
+    const double clamped = qBound(0.0, seconds, 12.0);
+    if (qFuzzyCompare(m_settings.crossfadeSeconds, clamped))
+        return;
+    m_settings.crossfadeSeconds = clamped;
+    if (clamped > 0.1 && m_settings.gapless) {
+        m_settings.gapless = false;
+        m_audio.setGapless(false);
+        m_audio.setNextFile({});
+    }
+    m_audio.setCrossfadeSeconds(clamped);
+    persistSettings();
+    emit audioSettingsChanged();
+}
+
+void Backend::setReplayGainMode(const QString &mode) {
+    const QString clean =
+        (mode == QStringLiteral("track") || mode == QStringLiteral("album")) ? mode : QStringLiteral("off");
+    if (m_settings.replayGainMode == clean)
+        return;
+    m_settings.replayGainMode = clean;
+    m_audio.setReplayGain(clean, m_settings.replayGainPreamp);
+    persistSettings();
+    emit audioSettingsChanged();
+}
+
+void Backend::setReplayGainPreamp(double preampDb) {
+    const double clamped = qBound(-12.0, preampDb, 12.0);
+    if (qFuzzyCompare(m_settings.replayGainPreamp, clamped))
+        return;
+    m_settings.replayGainPreamp = clamped;
+    m_audio.setReplayGain(m_settings.replayGainMode, clamped);
+    persistSettings();
+    emit audioSettingsChanged();
+}
+
+void Backend::setEqEnabled(bool enabled) {
+    if (m_settings.eqEnabled == enabled)
+        return;
+    m_settings.eqEnabled = enabled;
+    m_audio.setEqualizer(enabled, m_settings.eqBands);
+    persistSettings();
+    emit audioSettingsChanged();
+}
+
+void Backend::applyEqPreset(const QString &presetName) {
+    for (const auto &preset : kEqPresets) {
+        if (presetName == QLatin1String(preset.name)) {
+            m_settings.eqPreset = presetName;
+            m_settings.eqBands.resize(10);
+            for (int i = 0; i < 10; ++i)
+                m_settings.eqBands[i] = preset.bands[static_cast<size_t>(i)];
+            m_audio.setEqualizer(m_settings.eqEnabled, m_settings.eqBands);
+            persistSettings();
+            emit audioSettingsChanged();
+            return;
+        }
+    }
+}
+
+void Backend::setEqBand(int bandIndex, double gainDb) {
+    if (bandIndex < 0 || bandIndex >= 10)
+        return;
+    if (m_settings.eqBands.size() != 10)
+        m_settings.eqBands = QVector<double>(10, 0.0);
+    const double clamped = qBound(-12.0, gainDb, 12.0);
+    if (qFuzzyCompare(m_settings.eqBands[bandIndex], clamped))
+        return;
+    m_settings.eqBands[bandIndex] = clamped;
+    m_settings.eqPreset = QStringLiteral("Custom");
+    m_audio.setEqualizer(m_settings.eqEnabled, m_settings.eqBands);
+    persistSettings();
+    emit audioSettingsChanged();
+}
+
+void Backend::resetEqualizer() {
+    applyEqPreset(QStringLiteral("Flat"));
+}
+
+void Backend::setOutputDevice(const QString &deviceId) {
+    if (m_settings.outputDevice == deviceId)
+        return;
+    QString err;
+    if (!m_audio.setOutputDevice(deviceId, &err)) {
+        setError(err);
+        return;
+    }
+    m_settings.outputDevice = deviceId;
+    persistSettings();
+    emit audioSettingsChanged();
+    emit outputDevicesChanged();
+}
+
+void Backend::setOutputDeviceByIndex(int index) {
+    const QVector<OutputDevice> devs = m_audio.outputDevices();
+    if (index < 0 || index >= devs.size())
+        return;
+    setOutputDevice(devs[index].id);
+}
+
+void Backend::refreshOutputDevices() {
+    m_audio.refreshOutputDevices();
 }
 
 void Backend::enqueueTrack(qint64 trackId, bool playNext) {
@@ -799,6 +1081,7 @@ void Backend::enqueueTrack(qint64 trackId, bool playNext) {
     if (m_currentIndex >= 0 && pos <= m_currentIndex)
         ++m_currentIndex;
     m_queueModel.setItems(m_queue);
+    syncGaplessNextTrack();
     setStatus(playNext ? tr("Playing next: %1").arg(track.title) : tr("Added to queue: %1").arg(track.title));
 }
 
@@ -881,6 +1164,7 @@ void Backend::moveQueueItem(qint64 queueItemId, int toIndex) {
         }
     }
     m_queueModel.setItems(m_queue);
+    syncGaplessNextTrack();
 }
 
 void Backend::clearQueue() {

@@ -58,6 +58,19 @@ class Backend : public QObject {
     Q_PROPERTY(bool shuffle READ shuffle NOTIFY settingsChanged)
     Q_PROPERTY(QString repeatMode READ repeatMode NOTIFY settingsChanged)
 
+    // Audio DSP & output properties (Milestone 1)
+    Q_PROPERTY(bool gapless READ gapless NOTIFY audioSettingsChanged)
+    Q_PROPERTY(double crossfadeSeconds READ crossfadeSeconds NOTIFY audioSettingsChanged)
+    Q_PROPERTY(QString replayGainMode READ replayGainMode NOTIFY audioSettingsChanged)
+    Q_PROPERTY(double replayGainPreamp READ replayGainPreamp NOTIFY audioSettingsChanged)
+    Q_PROPERTY(bool eqEnabled READ eqEnabled NOTIFY audioSettingsChanged)
+    Q_PROPERTY(QString eqPreset READ eqPreset NOTIFY audioSettingsChanged)
+    Q_PROPERTY(QStringList eqPresetNames READ eqPresetNames CONSTANT)
+    Q_PROPERTY(QVariantList eqBands READ eqBands NOTIFY audioSettingsChanged)
+    Q_PROPERTY(QVariantList outputDevices READ outputDevices NOTIFY outputDevicesChanged)
+    Q_PROPERTY(QString outputDevice READ outputDevice NOTIFY audioSettingsChanged)
+    Q_PROPERTY(int outputDeviceIndex READ outputDeviceIndex NOTIFY outputDevicesChanged)
+
     // Library & view state
     Q_PROPERTY(int totalTrackCount READ totalTrackCount NOTIFY libraryChanged)
     Q_PROPERTY(bool scanning READ scanning NOTIFY busyChanged)
@@ -110,12 +123,24 @@ public:
     QString currentArtworkAccent() const {
         return hasCurrentTrack() ? m_queue[m_currentIndex].track.artworkAccent : QString();
     }
-    double positionSeconds() const { return m_audio.positionSeconds(); }
-    double durationSeconds() const { return m_audio.durationSeconds(); }
+    double positionSeconds() const;
+    double durationSeconds() const;
     double volume() const { return m_settings.volume; }
     bool muted() const { return m_settings.muted; }
     bool shuffle() const { return m_settings.shuffle; }
     QString repeatMode() const { return m_settings.repeatMode; }
+
+    bool gapless() const { return m_settings.gapless; }
+    double crossfadeSeconds() const { return m_settings.crossfadeSeconds; }
+    QString replayGainMode() const { return m_settings.replayGainMode; }
+    double replayGainPreamp() const { return m_settings.replayGainPreamp; }
+    bool eqEnabled() const { return m_settings.eqEnabled; }
+    QString eqPreset() const { return m_settings.eqPreset; }
+    QStringList eqPresetNames() const;
+    QVariantList eqBands() const;
+    QVariantList outputDevices() const;
+    QString outputDevice() const { return m_settings.outputDevice; }
+    int outputDeviceIndex() const;
 
     int totalTrackCount() const { return m_tracksModel.rowCount(); }
     bool scanning() const { return m_scanning; }
@@ -176,6 +201,19 @@ public:
     Q_INVOKABLE void cycleRepeat();
     Q_INVOKABLE void setRepeatMode(const QString &mode);
 
+    // Audio DSP & output controls
+    Q_INVOKABLE void setGapless(bool enabled);
+    Q_INVOKABLE void setCrossfadeSeconds(double seconds);
+    Q_INVOKABLE void setReplayGainMode(const QString &mode);
+    Q_INVOKABLE void setReplayGainPreamp(double preampDb);
+    Q_INVOKABLE void setEqEnabled(bool enabled);
+    Q_INVOKABLE void applyEqPreset(const QString &presetName);
+    Q_INVOKABLE void setEqBand(int bandIndex, double gainDb);
+    Q_INVOKABLE void resetEqualizer();
+    Q_INVOKABLE void setOutputDevice(const QString &deviceId);
+    Q_INVOKABLE void setOutputDeviceByIndex(int index);
+    Q_INVOKABLE void refreshOutputDevices();
+
     Q_INVOKABLE void enqueueTrack(qint64 trackId, bool playNext = false);
     Q_INVOKABLE void removeQueueItem(qint64 queueItemId);
     Q_INVOKABLE void moveQueueItem(qint64 queueItemId, int toIndex);
@@ -196,6 +234,8 @@ signals:
     void positionChanged();
     void durationChanged();
     void settingsChanged();
+    void audioSettingsChanged();
+    void outputDevicesChanged();
     void libraryChanged();
     void busyChanged();
     void messagesChanged();
@@ -208,10 +248,13 @@ private:
     void reloadPlaylistsOnly();
     void executeSearch();
     void playCollection(QVector<Track> tracks, qint64 startTrackId = 0);
-    void startCurrentTrack();
-    void advanceTrack(bool fromEos);
-    int pickShuffledNext();
+    void startCurrentTrack(double startPosition = 0.0, bool fadeIn = false);
+    void advanceTrack(bool fromEos, bool fadeInNext = false);
+    void syncGaplessNextTrack();
+    void onGaplessTransitioned();
+    int pickShuffledNext(bool recordCurrent = true);
     void persistSettings();
+    void applyAllAudioSettings();
     void setStatus(const QString &message);
     void setError(const QString &message);
     void clearError();
@@ -251,11 +294,14 @@ private:
 
     QVector<QueueItem> m_queue;
     int m_currentIndex = -1;
+    int m_gaplessNextIndex = -1;
+    double m_resumePositionSeconds = 0.0;
     QVector<qint64> m_history;
     QSet<qint64> m_shuffleSeen;
     std::mt19937_64 m_rng;
     PlaybackSettings m_settings;
     int m_consecutiveErrors = 0;
+    QTimer m_positionSaveTimer;
 
     QSet<qint64> m_favoriteIds;
     QString m_searchQuery;

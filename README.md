@@ -23,6 +23,7 @@ Omelody is a native, offline-first music player for Linux built with C++, Qt 6 /
 | `Ctrl+F` | Focus library search |
 | `1` – `7` | Switch library views |
 | `U` | Show or hide the queue |
+| `E` | Show or hide the 10-band equalizer |
 | `F` | Toggle fullscreen visualizer |
 | `Escape` | Exit fullscreen, close search, or go back |
 | `?` | Show or hide keyboard shortcuts |

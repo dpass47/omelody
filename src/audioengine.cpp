@@ -33,6 +33,16 @@ struct ProbeContext {
     std::atomic<int> sampleRate{44100};
 };
 
+void ensureGstInitialized() {
+    static std::atomic<bool> ready{false};
+    if (!ready.exchange(true))
+        gst_init(nullptr, nullptr);
+}
+
+void destroyProbeContext(gpointer data) {
+    delete static_cast<ProbeContext *>(data);
+}
+
 GstPadProbeReturn onAudioTap(GstPad *, GstPadProbeInfo *info, gpointer userData) {
     auto *ctx = static_cast<ProbeContext *>(userData);
     const GstPadProbeType type = GST_PAD_PROBE_INFO_TYPE(info);
@@ -92,6 +102,10 @@ GstPadProbeReturn onAudioTap(GstPad *, GstPadProbeInfo *info, gpointer userData)
     return GST_PAD_PROBE_OK;
 }
 
+void onAboutToFinishCallback(GstElement *, gpointer userData) {
+    static_cast<AudioEngine *>(userData)->handleAboutToFinish();
+}
+
 GstBusSyncReply onBusSyncMessage(GstBus *, GstMessage *message, gpointer userData) {
     auto *engine = static_cast<AudioEngine *>(userData);
     switch (GST_MESSAGE_TYPE(message)) {
@@ -118,11 +132,46 @@ GstBusSyncReply onBusSyncMessage(GstBus *, GstMessage *message, gpointer userDat
     case GST_MESSAGE_DURATION_CHANGED:
         QMetaObject::invokeMethod(engine, &AudioEngine::onBusDurationChanged, Qt::QueuedConnection);
         break;
+    case GST_MESSAGE_ASYNC_DONE:
+        QMetaObject::invokeMethod(engine, &AudioEngine::onBusAsyncDone, Qt::QueuedConnection);
+        break;
+    case GST_MESSAGE_STREAM_START:
+        QMetaObject::invokeMethod(engine, &AudioEngine::onBusStreamStart, Qt::QueuedConnection);
+        break;
     default:
         break;
     }
     gst_message_unref(message);
     return GST_BUS_DROP;
+}
+
+GstBusSyncReply onDeviceMonitorMessage(GstBus *, GstMessage *message, gpointer userData) {
+    auto *engine = static_cast<AudioEngine *>(userData);
+    const GstMessageType type = GST_MESSAGE_TYPE(message);
+    if (type == GST_MESSAGE_DEVICE_ADDED || type == GST_MESSAGE_DEVICE_REMOVED
+        || type == GST_MESSAGE_DEVICE_CHANGED) {
+        QMetaObject::invokeMethod(engine, &AudioEngine::onDevicesChanged, Qt::QueuedConnection);
+    }
+    gst_message_unref(message);
+    return GST_BUS_DROP;
+}
+
+QString deviceIdentifier(GstDevice *device) {
+    if (!device)
+        return {};
+    if (GstStructure *props = gst_device_get_properties(device)) {
+        const char *nodeName = gst_structure_get_string(props, "node.name");
+        if (!nodeName)
+            nodeName = gst_structure_get_string(props, "object.serial");
+        QString id = nodeName ? QString::fromUtf8(nodeName) : QString();
+        gst_structure_free(props);
+        if (!id.isEmpty())
+            return id;
+    }
+    gchar *name = gst_device_get_display_name(device);
+    QString fallback = name ? QString::fromUtf8(name) : QString();
+    g_free(name);
+    return fallback;
 }
 
 // In-place radix-2 Cooley-Tukey FFT on a power-of-two array.
@@ -152,21 +201,37 @@ void fftInPlace(std::vector<std::complex<float>> &data) {
     }
 }
 
-void destroyProbeContext(gpointer data) {
-    delete static_cast<ProbeContext *>(data);
-}
-
 } // namespace
 
 AudioEngine::AudioEngine(bool useFakeSink, QObject *parent) : QObject(parent), m_useFakeSink(useFakeSink) {
     m_positionTimer.setInterval(250);
     connect(&m_positionTimer, &QTimer::timeout, this, &AudioEngine::refreshTiming);
+
+    m_fadeTimer.setInterval(30);
+    connect(&m_fadeTimer, &QTimer::timeout, this, &AudioEngine::updateCrossfade);
+
+    m_outputDevices.append({QString(), tr("System default"), true});
+    if (!m_useFakeSink)
+        startDeviceMonitor();
 }
 
 AudioEngine::~AudioEngine() {
     m_positionTimer.stop();
+    m_fadeTimer.stop();
     m_analysisEnabled.store(false, std::memory_order_relaxed);
+
+    if (m_deviceMonitor) {
+        if (GstBus *bus = gst_device_monitor_get_bus(m_deviceMonitor)) {
+            gst_bus_set_sync_handler(bus, nullptr, nullptr, nullptr);
+            gst_object_unref(bus);
+        }
+        gst_device_monitor_stop(m_deviceMonitor);
+        gst_object_unref(m_deviceMonitor);
+        m_deviceMonitor = nullptr;
+    }
+
     if (m_playbin) {
+        g_signal_handlers_disconnect_by_data(m_playbin, this);
         if (GstBus *bus = gst_element_get_bus(m_playbin)) {
             gst_bus_set_sync_handler(bus, nullptr, nullptr, nullptr);
             gst_object_unref(bus);
@@ -174,6 +239,10 @@ AudioEngine::~AudioEngine() {
         gst_element_set_state(m_playbin, GST_STATE_NULL);
         gst_object_unref(m_playbin);
         m_playbin = nullptr;
+        m_rgVolume = nullptr;
+        m_rgLimiter = nullptr;
+        m_equalizer = nullptr;
+        m_fadeVolume = nullptr;
     }
 }
 
@@ -191,13 +260,174 @@ QString AudioEngine::statusString() const {
     }
 }
 
+void AudioEngine::startDeviceMonitor() {
+    ensureGstInitialized();
+    m_deviceMonitor = gst_device_monitor_new();
+    if (!m_deviceMonitor)
+        return;
+
+    GstCaps *caps = gst_caps_new_empty_simple("audio/x-raw");
+    gst_device_monitor_add_filter(m_deviceMonitor, "Audio/Sink", caps);
+    gst_caps_unref(caps);
+
+    if (GstBus *bus = gst_device_monitor_get_bus(m_deviceMonitor)) {
+        gst_bus_set_sync_handler(bus, onDeviceMonitorMessage, this, nullptr);
+        gst_object_unref(bus);
+    }
+    gst_device_monitor_start(m_deviceMonitor);
+    refreshOutputDevices();
+}
+
+void AudioEngine::refreshOutputDevices() {
+    QVector<OutputDevice> list;
+    list.append({QString(), tr("System default"), true});
+
+    if (m_deviceMonitor) {
+        GList *devices = gst_device_monitor_get_devices(m_deviceMonitor);
+        QSet<QString> seen;
+        for (GList *it = devices; it != nullptr; it = it->next) {
+            auto *dev = static_cast<GstDevice *>(it->data);
+            const QString id = deviceIdentifier(dev);
+            gchar *display = gst_device_get_display_name(dev);
+            const QString label = display ? QString::fromUtf8(display) : id;
+            g_free(display);
+            if (!id.isEmpty() && !seen.contains(id)) {
+                seen.insert(id);
+                list.append({id, label, false});
+            }
+        }
+        g_list_free_full(devices, gst_object_unref);
+    }
+
+    m_outputDevices = std::move(list);
+    Q_EMIT outputDevicesChanged();
+}
+
+void AudioEngine::onDevicesChanged() {
+    refreshOutputDevices();
+}
+
+_GstElement *AudioEngine::createSinkForDevice(const QString &deviceId) {
+    if (m_useFakeSink) {
+        if (GstElement *sink = gst_element_factory_make("fakesink", "omelody-fakesink")) {
+            g_object_set(sink, "sync", TRUE, nullptr);
+            return sink;
+        }
+        return nullptr;
+    }
+
+    if (!deviceId.isEmpty() && m_deviceMonitor) {
+        GList *devices = gst_device_monitor_get_devices(m_deviceMonitor);
+        GstElement *matchedSink = nullptr;
+        for (GList *it = devices; it != nullptr; it = it->next) {
+            auto *dev = static_cast<GstDevice *>(it->data);
+            if (deviceIdentifier(dev) == deviceId) {
+                matchedSink = gst_device_create_element(dev, nullptr);
+                break;
+            }
+        }
+        g_list_free_full(devices, gst_object_unref);
+        if (matchedSink)
+            return matchedSink;
+    }
+
+    return gst_element_factory_make("autoaudiosink", "omelody-audiosink");
+}
+
+_GstElement *AudioEngine::buildAudioFilterBin() {
+    GstElement *bin = gst_bin_new("omelody-dsp");
+    if (!bin)
+        return nullptr;
+
+    GstElement *convert1 = gst_element_factory_make("audioconvert", "omelody-conv1");
+    GstElement *eq = gst_element_factory_make("equalizer-10bands", "omelody-eq");
+    GstElement *fadeVol = gst_element_factory_make("volume", "omelody-fadevol");
+    GstElement *tap = gst_element_factory_make("identity", "omelody-tap");
+    if (!convert1 || !tap) {
+        if (convert1)
+            gst_object_unref(convert1);
+        if (eq)
+            gst_object_unref(eq);
+        if (fadeVol)
+            gst_object_unref(fadeVol);
+        if (tap)
+            gst_object_unref(tap);
+        gst_object_unref(bin);
+        return nullptr;
+    }
+
+    g_object_set(tap, "signal-handoffs", FALSE, nullptr);
+    if (GstPad *srcPad = gst_element_get_static_pad(tap, "src")) {
+        auto *ctx = new ProbeContext;
+        ctx->engine = this;
+        gst_pad_add_probe(
+            srcPad, static_cast<GstPadProbeType>(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM),
+            onAudioTap, ctx, destroyProbeContext);
+        gst_object_unref(srcPad);
+    }
+
+    QVector<GstElement *> chain;
+    chain.append(convert1);
+
+    m_rgVolume = nullptr;
+    m_rgLimiter = nullptr;
+    m_filterHasReplayGain = (m_replayGainMode != QStringLiteral("off"));
+    if (m_filterHasReplayGain) {
+        if (GstElement *rgv = gst_element_factory_make("rgvolume", "omelody-rgv")) {
+            m_rgVolume = rgv;
+            chain.append(rgv);
+            if (GstElement *rgl = gst_element_factory_make("rglimiter", "omelody-rgl")) {
+                m_rgLimiter = rgl;
+                chain.append(rgl);
+            }
+        }
+    }
+
+    m_equalizer = eq;
+    if (eq)
+        chain.append(eq);
+
+    m_fadeVolume = fadeVol;
+    if (fadeVol) {
+        g_object_set(fadeVol, "volume", 1.0, nullptr);
+        chain.append(fadeVol);
+    }
+
+    chain.append(tap);
+
+    for (GstElement *el : chain)
+        gst_bin_add(GST_BIN(bin), el);
+
+    for (int i = 0; i + 1 < chain.size(); ++i) {
+        if (!gst_element_link(chain[i], chain[i + 1])) {
+            gst_object_unref(bin);
+            m_rgVolume = nullptr;
+            m_rgLimiter = nullptr;
+            m_equalizer = nullptr;
+            m_fadeVolume = nullptr;
+            return nullptr;
+        }
+    }
+
+    if (GstPad *sinkPad = gst_element_get_static_pad(chain.first(), "sink")) {
+        gst_element_add_pad(bin, gst_ghost_pad_new("sink", sinkPad));
+        gst_object_unref(sinkPad);
+    }
+    if (GstPad *srcPad = gst_element_get_static_pad(chain.last(), "src")) {
+        gst_element_add_pad(bin, gst_ghost_pad_new("src", srcPad));
+        gst_object_unref(srcPad);
+    }
+
+    applyReplayGainProperties();
+    applyEqualizerProperties();
+    return bin;
+}
+
 bool AudioEngine::ensurePipeline(QString *error) {
     if (m_playbin)
         return true;
 
-    static std::atomic<bool> gstReady{false};
-    if (!gstReady.exchange(true))
-        gst_init(nullptr, nullptr);
+    ensureGstInitialized();
 
     m_playbin = gst_element_factory_make("playbin", "omelody-playbin");
     if (!m_playbin) {
@@ -209,28 +439,13 @@ bool AudioEngine::ensurePipeline(QString *error) {
     // Audio-only playback flags (GST_PLAY_FLAG_AUDIO | GST_PLAY_FLAG_SOFT_VOLUME = 0x12).
     g_object_set(m_playbin, "flags", 0x00000012, nullptr);
 
-    if (m_useFakeSink) {
-        if (GstElement *sink = gst_element_factory_make("fakesink", "omelody-fakesink")) {
-            g_object_set(sink, "sync", TRUE, nullptr);
-            g_object_set(m_playbin, "audio-sink", sink, nullptr);
-        }
-    }
+    if (GstElement *sink = createSinkForDevice(m_outputDeviceId))
+        g_object_set(m_playbin, "audio-sink", sink, nullptr);
 
-    // Pass-through identity element as audio-filter: never resamples or alters
-    // bit-depth, and returns immediately when the visualizer is hidden.
-    if (GstElement *tap = gst_element_factory_make("identity", "omelody-tap")) {
-        g_object_set(tap, "signal-handoffs", FALSE, nullptr);
-        if (GstPad *srcPad = gst_element_get_static_pad(tap, "src")) {
-            auto *ctx = new ProbeContext;
-            ctx->engine = this;
-            gst_pad_add_probe(
-                srcPad,
-                static_cast<GstPadProbeType>(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM),
-                onAudioTap, ctx, destroyProbeContext);
-            gst_object_unref(srcPad);
-        }
-        g_object_set(m_playbin, "audio-filter", tap, nullptr);
-    }
+    if (GstElement *filter = buildAudioFilterBin())
+        g_object_set(m_playbin, "audio-filter", filter, nullptr);
+
+    g_signal_connect(m_playbin, "about-to-finish", G_CALLBACK(onAboutToFinishCallback), this);
 
     if (GstBus *bus = gst_element_get_bus(m_playbin)) {
         gst_bus_set_sync_handler(bus, onBusSyncMessage, this, nullptr);
@@ -241,7 +456,8 @@ bool AudioEngine::ensurePipeline(QString *error) {
     return true;
 }
 
-bool AudioEngine::playFile(const QString &filePath, int fallbackDurationSeconds, QString *error) {
+bool AudioEngine::playFile(const QString &filePath, int fallbackDurationSeconds, double startPositionSeconds,
+                           bool fadeIn, QString *error) {
     if (!QFileInfo::exists(filePath) || !QFileInfo(filePath).isFile()) {
         if (error)
             *error = QStringLiteral("File is unavailable: %1").arg(filePath);
@@ -250,9 +466,32 @@ bool AudioEngine::playFile(const QString &filePath, int fallbackDurationSeconds,
     if (!ensurePipeline(error))
         return false;
 
+    m_gaplessQueued.store(false, std::memory_order_relaxed);
+    m_crossfadeTriggered = false;
+    m_currentFilePath = filePath;
+    m_currentFallbackDuration = fallbackDurationSeconds;
+    m_pendingSeekSeconds = startPositionSeconds > 0.5 ? startPositionSeconds : -1.0;
+
     const QByteArray uri = QUrl::fromLocalFile(filePath).toEncoded();
     gst_element_set_state(m_playbin, GST_STATE_READY);
     g_object_set(m_playbin, "uri", uri.constData(), nullptr);
+
+    if (m_fadeVolume) {
+        if (fadeIn && m_crossfadeSeconds > 0.1) {
+            m_fadingIn = true;
+            m_fadeElapsed = 0.0;
+            g_object_set(m_fadeVolume, "volume", 0.0, nullptr);
+            m_fadeTimer.start();
+        } else {
+            m_fadingIn = false;
+            g_object_set(m_fadeVolume, "volume", 1.0, nullptr);
+            if (m_crossfadeSeconds > 0.1)
+                m_fadeTimer.start();
+            else
+                m_fadeTimer.stop();
+        }
+    }
+
     const GstStateChangeReturn ret = gst_element_set_state(m_playbin, GST_STATE_PLAYING);
     if (ret == GST_STATE_CHANGE_FAILURE) {
         if (error)
@@ -262,7 +501,7 @@ bool AudioEngine::playFile(const QString &filePath, int fallbackDurationSeconds,
 
     resetAnalysisBuffers();
     m_status = Status::Playing;
-    m_positionSeconds = 0.0;
+    m_positionSeconds = startPositionSeconds > 0.5 ? startPositionSeconds : 0.0;
     m_durationSeconds = fallbackDurationSeconds > 0 ? static_cast<double>(fallbackDurationSeconds) : 0.0;
     m_positionTimer.start();
 
@@ -281,6 +520,7 @@ bool AudioEngine::pause(QString *error) {
         return false;
     }
     m_positionTimer.stop();
+    m_fadeTimer.stop();
     m_status = Status::Paused;
     Q_EMIT statusChanged();
     return true;
@@ -296,12 +536,19 @@ bool AudioEngine::resume(QString *error) {
     }
     m_status = Status::Playing;
     m_positionTimer.start();
+    if (m_crossfadeSeconds > 0.1 || m_fadingIn)
+        m_fadeTimer.start();
     Q_EMIT statusChanged();
     return true;
 }
 
 void AudioEngine::stop() {
     m_positionTimer.stop();
+    m_fadeTimer.stop();
+    m_gaplessQueued.store(false, std::memory_order_relaxed);
+    m_pendingSeekSeconds = -1.0;
+    m_fadingIn = false;
+    m_crossfadeTriggered = false;
     if (m_playbin)
         gst_element_set_state(m_playbin, GST_STATE_NULL);
     resetAnalysisBuffers();
@@ -324,6 +571,9 @@ bool AudioEngine::seek(double positionSeconds, QString *error) {
         return false;
     }
     resetAnalysisBuffers();
+    m_crossfadeTriggered = false;
+    if (m_fadeVolume && !m_fadingIn)
+        g_object_set(m_fadeVolume, "volume", 1.0, nullptr);
     m_positionSeconds = clamped;
     Q_EMIT positionChanged();
     return true;
@@ -345,6 +595,202 @@ void AudioEngine::setAnalysisEnabled(bool enabled) {
     m_analysisEnabled.store(enabled, std::memory_order_relaxed);
     if (!enabled)
         resetAnalysisBuffers();
+}
+
+void AudioEngine::setGapless(bool enabled) {
+    m_gapless.store(enabled, std::memory_order_relaxed);
+    if (enabled && m_crossfadeSeconds > 0.0)
+        setCrossfadeSeconds(0.0);
+}
+
+void AudioEngine::setNextFile(const QString &filePath) {
+    QMutexLocker lock(&m_nextUriMutex);
+    if (!filePath.isEmpty() && QFileInfo::exists(filePath) && QFileInfo(filePath).isFile())
+        m_nextUri = QUrl::fromLocalFile(filePath).toEncoded();
+    else
+        m_nextUri.clear();
+}
+
+void AudioEngine::setCrossfadeSeconds(double seconds) {
+    m_crossfadeSeconds = qBound(0.0, seconds, 12.0);
+    if (m_crossfadeSeconds > 0.1) {
+        m_gapless.store(false, std::memory_order_relaxed);
+        if (m_status == Status::Playing)
+            m_fadeTimer.start();
+    } else {
+        m_fadeTimer.stop();
+        m_fadingIn = false;
+        m_crossfadeTriggered = false;
+        if (m_fadeVolume)
+            g_object_set(m_fadeVolume, "volume", 1.0, nullptr);
+    }
+}
+
+void AudioEngine::setReplayGain(const QString &mode, double preampDb) {
+    const QString cleanMode =
+        (mode == QStringLiteral("track") || mode == QStringLiteral("album")) ? mode : QStringLiteral("off");
+    const double cleanPreamp = qBound(-12.0, preampDb, 12.0);
+    const bool needsFilterSwap = (cleanMode != QStringLiteral("off")) != m_filterHasReplayGain;
+
+    m_replayGainMode = cleanMode;
+    m_replayGainPreamp = cleanPreamp;
+
+    if (!m_playbin)
+        return;
+
+    if (needsFilterSwap) {
+        rebuildFilterAndRestore();
+    } else {
+        applyReplayGainProperties();
+    }
+}
+
+void AudioEngine::setEqualizer(bool enabled, const QVector<double> &bandsDb) {
+    m_eqEnabled = enabled;
+    m_eqBands.resize(10);
+    for (int i = 0; i < 10; ++i)
+        m_eqBands[i] = i < bandsDb.size() ? qBound(-12.0, bandsDb[i], 12.0) : 0.0;
+    applyEqualizerProperties();
+}
+
+void AudioEngine::applyReplayGainProperties() {
+    if (m_rgVolume) {
+        g_object_set(m_rgVolume, "album-mode", m_replayGainMode == QStringLiteral("album") ? TRUE : FALSE, "pre-amp",
+                     m_replayGainPreamp, "fallback-gain", 0.0, nullptr);
+    }
+    if (m_rgLimiter)
+        g_object_set(m_rgLimiter, "enabled", TRUE, nullptr);
+}
+
+void AudioEngine::applyEqualizerProperties() {
+    if (!m_equalizer)
+        return;
+    for (int i = 0; i < 10; ++i) {
+        const QByteArray prop = QByteArray("band") + QByteArray::number(i);
+        const double gain = m_eqEnabled ? m_eqBands[i] : 0.0;
+        g_object_set(m_equalizer, prop.constData(), gain, nullptr);
+    }
+}
+
+void AudioEngine::rebuildFilterAndRestore() {
+    if (!m_playbin)
+        return;
+    const Status prevStatus = m_status;
+    const double savedPos = m_positionSeconds;
+
+    gst_element_set_state(m_playbin, GST_STATE_NULL);
+    if (GstElement *filter = buildAudioFilterBin())
+        g_object_set(m_playbin, "audio-filter", filter, nullptr);
+
+    if (prevStatus == Status::Playing || prevStatus == Status::Paused) {
+        m_pendingSeekSeconds = savedPos > 0.5 ? savedPos : -1.0;
+        gst_element_set_state(m_playbin, prevStatus == Status::Playing ? GST_STATE_PLAYING : GST_STATE_PAUSED);
+    }
+}
+
+bool AudioEngine::setOutputDevice(const QString &deviceId, QString *error) {
+    if (m_outputDeviceId == deviceId)
+        return true;
+    m_outputDeviceId = deviceId;
+
+    if (!m_playbin)
+        return true;
+
+    const Status prevStatus = m_status;
+    const double savedPos = m_positionSeconds;
+
+    gst_element_set_state(m_playbin, GST_STATE_NULL);
+    if (GstElement *sink = createSinkForDevice(m_outputDeviceId)) {
+        g_object_set(m_playbin, "audio-sink", sink, nullptr);
+    } else {
+        if (error)
+            *error = QStringLiteral("Could not initialize selected audio output device.");
+        return false;
+    }
+
+    if (prevStatus == Status::Playing || prevStatus == Status::Paused) {
+        m_pendingSeekSeconds = savedPos > 0.5 ? savedPos : -1.0;
+        if (gst_element_set_state(m_playbin, prevStatus == Status::Playing ? GST_STATE_PLAYING : GST_STATE_PAUSED)
+            == GST_STATE_CHANGE_FAILURE) {
+            if (error)
+                *error = QStringLiteral("Audio output device failed to start.");
+            return false;
+        }
+    }
+    return true;
+}
+
+void AudioEngine::handleAboutToFinish() {
+    if (!m_gapless.load(std::memory_order_relaxed) || !m_playbin)
+        return;
+    QByteArray next;
+    {
+        QMutexLocker lock(&m_nextUriMutex);
+        next = m_nextUri;
+        m_nextUri.clear();
+    }
+    if (next.isEmpty())
+        return;
+    m_gaplessQueued.store(true, std::memory_order_relaxed);
+    g_object_set(m_playbin, "uri", next.constData(), nullptr);
+}
+
+void AudioEngine::onBusStreamStart() {
+    if (!m_gaplessQueued.exchange(false, std::memory_order_relaxed))
+        return;
+    m_positionSeconds = 0.0;
+    refreshTiming();
+    Q_EMIT positionChanged();
+    Q_EMIT gaplessTransitioned();
+}
+
+void AudioEngine::onBusAsyncDone() {
+    if (m_pendingSeekSeconds > 0.0 && m_playbin) {
+        const double target = m_pendingSeekSeconds;
+        m_pendingSeekSeconds = -1.0;
+        const gint64 ns = static_cast<gint64>(target * 1e9);
+        gst_element_seek_simple(m_playbin, GST_FORMAT_TIME,
+                                static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT), ns);
+    }
+    refreshTiming();
+}
+
+void AudioEngine::updateCrossfade() {
+    if (!m_fadeVolume || m_status != Status::Playing) {
+        m_fadeTimer.stop();
+        return;
+    }
+
+    if (m_fadingIn) {
+        m_fadeElapsed += 0.03;
+        const double fadeInDur = qMin(m_crossfadeSeconds, 2.0);
+        const double frac = fadeInDur > 0.0 ? qBound(0.0, m_fadeElapsed / fadeInDur, 1.0) : 1.0;
+        g_object_set(m_fadeVolume, "volume", frac, nullptr);
+        if (frac >= 1.0)
+            m_fadingIn = false;
+        return;
+    }
+
+    if (m_crossfadeSeconds <= 0.1 || m_durationSeconds < m_crossfadeSeconds * 2.0) {
+        g_object_set(m_fadeVolume, "volume", 1.0, nullptr);
+        return;
+    }
+
+    gint64 pos = 0;
+    if (m_playbin && gst_element_query_position(m_playbin, GST_FORMAT_TIME, &pos) && pos >= 0) {
+        const double posSec = static_cast<double>(pos) / 1e9;
+        const double remaining = m_durationSeconds - posSec;
+        if (remaining <= m_crossfadeSeconds && remaining > 0.0) {
+            const double frac = qBound(0.0, remaining / m_crossfadeSeconds, 1.0);
+            g_object_set(m_fadeVolume, "volume", frac, nullptr);
+            if (remaining <= 0.12 && !m_crossfadeTriggered) {
+                m_crossfadeTriggered = true;
+                Q_EMIT endOfStream();
+            }
+        } else if (remaining > m_crossfadeSeconds) {
+            g_object_set(m_fadeVolume, "volume", 1.0, nullptr);
+        }
+    }
 }
 
 void AudioEngine::refreshTiming() {
@@ -372,11 +818,17 @@ void AudioEngine::refreshTiming() {
 
 void AudioEngine::onBusEos() {
     m_positionTimer.stop();
+    m_fadeTimer.stop();
+    if (m_crossfadeTriggered) {
+        m_crossfadeTriggered = false;
+        return;
+    }
     Q_EMIT endOfStream();
 }
 
 void AudioEngine::onBusError(const QString &message) {
     m_positionTimer.stop();
+    m_fadeTimer.stop();
     Q_EMIT playbackError(message);
 }
 
@@ -464,7 +916,6 @@ void AudioEngine::ingestPcm(const void *data, size_t size, int formatCode, int c
         return;
     }
 
-    // Keep only the tail up to kFftSize frames from very large buffers.
     const size_t startFrame = totalFrames > static_cast<size_t>(kFftSize)
                                   ? (totalFrames - static_cast<size_t>(kFftSize))
                                   : 0;
@@ -527,7 +978,6 @@ void AudioEngine::computeLogSpectrum(const float *pcm, int count, int sampleRate
             mag = qMax(mag, m);
         }
 
-        // Convert amplitude to dB on a musical [-66 dB, 0 dB] curve with slight high-frequency tilt.
         const float db = 20.0f * std::log10(qMax(mag, 1e-6f));
         const float tilt = static_cast<float>(band) / AudioAnalysisFrame::kSpectrumBands * 6.0f;
         outBands[static_cast<size_t>(band)] = qBound(0.0f, (db + 66.0f + tilt) / 66.0f, 1.0f);
@@ -536,7 +986,6 @@ void AudioEngine::computeLogSpectrum(const float *pcm, int count, int sampleRate
 
 AudioAnalysisFrame AudioEngine::sampleAnalysis() {
     if (m_status != Status::Playing || !m_analysisEnabled.load(std::memory_order_relaxed)) {
-        // Decay smoothly toward silence when paused or stopped.
         for (int i = 0; i < AudioAnalysisFrame::kSpectrumBands; ++i) {
             m_smoothed.spectrum[static_cast<size_t>(i)] *= 0.80f;
             m_smoothed.peaks[static_cast<size_t>(i)] =
@@ -601,8 +1050,6 @@ AudioAnalysisFrame AudioEngine::sampleAnalysis() {
             treble += smoothed;
     }
 
-    // Real PCM oscilloscope: locate a rising zero-crossing in the first half
-    // so the displayed waveform locks cleanly instead of jittering.
     constexpr int kWaveSpan = 512;
     int trigger = 0;
     for (int i = 1; i < kFftSize - kWaveSpan; ++i) {

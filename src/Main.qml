@@ -31,7 +31,7 @@ ApplicationWindow {
     property real pendingPlaylistTrackId: 0
 
     // Single-key shortcuts are disabled while typing in search or dialogs.
-    readonly property bool typing: searchField.activeFocus || newPlaylistDialog.opened || playlistPickerPopup.opened
+    readonly property bool typing: searchField.activeFocus || newPlaylistDialog.opened || playlistPickerPopup.opened || eqPopup.opened
 
     readonly property int effectivePage: {
         if (currentView === 5)
@@ -94,10 +94,11 @@ ApplicationWindow {
     Shortcut { sequence: "6"; enabled: !win.typing; onActivated: win.selectView(5) }
     Shortcut { sequence: "7"; enabled: !win.typing; onActivated: win.selectView(6) }
     Shortcut { sequence: "U"; enabled: !win.typing; onActivated: win.queueOpen = !win.queueOpen }
+    Shortcut { sequence: "E"; enabled: !win.typing; onActivated: eqPopup.opened ? eqPopup.close() : eqPopup.open() }
     Shortcut { sequence: "F"; enabled: !win.typing && win.currentView === 5; onActivated: win.fullscreenVisualizer = !win.fullscreenVisualizer }
     Shortcut {
         sequence: "Escape"
-        enabled: !helpPopup.opened && !newPlaylistDialog.opened && !playlistPickerPopup.opened
+        enabled: !helpPopup.opened && !newPlaylistDialog.opened && !playlistPickerPopup.opened && !eqPopup.opened
         onActivated: {
             if (win.fullscreenVisualizer) {
                 win.fullscreenVisualizer = false
@@ -1406,6 +1407,235 @@ ApplicationWindow {
                                         }
                                     }
 
+                                    // Audio playback & output card
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: audioCard.implicitHeight + 32
+                                        radius: Math.min(6, theme.radius)
+                                        color: win.panelColor
+                                        border.color: win.borderColor
+
+                                        ColumnLayout {
+                                            id: audioCard
+                                            anchors.fill: parent
+                                            anchors.margins: 16
+                                            spacing: 14
+
+                                            Label {
+                                                text: qsTr("Audio & playback")
+                                                font.pixelSize: 16
+                                                font.bold: true
+                                            }
+
+                                            // Output device row
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 10
+
+                                                ColumnLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 1
+                                                    Label {
+                                                        text: qsTr("Output device")
+                                                        font.pixelSize: 13
+                                                        font.bold: true
+                                                    }
+                                                    Label {
+                                                        text: qsTr("Switches audio output live via PipeWire or PulseAudio.")
+                                                        font.pixelSize: 11
+                                                        color: theme.colors.muted
+                                                    }
+                                                }
+
+                                                ComboBox {
+                                                    id: outputDeviceBox
+                                                    Layout.preferredWidth: 260
+                                                    model: backend.outputDevices
+                                                    textRole: "name"
+                                                    currentIndex: backend.outputDeviceIndex
+                                                    focusPolicy: Qt.NoFocus
+                                                    Material.roundedScale: theme.radius
+                                                    onActivated: index => backend.setOutputDeviceByIndex(index)
+                                                }
+
+                                                ToolButton {
+                                                    Layout.preferredWidth: 34
+                                                    Layout.preferredHeight: 34
+                                                    text: "↻"
+                                                    focusPolicy: Qt.NoFocus
+                                                    ToolTip.visible: hovered
+                                                    ToolTip.text: qsTr("Refresh output devices")
+                                                    onClicked: backend.refreshOutputDevices()
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                Layout.fillWidth: true
+                                                Layout.preferredHeight: 1
+                                                color: Qt.alpha(theme.colors.selection, 0.5)
+                                            }
+
+                                            // Gapless playback toggle
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 10
+
+                                                ColumnLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 1
+                                                    Label {
+                                                        text: qsTr("Gapless playback")
+                                                        font.pixelSize: 13
+                                                        font.bold: true
+                                                    }
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        wrapMode: Text.Wrap
+                                                        text: qsTr("Pre-queues the next track for seamless album transitions. Turning on crossfade disables gapless mode.")
+                                                        font.pixelSize: 11
+                                                        color: theme.colors.muted
+                                                    }
+                                                }
+
+                                                Switch {
+                                                    checked: backend.gapless
+                                                    focusPolicy: Qt.NoFocus
+                                                    onToggled: backend.setGapless(checked)
+                                                }
+                                            }
+
+                                            // Crossfade slider
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 10
+
+                                                Label {
+                                                    Layout.preferredWidth: 110
+                                                    text: qsTr("Crossfade")
+                                                    font.pixelSize: 13
+                                                }
+
+                                                Slider {
+                                                    id: crossfadeSlider
+                                                    Layout.fillWidth: true
+                                                    from: 0
+                                                    to: 12
+                                                    stepSize: 0.5
+                                                    focusPolicy: Qt.NoFocus
+                                                    value: pressed ? value : backend.crossfadeSeconds
+                                                    onMoved: backend.setCrossfadeSeconds(value)
+                                                }
+
+                                                Label {
+                                                    Layout.preferredWidth: 52
+                                                    horizontalAlignment: Text.AlignRight
+                                                    text: backend.crossfadeSeconds > 0.1
+                                                          ? backend.crossfadeSeconds.toFixed(1) + " s"
+                                                          : qsTr("Off")
+                                                    font.pixelSize: 12
+                                                    color: backend.crossfadeSeconds > 0.1 ? theme.accent : theme.colors.muted
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                Layout.fillWidth: true
+                                                Layout.preferredHeight: 1
+                                                color: Qt.alpha(theme.colors.selection, 0.5)
+                                            }
+
+                                            // ReplayGain mode + preamp
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 8
+
+                                                ColumnLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 1
+                                                    Label {
+                                                        text: qsTr("ReplayGain")
+                                                        font.pixelSize: 13
+                                                        font.bold: true
+                                                    }
+                                                    Label {
+                                                        text: qsTr("Normalizes loudness using embedded ReplayGain tags with peak limiting.")
+                                                        font.pixelSize: 11
+                                                        color: theme.colors.muted
+                                                    }
+                                                }
+
+                                                Repeater {
+                                                    model: [
+                                                        { id: "off", label: qsTr("Off") },
+                                                        { id: "track", label: qsTr("Track") },
+                                                        { id: "album", label: qsTr("Album") }
+                                                    ]
+                                                    delegate: Button {
+                                                        id: rgBtn
+                                                        required property var modelData
+                                                        text: modelData.label
+                                                        highlighted: backend.replayGainMode === modelData.id
+                                                        focusPolicy: Qt.NoFocus
+                                                        Material.roundedScale: theme.radius
+                                                        onClicked: backend.setReplayGainMode(modelData.id)
+                                                        contentItem: Label {
+                                                            text: rgBtn.text
+                                                            font: rgBtn.font
+                                                            color: rgBtn.highlighted ? theme.accentForeground : theme.foreground
+                                                            horizontalAlignment: Text.AlignHCenter
+                                                            verticalAlignment: Text.AlignVCenter
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            RowLayout {
+                                                visible: backend.replayGainMode !== "off"
+                                                Layout.fillWidth: true
+                                                spacing: 10
+
+                                                Label {
+                                                    Layout.preferredWidth: 110
+                                                    text: qsTr("Preamp")
+                                                    font.pixelSize: 13
+                                                }
+
+                                                Slider {
+                                                    id: preampSlider
+                                                    Layout.fillWidth: true
+                                                    from: -12
+                                                    to: 12
+                                                    stepSize: 0.5
+                                                    focusPolicy: Qt.NoFocus
+                                                    value: pressed ? value : backend.replayGainPreamp
+                                                    onMoved: backend.setReplayGainPreamp(value)
+                                                }
+
+                                                Label {
+                                                    Layout.preferredWidth: 52
+                                                    horizontalAlignment: Text.AlignRight
+                                                    text: (backend.replayGainPreamp > 0.05 ? "+" : "") + backend.replayGainPreamp.toFixed(1) + " dB"
+                                                    font.pixelSize: 12
+                                                    color: theme.colors.muted
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Equalizer card
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: settingsEq.implicitHeight + 32
+                                        radius: Math.min(6, theme.radius)
+                                        color: win.panelColor
+                                        border.color: win.borderColor
+
+                                        EqualizerPanel {
+                                            id: settingsEq
+                                            anchors.fill: parent
+                                            anchors.margins: 16
+                                        }
+                                    }
+
                                     // Online artwork fallback card
                                     Rectangle {
                                         Layout.fillWidth: true
@@ -1843,10 +2073,29 @@ ApplicationWindow {
                         }
                     }
 
-                    // Right volume + queue button
+                    // Right volume + EQ + queue button
                     RowLayout {
-                        Layout.preferredWidth: Math.min(220, win.width * 0.22)
+                        Layout.preferredWidth: Math.min(268, win.width * 0.25)
                         spacing: 6
+
+                        ToolButton {
+                            id: eqBarBtn
+                            Layout.preferredWidth: 36
+                            Layout.preferredHeight: 34
+                            text: "EQ"
+                            focusPolicy: Qt.NoFocus
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Equalizer")
+                            onClicked: eqPopup.opened ? eqPopup.close() : eqPopup.open()
+                            contentItem: Label {
+                                text: eqBarBtn.text
+                                font.pixelSize: 11
+                                font.bold: true
+                                color: backend.eqEnabled ? theme.accent : theme.colors.muted
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                        }
 
                         ToolButton {
                             id: muteBtn
@@ -2048,6 +2297,33 @@ ApplicationWindow {
         }
     }
 
+    // Quick Equalizer popup (shortcut: E)
+    Popup {
+        id: eqPopup
+        objectName: "eqPopup"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        focus: true
+        padding: 20
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.radius
+        }
+
+        Item {
+            implicitWidth: 520
+            implicitHeight: popupEqPanel.implicitHeight
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            EqualizerPanel {
+                id: popupEqPanel
+                anchors.fill: parent
+            }
+        }
+    }
+
     // Keyboard shortcuts help popup
     Popup {
         id: helpPopup
@@ -2083,6 +2359,7 @@ ApplicationWindow {
                     { keys: "Ctrl+F", action: qsTr("Search library") },
                     { keys: "1 – 7", action: qsTr("Switch library views") },
                     { keys: "U", action: qsTr("Show or hide the queue") },
+                    { keys: "E", action: qsTr("Show or hide the equalizer") },
                     { keys: "F", action: qsTr("Toggle fullscreen visualizer") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Q", action: qsTr("Quit") }

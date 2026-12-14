@@ -404,7 +404,7 @@ private slots:
         engine.setAnalysisEnabled(true);
 
         QString err;
-        QVERIFY2(engine.playFile(wav, 1, &err), qPrintable(err));
+        QVERIFY2(engine.playFile(wav, 1, 0.0, false, &err), qPrintable(err));
         QCOMPARE(engine.status(), AudioEngine::Status::Playing);
 
         bool gotSignal = false;
@@ -462,6 +462,111 @@ private slots:
     void artworkFetcherNormalizesKeysConservatively() {
         QCOMPARE(ArtworkFetcher::normalizedKey("The Rise & Fall"), ArtworkFetcher::normalizedKey("the rise fall"));
         QVERIFY(ArtworkFetcher::normalizedKey("Discovery") != ArtworkFetcher::normalizedKey("Discovery (Deluxe)"));
+    }
+
+    // --- Milestone 1: DSP, Gapless, Resume Position & Play History ---
+
+    void databasePersistsDspSettingsResumePositionAndPlayHistory() {
+        QTemporaryDir dir;
+        Database db;
+        QString err;
+        QVERIFY2(db.open(dir.filePath("m1.sqlite3"), &err), qPrintable(err));
+
+        Track t;
+        t.path = "/music/hi-res.flac";
+        t.title = "Hi-Res Track";
+        t.durationSeconds = 240;
+        t.fileSize = 4096;
+        t.modifiedAt = 1000;
+        db.reconcileSource("/music", {t}, &err);
+        const QVector<Track> all = db.allTracks();
+        QCOMPARE(all.size(), 1);
+
+        QVERIFY(db.recordPlay(all[0].id, &err));
+        QVERIFY(db.recordPlay(all[0].id, &err));
+        const QVector<Track> recent = db.recentlyPlayedTracks(10);
+        QCOMPARE(recent.size(), 1);
+        QCOMPARE(recent[0].playCount, 2);
+        QVERIFY(recent[0].lastPlayedAt > 0);
+
+        PlaybackSettings settings;
+        settings.positionSeconds = 47.5;
+        settings.gapless = false;
+        settings.crossfadeSeconds = 4.5;
+        settings.replayGainMode = QStringLiteral("album");
+        settings.replayGainPreamp = 3.0;
+        settings.eqEnabled = true;
+        settings.eqPreset = QStringLiteral("Custom");
+        settings.eqBands = {4.0, 3.0, 1.5, 0.0, -1.0, 0.5, 2.0, 2.5, 3.0, 1.0};
+        settings.outputDevice = QStringLiteral("alsa_output.test");
+        QVERIFY(db.saveSettings(settings, &err));
+
+        const StoredQueue loaded = db.loadQueue();
+        QCOMPARE(loaded.settings.positionSeconds, 47.5);
+        QCOMPARE(loaded.settings.gapless, false);
+        QCOMPARE(loaded.settings.crossfadeSeconds, 4.5);
+        QCOMPARE(loaded.settings.replayGainMode, QString("album"));
+        QCOMPARE(loaded.settings.replayGainPreamp, 3.0);
+        QCOMPARE(loaded.settings.eqEnabled, true);
+        QCOMPARE(loaded.settings.eqPreset, QString("Custom"));
+        QCOMPARE(loaded.settings.eqBands.size(), 10);
+        QCOMPARE(loaded.settings.eqBands[0], 4.0);
+        QCOMPARE(loaded.settings.eqBands[4], -1.0);
+        QCOMPARE(loaded.settings.outputDevice, QString("alsa_output.test"));
+    }
+
+    void backendDspSettingsPersistAndGaplessCrossfadeAreMutuallyExclusive() {
+        QTemporaryDir dataDir;
+        QTemporaryDir musicDir;
+        QVERIFY(writeSineWav(musicDir.filePath("track1.wav"), 440.0, 0.35));
+        QVERIFY(writeSineWav(musicDir.filePath("track2.wav"), 660.0, 0.50));
+
+        {
+            Backend backend(dataDir.path(), true, false, new FakeFilePicker({}));
+            backend.scanFolder(musicDir.path());
+            QTRY_COMPARE_WITH_TIMEOUT(backend.totalTrackCount(), 2, 5000);
+
+            // Gapless starts enabled; enabling crossfade disables gapless and vice versa.
+            QVERIFY(backend.gapless());
+            backend.setCrossfadeSeconds(3.5);
+            QVERIFY(!backend.gapless());
+            QCOMPARE(backend.crossfadeSeconds(), 3.5);
+            backend.setGapless(true);
+            QVERIFY(backend.gapless());
+            QCOMPARE(backend.crossfadeSeconds(), 0.0);
+
+            // Equalizer presets + custom band editing.
+            backend.setEqEnabled(true);
+            backend.applyEqPreset("Bass Boost");
+            QCOMPARE(backend.eqPreset(), QString("Bass Boost"));
+            QCOMPARE(backend.eqBands().first().toDouble(), 5.5);
+            backend.setEqBand(0, 6.5);
+            QCOMPARE(backend.eqPreset(), QString("Custom"));
+            QCOMPARE(backend.eqBands().first().toDouble(), 6.5);
+
+            // ReplayGain mode + preamp.
+            backend.setReplayGainMode("track");
+            backend.setReplayGainPreamp(2.0);
+            QCOMPARE(backend.replayGainMode(), QString("track"));
+            QCOMPARE(backend.replayGainPreamp(), 2.0);
+
+            // Real gapless transition from track1 -> track2.
+            backend.playLibraryTrack(backend.tracksModel()->trackIdAt(0));
+            QCOMPARE(backend.currentTitle(), QString("track1"));
+            QTRY_COMPARE_WITH_TIMEOUT(backend.currentTitle(), QString("track2"), 4000);
+            QCOMPARE(backend.playbackStatus(), QString("playing"));
+            QVERIFY(backend.database().recentlyPlayedTracks(10).size() >= 2);
+            backend.stopPlayback();
+        }
+
+        // Fresh Backend instance restores all persisted DSP settings.
+        Backend restored(dataDir.path(), true, false, new FakeFilePicker({}));
+        QVERIFY(restored.gapless());
+        QVERIFY(restored.eqEnabled());
+        QCOMPARE(restored.eqPreset(), QString("Custom"));
+        QCOMPARE(restored.eqBands().first().toDouble(), 6.5);
+        QCOMPARE(restored.replayGainMode(), QString("track"));
+        QCOMPARE(restored.replayGainPreamp(), 2.0);
     }
 
     // --- Theme & Translator (Omarchy Shared Contracts) ---
@@ -699,6 +804,14 @@ private slots:
         QTRY_VERIFY(queuePane->isVisible());
         QTest::keyClick(window, Qt::Key_U);
         QTRY_VERIFY(!queuePane->isVisible());
+
+        // Quick Equalizer popup opens on E and closes on Escape.
+        auto *eqPopup = window->findChild<QObject *>("eqPopup");
+        QVERIFY(eqPopup);
+        QTest::keyClick(window, 'e');
+        QTRY_VERIFY(eqPopup->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!eqPopup->property("visible").toBool());
 
         // Shortcuts help popup opens on ? and closes on Escape.
         auto *help = window->findChild<QObject *>("help");

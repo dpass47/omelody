@@ -1,0 +1,54 @@
+# Omelody Production Roadmap
+
+**Target:** `v1.0.0` native Linux / Omarchy desktop music player (C++17, Qt 6 / Qt Quick, GStreamer, TagLib, SQLite).
+
+## Foundation (`v0.2.0` — Complete)
+
+- [x] Native C++ / Qt 6 / Qt Quick desktop shell following Omarchy themes (dark & light), Hyprland rounding, and live i18n
+- [x] Persistent WAL-mode SQLite library with multi-source reconciliation and stable queue item IDs
+- [x] Read-only incremental TagLib 2.3 scanner with embedded/sidecar artwork cache and album-art accents
+- [x] Event-driven GStreamer playback with zero-copy PCM tap, 64-band log FFT, and real PCM oscilloscope (4 modes + fullscreen)
+- [x] Virtualized All Songs, Albums + detail, Artists + detail, Favorites, Playlists, live Search, and Queue drawer
+- [x] Event-driven MPRIS2, `xdg-desktop-portal` folder picker, recursive filesystem watcher, and manual iTunes artwork fallback
+- [x] Offscreen unit & real-window UI test suite (`./bin/test`) and local launcher installation
+
+---
+
+## Milestone 1 — Audiophile Playback & Audio Engine Hardening (`v0.3.0` — Complete)
+
+- [x] Gapless playback via GStreamer `about-to-finish` pre-queuing and `STREAM_START` transitions
+- [x] Optional smooth crossfade (mutually exclusive with gapless, documented tradeoff)
+- [x] 10-band graphic equalizer (`equalizer-10bands`) with built-in presets and persisted custom curves
+- [x] ReplayGain (`rgvolume` + `rglimiter`: Off / Track / Album modes with preamp)
+- [x] Audio output device discovery & live switching (`GstDeviceMonitor` for PipeWire/PulseAudio)
+- [x] Session resume position persistence and play history / play count tracking
+
+## Milestone 2 — Library Power Tools, Metadata & Playlists (`v0.4.0`)
+
+- [ ] Sorting & filtering across All Songs, Albums, Artists, and Favorites (Title, Artist, Album, Year, Duration, Date Added, Play Count)
+- [ ] Extended metadata indexing (Year, Genre, Codec, Bitrate, Sample Rate) and Track Info inspector
+- [ ] Explicit opt-in Tag Editor dialog (media files remain strictly read-only unless user explicitly saves edits)
+- [ ] Smart views: Recently Played, Most Played, Recently Added, and Duplicate Track Detector
+- [ ] Playlist & Queue UX: drag-and-drop reordering, playlist renaming, 2×2 album cover collages, M3U/M3U8 import & export
+- [ ] MusicBrainz Cover Art Archive + iTunes artwork fetcher with live progress, cancel, manual cover picker, and orphan cache cleanup
+
+## Milestone 3 — Lyrics, Visual Polish & GPU Shaders (`v0.5.0`)
+
+- [ ] Synchronized Lyrics (embedded `USLT`/`LYRICS` and sidecar `.lrc`) with auto-scrolling and click-to-seek
+- [ ] Compact Mini-Player mode (`M`) tailored for Hyprland floating/tiling
+- [ ] Qt 6 RHI GLSL `ShaderEffect` (`.qsb`) MilkDrop-inspired audio-reactive visualizer presets + fullscreen HUD + reduced-motion support
+- [ ] Optional desktop track-change notifications (`org.freedesktop.Notifications`) suppressed while focused
+
+## Milestone 4 — Production Polish, CLI & Packaging (`v1.0.0`)
+
+- [ ] Single-instance D-Bus activation and CLI control (`omelody open`, `play|pause|next|prev|status --json`)
+- [ ] 10,000-track stress benchmark (<300 ms startup, 60 FPS scroll, <15 ms search, memory/warning audit)
+- [ ] Arch `PKGBUILD` / `omarchy-pkgs` recipe, CI workflow verification, i18n catalog audit, and README with offscreen dark/light screenshots
+
+---
+
+## Milestone 5 — Omelody Pocket (`v1.1.0`, Post-1.0)
+
+- [ ] USB mass-storage / DAP device profiles and sync manifests
+- [ ] Previewable, resumable, non-destructive playlist and album syncing
+- [ ] Optional FFmpeg transcoding (e.g. FLAC → Opus)

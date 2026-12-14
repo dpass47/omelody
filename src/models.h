@@ -21,6 +21,8 @@ struct Track {
     qint64 modifiedAt = 0;
     QString artworkPath;
     QString artworkAccent;
+    int playCount = 0;
+    qint64 lastPlayedAt = 0;
 };
 
 struct Album {
@@ -58,10 +60,25 @@ struct QueueItem {
 
 struct PlaybackSettings {
     qint64 currentQueueItemId = 0;
+    double positionSeconds = 0.0;
     double volume = 1.0;
     bool muted = false;
     bool shuffle = false;
     QString repeatMode = QStringLiteral("off");
+    bool gapless = true;
+    double crossfadeSeconds = 0.0;
+    QString replayGainMode = QStringLiteral("off"); // "off", "track", "album"
+    double replayGainPreamp = 0.0;
+    bool eqEnabled = false;
+    QString eqPreset = QStringLiteral("Flat");
+    QVector<double> eqBands = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    QString outputDevice;
+};
+
+struct OutputDevice {
+    QString id;
+    QString name;
+    bool isDefault = false;
 };
 
 struct StoredQueue {
