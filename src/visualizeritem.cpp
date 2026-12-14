@@ -181,6 +181,15 @@ void VisualizerItem::setTrackArtist(const QString &artist) {
         update();
 }
 
+void VisualizerItem::setHideCenterBanner(bool hide) {
+    if (m_hideCenterBanner == hide)
+        return;
+    m_hideCenterBanner = hide;
+    emit styleChanged();
+    if (m_mode >= 6)
+        update();
+}
+
 void VisualizerItem::setEngine(QObject *engine) {
     auto *audio = qobject_cast<AudioEngine *>(engine);
     if (m_engine == audio)
@@ -699,10 +708,10 @@ void VisualizerItem::paintTteMatrix(QPainter *p, const QRectF &rect) {
         }
     }
 
-    // Signature TTE decrypted track banner floating in center.
+    // Signature TTE decrypted track banner floating in center (yields to live lyrics overlay when active).
     const QString headline = m_trackTitle.isEmpty() ? QStringLiteral("OMELODY") : m_trackTitle.toUpper();
     const QString subline = m_trackArtist;
-    if (!headline.isEmpty()) {
+    if (!m_hideCenterBanner && !headline.isEmpty()) {
         QFont bannerFont = mono;
         bannerFont.setPixelSize(qBound(18, static_cast<int>(rect.width() * 0.030), 30));
         bannerFont.setBold(true);
@@ -767,9 +776,11 @@ void VisualizerItem::paintTteBeams(QPainter *p, const QRectF &rect) {
         activeBeams.append({false, 0.78, std::fmod(phase + 1.10, 1.4), 1.0, 0.95, 0.90});
     }
 
-    // Center text lines embedded directly into the character grid (true TTE Beams feel!).
-    const QString line1 = (m_trackTitle.isEmpty() ? QStringLiteral("OMELODY") : m_trackTitle.toUpper()).left(cols - 4);
-    const QString line2 = m_trackArtist.left(cols - 4);
+    // Center text lines embedded directly into the character grid (yields to live lyrics overlay when active).
+    const QString line1 = m_hideCenterBanner
+                              ? QString()
+                              : (m_trackTitle.isEmpty() ? QStringLiteral("OMELODY") : m_trackTitle.toUpper()).left(cols - 4);
+    const QString line2 = m_hideCenterBanner ? QString() : m_trackArtist.left(cols - 4);
     const int row1 = rows / 2 - (line2.isEmpty() ? 0 : 1);
     const int row2 = row1 + 2;
     const int start1 = (cols - static_cast<int>(line1.size())) / 2;

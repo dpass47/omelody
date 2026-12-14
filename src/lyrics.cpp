@@ -267,6 +267,27 @@ void LyricsModel::clear() {
     emit activeIndexChanged();
 }
 
+QString LyricsModel::previousLine() const {
+    if (!m_synced || m_activeIndex <= 0 || m_activeIndex - 1 >= m_lines.size())
+        return {};
+    return m_lines[m_activeIndex - 1].text;
+}
+
+QString LyricsModel::activeLine() const {
+    if (!m_synced || m_activeIndex < 0 || m_activeIndex >= m_lines.size())
+        return {};
+    return m_lines[m_activeIndex].text;
+}
+
+QString LyricsModel::nextLine() const {
+    if (!m_synced)
+        return {};
+    const int idx = m_activeIndex < 0 ? 0 : m_activeIndex + 1;
+    if (idx < 0 || idx >= m_lines.size())
+        return {};
+    return m_lines[idx].text;
+}
+
 void LyricsModel::updatePosition(double positionSeconds) {
     if (!m_synced || m_lines.isEmpty())
         return;

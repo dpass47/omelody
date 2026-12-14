@@ -25,6 +25,7 @@ class VisualizerItem : public QQuickPaintedItem {
     Q_PROPERTY(bool bloomSpin READ bloomSpin WRITE setBloomSpin NOTIFY styleChanged)
     Q_PROPERTY(QString trackTitle READ trackTitle WRITE setTrackTitle NOTIFY trackInfoChanged)
     Q_PROPERTY(QString trackArtist READ trackArtist WRITE setTrackArtist NOTIFY trackInfoChanged)
+    Q_PROPERTY(bool hideCenterBanner READ hideCenterBanner WRITE setHideCenterBanner NOTIFY styleChanged)
     Q_PROPERTY(QColor primaryColor READ primaryColor NOTIFY primaryColorChanged)
     Q_PROPERTY(bool receivingAudio READ receivingAudio NOTIFY telemetryChanged)
     Q_PROPERTY(int frameCount READ frameCount NOTIFY telemetryChanged)
@@ -80,6 +81,9 @@ public:
 
     QString trackArtist() const { return m_trackArtist; }
     void setTrackArtist(const QString &artist);
+
+    bool hideCenterBanner() const { return m_hideCenterBanner; }
+    void setHideCenterBanner(bool hide);
 
     QColor primaryColor() const;
 
@@ -152,6 +156,7 @@ private:
     bool m_bloomSpin = true;
     QString m_trackTitle;
     QString m_trackArtist;
+    bool m_hideCenterBanner = false;
     bool m_receivingAudio = false;
     int m_frameCount = 0;
     qreal m_shaderTime = 0.0;

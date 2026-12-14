@@ -440,6 +440,19 @@ bool Database::migrate(QString *error) {
             return false;
         }
     }
+
+    if (version < 9) {
+        const char *ddl9 = R"SQL(
+            BEGIN IMMEDIATE;
+            ALTER TABLE playback_settings ADD COLUMN visualizer_lyrics_overlay INTEGER NOT NULL DEFAULT 1;
+            INSERT OR IGNORE INTO schema_migrations(version) VALUES (9);
+            COMMIT;
+        )SQL";
+        if (!exec(ddl9, error)) {
+            exec("ROLLBACK;");
+            return false;
+        }
+    }
     return true;
 }
 
@@ -1328,7 +1341,7 @@ StoredQueue Database::loadQueue() const {
                "eq_bands, output_device, notifications_enabled, reduced_motion, visualizer_mode, "
                "theme_mode, custom_accent, ambient_glow, auto_fetch_lyrics, auto_fetch_missing_on_launch, "
                "visualizer_palette, visualizer_custom_color, visualizer_sensitivity, visualizer_bar_style, "
-               "visualizer_peak_caps, visualizer_show_grid, visualizer_bloom_spin "
+               "visualizer_peak_caps, visualizer_show_grid, visualizer_bloom_spin, visualizer_lyrics_overlay "
                "FROM playback_settings WHERE id = 1");
         if (s.valid() && s.step() == SQLITE_ROW) {
             out.settings.currentQueueItemId = s.colIsNull(0) ? 0 : s.colInt64(0);
@@ -1368,6 +1381,7 @@ StoredQueue Database::loadQueue() const {
             out.settings.visualizerPeakCaps = s.colInt(26) != 0;
             out.settings.visualizerShowGrid = s.colInt(27) != 0;
             out.settings.visualizerBloomSpin = s.colInt(28) != 0;
+            out.settings.visualizerLyricsOverlay = s.colInt(29) != 0;
         }
     }
     {
@@ -1398,7 +1412,7 @@ bool Database::saveSettings(const PlaybackSettings &settings, QString *error) {
            "auto_fetch_lyrics = ?21, auto_fetch_missing_on_launch = ?22, "
            "visualizer_palette = ?23, visualizer_custom_color = ?24, visualizer_sensitivity = ?25, "
            "visualizer_bar_style = ?26, visualizer_peak_caps = ?27, visualizer_show_grid = ?28, "
-           "visualizer_bloom_spin = ?29 WHERE id = 1");
+           "visualizer_bloom_spin = ?29, visualizer_lyrics_overlay = ?30 WHERE id = 1");
     if (settings.currentQueueItemId > 0)
         s.bindInt64(1, settings.currentQueueItemId);
     else
@@ -1431,6 +1445,7 @@ bool Database::saveSettings(const PlaybackSettings &settings, QString *error) {
     s.bindInt(27, settings.visualizerPeakCaps ? 1 : 0);
     s.bindInt(28, settings.visualizerShowGrid ? 1 : 0);
     s.bindInt(29, settings.visualizerBloomSpin ? 1 : 0);
+    s.bindInt(30, settings.visualizerLyricsOverlay ? 1 : 0);
     if (s.step() != SQLITE_DONE) {
         if (error)
             *error = QString::fromUtf8(sqlite3_errmsg(m_db));

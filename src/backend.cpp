@@ -1634,6 +1634,14 @@ void Backend::setVisualizerBloomSpin(bool enabled) {
     emit audioSettingsChanged();
 }
 
+void Backend::setVisualizerLyricsOverlay(bool enabled) {
+    if (m_settings.visualizerLyricsOverlay == enabled)
+        return;
+    m_settings.visualizerLyricsOverlay = enabled;
+    persistSettings();
+    emit audioSettingsChanged();
+}
+
 void Backend::loadLyricsForCurrentTrack(bool allowAutoFetch) {
     if (!hasCurrentTrack()) {
         m_lyricsFetcher.cancelSingle();

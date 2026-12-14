@@ -33,6 +33,9 @@ class LyricsModel : public QAbstractListModel {
     Q_PROPERTY(bool hasLyrics READ hasLyrics NOTIFY changed)
     Q_PROPERTY(QString source READ source NOTIFY changed)
     Q_PROPERTY(int activeIndex READ activeIndex NOTIFY activeIndexChanged)
+    Q_PROPERTY(QString previousLine READ previousLine NOTIFY activeIndexChanged)
+    Q_PROPERTY(QString activeLine READ activeLine NOTIFY activeIndexChanged)
+    Q_PROPERTY(QString nextLine READ nextLine NOTIFY activeIndexChanged)
 
 public:
     enum Roles {
@@ -51,6 +54,9 @@ public:
     bool hasLyrics() const { return !m_lines.isEmpty(); }
     QString source() const { return m_source; }
     int activeIndex() const { return m_activeIndex; }
+    QString previousLine() const;
+    QString activeLine() const;
+    QString nextLine() const;
 
     void setLyrics(const LoadedLyrics &lyrics);
     void clear();

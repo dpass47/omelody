@@ -90,6 +90,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool visualizerPeakCaps READ visualizerPeakCaps NOTIFY audioSettingsChanged)
     Q_PROPERTY(bool visualizerShowGrid READ visualizerShowGrid NOTIFY audioSettingsChanged)
     Q_PROPERTY(bool visualizerBloomSpin READ visualizerBloomSpin NOTIFY audioSettingsChanged)
+    Q_PROPERTY(bool visualizerLyricsOverlay READ visualizerLyricsOverlay NOTIFY audioSettingsChanged)
 
     // Library & view state
     Q_PROPERTY(int totalTrackCount READ totalTrackCount NOTIFY libraryChanged)
@@ -191,6 +192,7 @@ public:
     bool visualizerPeakCaps() const { return m_settings.visualizerPeakCaps; }
     bool visualizerShowGrid() const { return m_settings.visualizerShowGrid; }
     bool visualizerBloomSpin() const { return m_settings.visualizerBloomSpin; }
+    bool visualizerLyricsOverlay() const { return m_settings.visualizerLyricsOverlay; }
 
     int totalTrackCount() const { return m_totalTrackCount; }
     QString trackSortBy() const { return m_trackSortBy; }
@@ -313,6 +315,7 @@ public:
     Q_INVOKABLE void setVisualizerPeakCaps(bool enabled);
     Q_INVOKABLE void setVisualizerShowGrid(bool enabled);
     Q_INVOKABLE void setVisualizerBloomSpin(bool enabled);
+    Q_INVOKABLE void setVisualizerLyricsOverlay(bool enabled);
 
     Q_INVOKABLE void enqueueTrack(qint64 trackId, bool playNext = false);
     Q_INVOKABLE void removeQueueItem(qint64 queueItemId);

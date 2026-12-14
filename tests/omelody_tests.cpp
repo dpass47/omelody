@@ -528,6 +528,7 @@ private slots:
             v.setVisualizerPeakCaps(false);
             v.setVisualizerShowGrid(false);
             v.setVisualizerBloomSpin(false);
+            v.setVisualizerLyricsOverlay(false);
             v.setVisualizerCustomColor("#ff00aa");
             QCOMPARE(v.visualizerPalette(), QString("custom"));
             QCOMPARE(v.visualizerCustomColor(), QString("#ff00aa"));
@@ -541,6 +542,7 @@ private slots:
         QCOMPARE(v2.visualizerPeakCaps(), false);
         QCOMPARE(v2.visualizerShowGrid(), false);
         QCOMPARE(v2.visualizerBloomSpin(), false);
+        QCOMPARE(v2.visualizerLyricsOverlay(), false);
     }
 
     void lrclibLyricsCacheAndUnknownAlbumMatcherWorkSafely() {
@@ -859,6 +861,9 @@ private slots:
         QCOMPARE(model.activeIndex(), 0);
         model.updatePosition(6.0);
         QCOMPARE(model.activeIndex(), 1);
+        QCOMPARE(model.previousLine(), QString("Opening verse"));
+        QCOMPARE(model.activeLine(), QString("Repeated chorus"));
+        QCOMPARE(model.nextLine(), QString("Repeated chorus"));
         model.updatePosition(22.0);
         QCOMPARE(model.activeIndex(), 2);
 

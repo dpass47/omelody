@@ -94,6 +94,7 @@ struct PlaybackSettings {
     bool visualizerPeakCaps = true;
     bool visualizerShowGrid = true;
     bool visualizerBloomSpin = true;
+    bool visualizerLyricsOverlay = true;
 };
 
 struct OutputDevice {

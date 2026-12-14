@@ -2129,11 +2129,24 @@ ApplicationWindow {
                                                     font.pixelSize: 11
                                                     onToggled: backend.setVisualizerShowGrid(checked)
                                                 }
+
+                                                CheckBox {
+                                                    text: qsTr("Lyrics")
+                                                    checked: backend.visualizerLyricsOverlay
+                                                    focusPolicy: Qt.NoFocus
+                                                    font.pixelSize: 11
+                                                    onToggled: backend.setVisualizerLyricsOverlay(checked)
+                                                }
                                             }
                                         }
                                     }
 
                                     Rectangle {
+                                        id: vizStage
+                                        readonly property bool lyricsOverlayActive: backend.visualizerLyricsOverlay
+                                                                                    && backend.lyricsModel.hasLyrics
+                                                                                    && backend.lyricsModel.synced
+                                                                                    && backend.lyricsModel.activeLine !== ""
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
                                         radius: win.fullscreenVisualizer ? 0 : 10
@@ -2162,6 +2175,7 @@ ApplicationWindow {
                                             bloomSpin: backend.visualizerBloomSpin
                                             trackTitle: backend.hasCurrentTrack ? backend.currentTitle : ""
                                             trackArtist: backend.hasCurrentTrack ? backend.currentArtist : ""
+                                            hideCenterBanner: vizStage.lyricsOverlayActive
                                             active: win.currentView === 5 && win.visible && !win.miniPlayer
                                             visible: backend.visualizerMode !== 4 && backend.visualizerMode !== 5
                                         }
@@ -2183,6 +2197,115 @@ ApplicationWindow {
                                                 fragmentShader: backend.visualizerMode === 4
                                                                 ? "qrc:/shaders/nebula.frag.qsb"
                                                                 : "qrc:/shaders/tunnel.frag.qsb"
+                                            }
+                                        }
+
+                                        // Concert-style popping & fading synchronized lyrics overlay
+                                        Item {
+                                            id: vizLyricsOverlay
+                                            objectName: "vizLyricsOverlay"
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            anchors.verticalCenterOffset: win.fullscreenVisualizer ? -36 : 0
+                                            height: vizLyricsCol.implicitHeight + 36
+                                            visible: vizStage.lyricsOverlayActive
+                                            enabled: false
+
+                                            property real popOffset: 0
+
+                                            Connections {
+                                                target: backend.lyricsModel
+                                                function onActiveIndexChanged() {
+                                                    if (!vizStage.lyricsOverlayActive)
+                                                        return
+                                                    lyricPopAnim.stop()
+                                                    if (backend.reducedMotion) {
+                                                        vizActiveLyric.opacity = 1.0
+                                                        vizActiveLyric.scale = 1.0
+                                                        vizLyricsOverlay.popOffset = 0
+                                                    } else {
+                                                        lyricPopAnim.start()
+                                                    }
+                                                }
+                                            }
+
+                                            ParallelAnimation {
+                                                id: lyricPopAnim
+                                                NumberAnimation {
+                                                    target: vizActiveLyric
+                                                    property: "opacity"
+                                                    from: 0.0
+                                                    to: 1.0
+                                                    duration: 300
+                                                    easing.type: Easing.OutCubic
+                                                }
+                                                NumberAnimation {
+                                                    target: vizActiveLyric
+                                                    property: "scale"
+                                                    from: 0.90
+                                                    to: 1.0
+                                                    duration: 320
+                                                    easing.type: Easing.OutBack
+                                                }
+                                                NumberAnimation {
+                                                    target: vizLyricsOverlay
+                                                    property: "popOffset"
+                                                    from: 16
+                                                    to: 0
+                                                    duration: 300
+                                                    easing.type: Easing.OutCubic
+                                                }
+                                            }
+
+                                            // Soft translucent vignette pill so lyrics stay crisp over any visualizer palette
+                                            Rectangle {
+                                                anchors.centerIn: parent
+                                                width: Math.min(vizStage.width - 64, Math.max(360, vizLyricsCol.implicitWidth + 64))
+                                                height: vizLyricsCol.implicitHeight + 36
+                                                radius: 18
+                                                color: Qt.alpha(win.appBackground, win.appLight ? 0.68 : 0.54)
+                                                border.color: Qt.alpha(visualizer.primaryColor, 0.28)
+                                                border.width: 1
+                                            }
+
+                                            ColumnLayout {
+                                                id: vizLyricsCol
+                                                anchors.centerIn: parent
+                                                width: Math.min(vizStage.width - 112, 760)
+                                                spacing: win.fullscreenVisualizer ? 12 : 8
+
+                                                Label {
+                                                    visible: backend.lyricsModel.previousLine !== ""
+                                                    Layout.fillWidth: true
+                                                    horizontalAlignment: Text.AlignHCenter
+                                                    wrapMode: Text.Wrap
+                                                    text: backend.lyricsModel.previousLine
+                                                    font.pixelSize: win.fullscreenVisualizer ? 18 : 14
+                                                    color: Qt.alpha(win.appForeground, 0.34)
+                                                }
+
+                                                Label {
+                                                    id: vizActiveLyric
+                                                    Layout.fillWidth: true
+                                                    horizontalAlignment: Text.AlignHCenter
+                                                    wrapMode: Text.Wrap
+                                                    text: backend.lyricsModel.activeLine
+                                                    font.pixelSize: win.fullscreenVisualizer ? 34 : 24
+                                                    font.bold: true
+                                                    color: win.appLight ? win.appForeground : "#ffffff"
+                                                    transform: Translate { y: vizLyricsOverlay.popOffset }
+                                                }
+
+                                                Label {
+                                                    visible: backend.lyricsModel.nextLine !== ""
+                                                    Layout.fillWidth: true
+                                                    horizontalAlignment: Text.AlignHCenter
+                                                    wrapMode: Text.Wrap
+                                                    text: backend.lyricsModel.nextLine
+                                                    font.pixelSize: win.fullscreenVisualizer ? 19 : 15
+                                                    color: Qt.alpha(visualizer.primaryColor, 0.62)
+                                                }
                                             }
                                         }
 
@@ -2238,6 +2361,23 @@ ApplicationWindow {
                                                 ToolButton {
                                                     Layout.preferredWidth: 34
                                                     Layout.preferredHeight: 34
+                                                    focusPolicy: Qt.NoFocus
+                                                    ToolTip.visible: hovered
+                                                    ToolTip.text: qsTr("Lyrics")
+                                                    contentItem: Item {
+                                                        Icon {
+                                                            anchors.centerIn: parent
+                                                            name: "lyrics"
+                                                            size: 16
+                                                            color: backend.visualizerLyricsOverlay ? win.appAccent : win.mutedColor
+                                                        }
+                                                    }
+                                                    onClicked: backend.setVisualizerLyricsOverlay(!backend.visualizerLyricsOverlay)
+                                                }
+
+                                                ToolButton {
+                                                    Layout.preferredWidth: 34
+                                                    Layout.preferredHeight: 34
                                                     enabled: backend.hasCurrentTrack
                                                     focusPolicy: Qt.NoFocus
                                                     contentItem: Item {
@@ -2279,6 +2419,23 @@ ApplicationWindow {
                                                         }
                                                     }
                                                     onClicked: backend.togglePlayback()
+                                                }
+
+                                                ToolButton {
+                                                    Layout.preferredWidth: 34
+                                                    Layout.preferredHeight: 34
+                                                    focusPolicy: Qt.NoFocus
+                                                    ToolTip.visible: hovered
+                                                    ToolTip.text: qsTr("Lyrics")
+                                                    contentItem: Item {
+                                                        Icon {
+                                                            anchors.centerIn: parent
+                                                            name: "lyrics"
+                                                            size: 16
+                                                            color: backend.visualizerLyricsOverlay ? win.appAccent : win.mutedColor
+                                                        }
+                                                    }
+                                                    onClicked: backend.setVisualizerLyricsOverlay(!backend.visualizerLyricsOverlay)
                                                 }
 
                                                 ToolButton {
