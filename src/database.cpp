@@ -365,6 +365,21 @@ bool Database::migrate(QString *error) {
             return false;
         }
     }
+
+    if (version < 4) {
+        const char *ddl4 = R"SQL(
+            BEGIN IMMEDIATE;
+            ALTER TABLE playback_settings ADD COLUMN notifications_enabled INTEGER NOT NULL DEFAULT 1;
+            ALTER TABLE playback_settings ADD COLUMN reduced_motion INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE playback_settings ADD COLUMN visualizer_mode INTEGER NOT NULL DEFAULT 0;
+            INSERT OR IGNORE INTO schema_migrations(version) VALUES (4);
+            COMMIT;
+        )SQL";
+        if (!exec(ddl4, error)) {
+            exec("ROLLBACK;");
+            return false;
+        }
+    }
     return true;
 }
 
@@ -1205,7 +1220,7 @@ StoredQueue Database::loadQueue() const {
         Stmt s(m_db,
                "SELECT current_queue_item_id, position_seconds, volume, muted, shuffle, repeat_mode, "
                "gapless, crossfade_seconds, replaygain_mode, replaygain_preamp, eq_enabled, eq_preset, "
-               "eq_bands, output_device "
+               "eq_bands, output_device, notifications_enabled, reduced_motion, visualizer_mode "
                "FROM playback_settings WHERE id = 1");
         if (s.valid() && s.step() == SQLITE_ROW) {
             out.settings.currentQueueItemId = s.colIsNull(0) ? 0 : s.colInt64(0);
@@ -1222,6 +1237,9 @@ StoredQueue Database::loadQueue() const {
             out.settings.eqPreset = s.colText(11);
             out.settings.eqBands = decodeEqBands(s.colText(12));
             out.settings.outputDevice = s.colText(13);
+            out.settings.notificationsEnabled = s.colInt(14) != 0;
+            out.settings.reducedMotion = s.colInt(15) != 0;
+            out.settings.visualizerMode = qBound(0, s.colInt(16), 5);
         }
     }
     {
@@ -1247,7 +1265,8 @@ bool Database::saveSettings(const PlaybackSettings &settings, QString *error) {
            "UPDATE playback_settings SET current_queue_item_id = ?1, position_seconds = ?2, volume = ?3, "
            "muted = ?4, shuffle = ?5, repeat_mode = ?6, gapless = ?7, crossfade_seconds = ?8, "
            "replaygain_mode = ?9, replaygain_preamp = ?10, eq_enabled = ?11, eq_preset = ?12, "
-           "eq_bands = ?13, output_device = ?14 WHERE id = 1");
+           "eq_bands = ?13, output_device = ?14, notifications_enabled = ?15, reduced_motion = ?16, "
+           "visualizer_mode = ?17 WHERE id = 1");
     if (settings.currentQueueItemId > 0)
         s.bindInt64(1, settings.currentQueueItemId);
     else
@@ -1265,6 +1284,9 @@ bool Database::saveSettings(const PlaybackSettings &settings, QString *error) {
     s.bindText(12, settings.eqPreset);
     s.bindText(13, encodeEqBands(settings.eqBands));
     s.bindText(14, settings.outputDevice);
+    s.bindInt(15, settings.notificationsEnabled ? 1 : 0);
+    s.bindInt(16, settings.reducedMotion ? 1 : 0);
+    s.bindInt(17, qBound(0, settings.visualizerMode, 5));
     if (s.step() != SQLITE_DONE) {
         if (error)
             *error = QString::fromUtf8(sqlite3_errmsg(m_db));

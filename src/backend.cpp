@@ -48,6 +48,7 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
       m_audio(useFakeAudio, this),
       m_watcher(this),
       m_mpris(this, this),
+      m_notifier(enableMpris, this),
       m_artworkFetcher(m_database, m_artworkCache, this),
       m_picker(picker ? picker : new PortalFilePicker(this)),
       m_rng(static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count())) {
@@ -67,7 +68,10 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
         emit playbackChanged();
         pushMprisStatus();
     });
-    connect(&m_audio, &AudioEngine::positionChanged, this, &Backend::positionChanged);
+    connect(&m_audio, &AudioEngine::positionChanged, this, [this] {
+        m_lyricsModel.updatePosition(m_audio.positionSeconds());
+        emit positionChanged();
+    });
     connect(&m_audio, &AudioEngine::durationChanged, this, &Backend::durationChanged);
     connect(&m_audio, &AudioEngine::gaplessTransitioned, this, &Backend::onGaplessTransitioned);
     connect(&m_audio, &AudioEngine::outputDevicesChanged, this, &Backend::outputDevicesChanged);
@@ -195,6 +199,7 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
     }
     m_queueModel.setItems(m_queue);
     applyAllAudioSettings();
+    loadLyricsForCurrentTrack();
 
     reloadLibrary();
 
@@ -855,10 +860,12 @@ void Backend::startCurrentTrack(double startPosition, bool fadeIn) {
     m_consecutiveErrors = 0;
     m_resumePositionSeconds = 0.0;
     m_database.recordPlay(track.id);
+    loadLyricsForCurrentTrack();
     syncGaplessNextTrack();
     emit playbackChanged();
     pushMprisStatus();
     pushMprisMetadata();
+    notifyCurrentTrack();
 }
 
 void Backend::syncGaplessNextTrack() {
@@ -901,11 +908,13 @@ void Backend::onGaplessTransitioned() {
     m_consecutiveErrors = 0;
     m_database.recordPlay(m_queue[m_currentIndex].track.id);
     persistSettings();
+    loadLyricsForCurrentTrack();
     syncGaplessNextTrack();
     emit playbackChanged();
     emit durationChanged();
     pushMprisStatus();
     pushMprisMetadata();
+    notifyCurrentTrack();
 }
 
 void Backend::togglePlayback() {
@@ -1242,6 +1251,48 @@ void Backend::setOutputDeviceByIndex(int index) {
 
 void Backend::refreshOutputDevices() {
     m_audio.refreshOutputDevices();
+}
+
+void Backend::setNotificationsEnabled(bool enabled) {
+    if (m_settings.notificationsEnabled == enabled)
+        return;
+    m_settings.notificationsEnabled = enabled;
+    persistSettings();
+    emit audioSettingsChanged();
+}
+
+void Backend::setReducedMotion(bool reduced) {
+    if (m_settings.reducedMotion == reduced)
+        return;
+    m_settings.reducedMotion = reduced;
+    persistSettings();
+    emit audioSettingsChanged();
+}
+
+void Backend::setVisualizerMode(int mode) {
+    const int clamped = qBound(0, mode, 5);
+    if (m_settings.visualizerMode == clamped)
+        return;
+    m_settings.visualizerMode = clamped;
+    persistSettings();
+    emit audioSettingsChanged();
+}
+
+void Backend::loadLyricsForCurrentTrack() {
+    if (!hasCurrentTrack()) {
+        m_lyricsModel.clear();
+        return;
+    }
+    const LoadedLyrics loaded = LyricsParser::loadForAudioFile(m_queue[m_currentIndex].track.path);
+    m_lyricsModel.setLyrics(loaded);
+    m_lyricsModel.updatePosition(positionSeconds());
+}
+
+void Backend::notifyCurrentTrack() {
+    if (!m_settings.notificationsEnabled || !hasCurrentTrack())
+        return;
+    const Track &track = m_queue[m_currentIndex].track;
+    m_notifier.notifyTrack(track.title, track.artist, track.album, track.artworkPath);
 }
 
 void Backend::enqueueTrack(qint64 trackId, bool playNext) {

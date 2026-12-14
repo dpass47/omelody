@@ -32,12 +32,12 @@
 - [x] Playlist & Queue UX: reordering, playlist renaming, 2×2 album cover collages, M3U/M3U8 import & export
 - [x] MusicBrainz Cover Art Archive + iTunes artwork fetcher with live progress, cancel, manual cover picker, and orphan cache cleanup
 
-## Milestone 3 — Lyrics, Visual Polish & GPU Shaders (`v0.5.0`)
+## Milestone 3 — Lyrics, Visual Polish & GPU Shaders (`v0.5.0` — Complete)
 
-- [ ] Synchronized Lyrics (embedded `USLT`/`LYRICS` and sidecar `.lrc`) with auto-scrolling and click-to-seek
-- [ ] Compact Mini-Player mode (`M`) tailored for Hyprland floating/tiling
-- [ ] Qt 6 RHI GLSL `ShaderEffect` (`.qsb`) MilkDrop-inspired audio-reactive visualizer presets + fullscreen HUD + reduced-motion support
-- [ ] Optional desktop track-change notifications (`org.freedesktop.Notifications`) suppressed while focused
+- [x] Synchronized Lyrics (embedded `USLT`/`LYRICS` and sidecar `.lrc`) with auto-scrolling and click-to-seek
+- [x] Compact Mini-Player mode (`M`) tailored for Hyprland floating/tiling
+- [x] Qt 6 RHI GLSL `ShaderEffect` (`.qsb`) MilkDrop-inspired audio-reactive visualizer presets + fullscreen HUD + reduced-motion support
+- [x] Optional desktop track-change notifications (`org.freedesktop.Notifications`) suppressed while focused
 
 ## Milestone 4 — Production Polish, CLI, Shell Plugin & Packaging (`v1.0.0`)
 

@@ -8,8 +8,8 @@ ApplicationWindow {
     id: win
     width: 1180
     height: 760
-    minimumWidth: 760
-    minimumHeight: 540
+    minimumWidth: miniPlayer ? 340 : 760
+    minimumHeight: miniPlayer ? 140 : 540
     visible: true
     title: "Omelody"
     color: theme.background
@@ -27,10 +27,41 @@ ApplicationWindow {
     // 0: All songs, 1: Albums, 2: Artists, 3: Favorites, 4: Playlists, 5: Visualizer, 6: Settings
     property int currentView: 0
     property bool queueOpen: false
+    property bool lyricsOpen: false
+    property bool miniPlayer: false
+    property int savedNormalWidth: 1180
+    property int savedNormalHeight: 760
     property bool fullscreenVisualizer: false
     property real pendingPlaylistTrackId: 0
     property real renamePlaylistId: 0
     property string renamePlaylistInitial: ""
+
+    function toggleMiniPlayer() {
+        if (!miniPlayer) {
+            savedNormalWidth = Math.max(760, width)
+            savedNormalHeight = Math.max(540, height)
+            fullscreenVisualizer = false
+            miniPlayer = true
+            width = 400
+            height = 152
+        } else {
+            miniPlayer = false
+            width = savedNormalWidth
+            height = savedNormalHeight
+        }
+    }
+
+    function toggleQueue() {
+        queueOpen = !queueOpen
+        if (queueOpen)
+            lyricsOpen = false
+    }
+
+    function toggleLyrics() {
+        lyricsOpen = !lyricsOpen
+        if (lyricsOpen)
+            queueOpen = false
+    }
 
     // Single-key shortcuts are disabled while typing in search or dialogs.
     readonly property bool typing: searchField.activeFocus || newPlaylistDialog.opened || renamePlaylistDialog.opened
@@ -96,16 +127,20 @@ ApplicationWindow {
     Shortcut { sequence: "5"; enabled: !win.typing; onActivated: win.selectView(4) }
     Shortcut { sequence: "6"; enabled: !win.typing; onActivated: win.selectView(5) }
     Shortcut { sequence: "7"; enabled: !win.typing; onActivated: win.selectView(6) }
-    Shortcut { sequence: "U"; enabled: !win.typing; onActivated: win.queueOpen = !win.queueOpen }
+    Shortcut { sequence: "U"; enabled: !win.typing && !win.miniPlayer; onActivated: win.toggleQueue() }
+    Shortcut { sequence: "L"; enabled: !win.typing && !win.miniPlayer; onActivated: win.toggleLyrics() }
+    Shortcut { sequence: "M"; enabled: !win.typing; onActivated: win.toggleMiniPlayer() }
     Shortcut { sequence: "E"; enabled: !win.typing; onActivated: eqPopup.opened ? eqPopup.close() : eqPopup.open() }
     Shortcut { sequence: "I"; enabled: !win.typing && backend.hasCurrentTrack; onActivated: trackInfoDialog.openForTrack(backend.currentTrackId) }
-    Shortcut { sequence: "F"; enabled: !win.typing && win.currentView === 5; onActivated: win.fullscreenVisualizer = !win.fullscreenVisualizer }
+    Shortcut { sequence: "F"; enabled: !win.typing && !win.miniPlayer && win.currentView === 5; onActivated: win.fullscreenVisualizer = !win.fullscreenVisualizer }
     Shortcut {
         sequence: "Escape"
         enabled: !helpPopup.opened && !newPlaylistDialog.opened && !renamePlaylistDialog.opened
                  && !playlistPickerPopup.opened && !eqPopup.opened && !trackInfoDialog.opened
         onActivated: {
-            if (win.fullscreenVisualizer) {
+            if (win.miniPlayer) {
+                win.toggleMiniPlayer()
+            } else if (win.fullscreenVisualizer) {
                 win.fullscreenVisualizer = false
             } else if (searchField.activeFocus || backend.searchActive) {
                 backend.clearSearch()
@@ -116,6 +151,8 @@ ApplicationWindow {
                 backend.closeArtist()
             } else if (win.queueOpen) {
                 win.queueOpen = false
+            } else if (win.lyricsOpen) {
+                win.lyricsOpen = false
             }
         }
     }
@@ -127,8 +164,15 @@ ApplicationWindow {
         LayoutMirroring.enabled: win.rightToLeft
         LayoutMirroring.childrenInherit: true
 
+        MiniPlayerView {
+            anchors.fill: parent
+            visible: win.miniPlayer
+            onExpandRequested: win.toggleMiniPlayer()
+        }
+
         ColumnLayout {
             anchors.fill: parent
+            visible: !win.miniPlayer
             spacing: 0
 
             // Top workspace: Sidebar + Content + Queue Drawer
@@ -712,35 +756,38 @@ ApplicationWindow {
 
                                 RowLayout {
                                     Layout.fillWidth: true
-                                    spacing: 6
+                                    spacing: 8
 
-                                    Repeater {
-                                        model: [
-                                            { id: "all", label: qsTr("All") },
-                                            { id: "recent", label: qsTr("Recently played") },
-                                            { id: "most_played", label: qsTr("Most played") },
-                                            { id: "added", label: qsTr("Recently added") },
-                                            { id: "duplicates", label: qsTr("Duplicates") }
-                                        ]
-                                        delegate: Button {
-                                            id: filterChip
-                                            required property var modelData
-                                            text: modelData.label
-                                            highlighted: backend.smartFilter === modelData.id
-                                            focusPolicy: Qt.NoFocus
-                                            Material.roundedScale: theme.radius
-                                            onClicked: backend.setSmartFilter(modelData.id)
-                                            contentItem: Label {
-                                                text: filterChip.text
-                                                font.pixelSize: 12
-                                                color: filterChip.highlighted ? theme.accentForeground : theme.foreground
-                                                horizontalAlignment: Text.AlignHCenter
-                                                verticalAlignment: Text.AlignVCenter
+                                    Flow {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        Repeater {
+                                            model: [
+                                                { id: "all", label: qsTr("All") },
+                                                { id: "recent", label: qsTr("Recently played") },
+                                                { id: "most_played", label: qsTr("Most played") },
+                                                { id: "added", label: qsTr("Recently added") },
+                                                { id: "duplicates", label: qsTr("Duplicates") }
+                                            ]
+                                            delegate: Button {
+                                                id: filterChip
+                                                required property var modelData
+                                                text: modelData.label
+                                                highlighted: backend.smartFilter === modelData.id
+                                                focusPolicy: Qt.NoFocus
+                                                Material.roundedScale: theme.radius
+                                                onClicked: backend.setSmartFilter(modelData.id)
+                                                contentItem: Label {
+                                                    text: filterChip.text
+                                                    font.pixelSize: 12
+                                                    color: filterChip.highlighted ? theme.accentForeground : theme.foreground
+                                                    horizontalAlignment: Text.AlignHCenter
+                                                    verticalAlignment: Text.AlignVCenter
+                                                }
                                             }
                                         }
                                     }
-
-                                    Item { Layout.fillWidth: true }
 
                                     Label {
                                         text: qsTr("%Ln tracks", "", backend.tracksModel.count)
@@ -1392,16 +1439,18 @@ ApplicationWindow {
                                             { id: 0, label: qsTr("Hybrid") },
                                             { id: 1, label: qsTr("Spectrum") },
                                             { id: 2, label: qsTr("Scope") },
-                                            { id: 3, label: qsTr("Bloom") }
+                                            { id: 3, label: qsTr("Bloom") },
+                                            { id: 4, label: qsTr("Nebula") },
+                                            { id: 5, label: qsTr("Tunnel") }
                                         ]
                                         delegate: Button {
                                             id: modeBtn
                                             required property var modelData
                                             text: modelData.label
-                                            highlighted: visualizer.mode === modelData.id
+                                            highlighted: backend.visualizerMode === modelData.id
                                             focusPolicy: Qt.NoFocus
                                             Material.roundedScale: theme.radius
-                                            onClicked: visualizer.mode = modelData.id
+                                            onClicked: backend.setVisualizerMode(modelData.id)
                                             contentItem: Label {
                                                 text: modeBtn.text
                                                 font: modeBtn.font
@@ -1425,6 +1474,7 @@ ApplicationWindow {
                                     Layout.fillHeight: true
                                     radius: win.fullscreenVisualizer ? 0 : Math.min(8, theme.radius)
                                     clip: true
+                                    color: theme.background
                                     border.color: win.fullscreenVisualizer ? "transparent" : Qt.alpha(theme.accent, 0.35)
                                     border.width: win.fullscreenVisualizer ? 0 : 1
 
@@ -1435,19 +1485,132 @@ ApplicationWindow {
                                         engine: backend.audioEngine
                                         accent: backend.currentArtworkAccent !== "" ? backend.currentArtworkAccent : theme.accent
                                         background: theme.background
-                                        active: win.currentView === 5 && win.visible
+                                        mode: backend.visualizerMode
+                                        reducedMotion: backend.reducedMotion
+                                        active: win.currentView === 5 && win.visible && !win.miniPlayer
+                                        visible: backend.visualizerMode < 4
                                     }
 
-                                    // Floating exit-fullscreen hint in fullscreen mode
-                                    Button {
+                                    // GPU RHI fragment shader modes (Nebula & Tunnel)
+                                    Loader {
+                                        anchors.fill: parent
+                                        active: backend.visualizerMode >= 4 && win.currentView === 5 && win.visible && !win.miniPlayer
+                                        sourceComponent: ShaderEffect {
+                                            property real uTime: visualizer.shaderTime
+                                            property real uBass: visualizer.bassLevel
+                                            property real uMid: visualizer.midLevel
+                                            property real uTreble: visualizer.trebleLevel
+                                            property real uRms: visualizer.rmsLevel
+                                            property real uAspect: height > 0 ? width / height : 1.0
+                                            property color uAccent: visualizer.accent
+                                            property color uBg: theme.background
+                                            fragmentShader: backend.visualizerMode === 4
+                                                            ? "qrc:/shaders/nebula.frag.qsb"
+                                                            : "qrc:/shaders/tunnel.frag.qsb"
+                                        }
+                                    }
+
+                                    // Fullscreen track HUD
+                                    Rectangle {
                                         visible: win.fullscreenVisualizer
-                                        anchors.top: parent.top
+                                        anchors.left: parent.left
                                         anchors.right: parent.right
-                                        anchors.margins: 16
-                                        text: qsTr("Exit fullscreen (Esc)")
-                                        focusPolicy: Qt.NoFocus
-                                        Material.roundedScale: theme.radius
-                                        onClicked: win.fullscreenVisualizer = false
+                                        anchors.bottom: parent.bottom
+                                        anchors.margins: 24
+                                        height: 76
+                                        radius: Math.min(8, theme.radius)
+                                        color: Qt.alpha(theme.background, 0.78)
+                                        border.color: Qt.alpha(theme.accent, 0.35)
+
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 16
+                                            anchors.rightMargin: 16
+                                            spacing: 14
+
+                                            CoverArt {
+                                                Layout.preferredWidth: 48
+                                                Layout.preferredHeight: 48
+                                                artworkUrl: backend.currentArtworkUrl
+                                                accentColor: backend.currentArtworkAccent
+                                                decodeSize: 96
+                                            }
+
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 2
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    text: backend.hasCurrentTrack ? backend.currentTitle : qsTr("Nothing playing")
+                                                    font.pixelSize: 15
+                                                    font.bold: true
+                                                    elide: Text.ElideRight
+                                                }
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    text: backend.hasCurrentTrack
+                                                          ? (backend.currentArtist !== "" ? backend.currentArtist : qsTr("Unknown artist"))
+                                                          : ""
+                                                    font.pixelSize: 12
+                                                    color: theme.colors.muted
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+
+                                            ToolButton {
+                                                text: "◀"
+                                                enabled: backend.hasCurrentTrack
+                                                focusPolicy: Qt.NoFocus
+                                                onClicked: backend.previousTrack()
+                                            }
+
+                                            Button {
+                                                id: fsPlayBtn
+                                                implicitWidth: 38
+                                                implicitHeight: 38
+                                                Layout.minimumWidth: 38
+                                                Layout.preferredWidth: 38
+                                                Layout.maximumWidth: 38
+                                                Layout.preferredHeight: 38
+                                                topInset: 0
+                                                bottomInset: 0
+                                                leftInset: 0
+                                                rightInset: 0
+                                                padding: 0
+                                                leftPadding: 0
+                                                rightPadding: 0
+                                                topPadding: 0
+                                                bottomPadding: 0
+                                                highlighted: true
+                                                focusPolicy: Qt.NoFocus
+                                                background: Rectangle {
+                                                    radius: 19
+                                                    color: theme.accent
+                                                }
+                                                contentItem: Label {
+                                                    text: backend.playing ? "Ⅱ" : "▶"
+                                                    color: theme.accentForeground
+                                                    font.bold: true
+                                                    horizontalAlignment: Text.AlignHCenter
+                                                    verticalAlignment: Text.AlignVCenter
+                                                }
+                                                onClicked: backend.togglePlayback()
+                                            }
+
+                                            ToolButton {
+                                                text: "▶"
+                                                enabled: backend.hasCurrentTrack
+                                                focusPolicy: Qt.NoFocus
+                                                onClicked: backend.nextTrack()
+                                            }
+
+                                            Button {
+                                                text: qsTr("Exit fullscreen (Esc)")
+                                                focusPolicy: Qt.NoFocus
+                                                Material.roundedScale: theme.radius
+                                                onClicked: win.fullscreenVisualizer = false
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1865,6 +2028,80 @@ ApplicationWindow {
                                         }
                                     }
 
+                                    // Experience & notifications card
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: expCard.implicitHeight + 32
+                                        radius: Math.min(6, theme.radius)
+                                        color: win.panelColor
+                                        border.color: win.borderColor
+
+                                        ColumnLayout {
+                                            id: expCard
+                                            anchors.fill: parent
+                                            anchors.margins: 16
+                                            spacing: 12
+
+                                            Label {
+                                                text: qsTr("Experience")
+                                                font.pixelSize: 16
+                                                font.bold: true
+                                            }
+
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 10
+                                                ColumnLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 1
+                                                    Label {
+                                                        text: qsTr("Desktop notifications")
+                                                        font.pixelSize: 13
+                                                        font.bold: true
+                                                    }
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        wrapMode: Text.Wrap
+                                                        text: qsTr("Announces track changes with cover art when Omelody is in the background.")
+                                                        font.pixelSize: 11
+                                                        color: theme.colors.muted
+                                                    }
+                                                }
+                                                Switch {
+                                                    checked: backend.notificationsEnabled
+                                                    focusPolicy: Qt.NoFocus
+                                                    onToggled: backend.setNotificationsEnabled(checked)
+                                                }
+                                            }
+
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 10
+                                                ColumnLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 1
+                                                    Label {
+                                                        text: qsTr("Reduced motion")
+                                                        font.pixelSize: 13
+                                                        font.bold: true
+                                                    }
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        wrapMode: Text.Wrap
+                                                        text: qsTr("Calms visualizer frame rate and shader animation speed.")
+                                                        font.pixelSize: 11
+                                                        color: theme.colors.muted
+                                                    }
+                                                }
+                                                Switch {
+                                                    checked: backend.reducedMotion
+                                                    focusPolicy: Qt.NoFocus
+                                                    onToggled: backend.setReducedMotion(checked)
+                                                }
+                                            }
+                                        }
+                                    }
+
                                     // Live Omarchy theme card
                                     Rectangle {
                                         Layout.fillWidth: true
@@ -1910,12 +2147,21 @@ ApplicationWindow {
                     }
                 }
 
+                // Lyrics side pane
+                LyricsPane {
+                    visible: win.lyricsOpen && !win.fullscreenVisualizer
+                    Layout.preferredWidth: 288
+                    Layout.fillHeight: true
+                    borderColor: win.borderColor
+                    onCloseRequested: win.lyricsOpen = false
+                }
+
                 // Queue side pane
                 Rectangle {
                     id: queuePane
                     objectName: "queuePane"
                     visible: win.queueOpen && !win.fullscreenVisualizer
-                    Layout.preferredWidth: 320
+                    Layout.preferredWidth: 288
                     Layout.fillHeight: true
                     color: win.panelColor
 
@@ -2257,10 +2503,47 @@ ApplicationWindow {
                         }
                     }
 
-                    // Right volume + EQ + queue button
+                    // Right Lyrics + Mini + EQ + Volume + Queue
                     RowLayout {
-                        Layout.preferredWidth: Math.min(268, win.width * 0.25)
-                        spacing: 6
+                        Layout.preferredWidth: Math.min(340, win.width * 0.30)
+                        spacing: 4
+
+                        ToolButton {
+                            id: lyricsBarBtn
+                            Layout.preferredWidth: 36
+                            Layout.preferredHeight: 34
+                            text: "LRC"
+                            focusPolicy: Qt.NoFocus
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Lyrics")
+                            onClicked: win.toggleLyrics()
+                            contentItem: Label {
+                                text: lyricsBarBtn.text
+                                font.pixelSize: 10
+                                font.bold: true
+                                color: win.lyricsOpen || backend.lyricsModel.hasLyrics ? theme.accent : theme.colors.muted
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                        }
+
+                        ToolButton {
+                            id: miniBarBtn
+                            Layout.preferredWidth: 32
+                            Layout.preferredHeight: 34
+                            text: "⤡"
+                            focusPolicy: Qt.NoFocus
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Mini-player")
+                            onClicked: win.toggleMiniPlayer()
+                            contentItem: Label {
+                                text: miniBarBtn.text
+                                font.pixelSize: 14
+                                color: miniBarBtn.hovered ? theme.accent : theme.colors.muted
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                        }
 
                         ToolButton {
                             id: eqBarBtn
@@ -2350,7 +2633,7 @@ ApplicationWindow {
                             highlighted: win.queueOpen
                             focusPolicy: Qt.NoFocus
                             Material.roundedScale: theme.radius
-                            onClicked: win.queueOpen = !win.queueOpen
+                            onClicked: win.toggleQueue()
                             contentItem: Label {
                                 text: queueBtn.text
                                 font.pixelSize: 12
@@ -2586,6 +2869,8 @@ ApplicationWindow {
                     { keys: "Ctrl+F", action: qsTr("Search library") },
                     { keys: "1 – 7", action: qsTr("Switch library views") },
                     { keys: "U", action: qsTr("Show or hide the queue") },
+                    { keys: "L", action: qsTr("Show or hide synced lyrics") },
+                    { keys: "M", action: qsTr("Toggle compact mini-player") },
                     { keys: "E", action: qsTr("Show or hide the equalizer") },
                     { keys: "I", action: qsTr("Inspect or edit current track tags") },
                     { keys: "F", action: qsTr("Toggle fullscreen visualizer") },

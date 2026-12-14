@@ -3,6 +3,8 @@
         <file alias="Main.qml">Main.qml</file>
         <file alias="CoverArt.qml">CoverArt.qml</file>
         <file alias="EqualizerPanel.qml">EqualizerPanel.qml</file>
+        <file alias="LyricsPane.qml">LyricsPane.qml</file>
+        <file alias="MiniPlayerView.qml">MiniPlayerView.qml</file>
         <file alias="PlaylistCollage.qml">PlaylistCollage.qml</file>
         <file alias="TrackInfoDialog.qml">TrackInfoDialog.qml</file>
         <file alias="TrackListView.qml">TrackListView.qml</file>

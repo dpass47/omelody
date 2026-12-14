@@ -22,6 +22,7 @@
 #include "backend.h"
 #include "database.h"
 #include "filepicker.h"
+#include "lyrics.h"
 #include "playlistio.h"
 #include "scanner.h"
 #include "theme.h"
@@ -658,6 +659,65 @@ private slots:
         QVERIFY(!QFileInfo::exists(orphanPath));
     }
 
+    // --- Milestone 3: Synchronized Lyrics, Visualizer Modes, Notifications & Reduced Motion ---
+
+    void milestone3LyricsParserSidecarAndSettingsPersistence() {
+        // Parse multi-timestamp LRC with [offset] header and sort chronologically.
+        const QString lrc = QStringLiteral(
+            "[ar:Aster]\n"
+            "[offset:500]\n"
+            "[00:05.00][00:20.00]Repeated chorus\n"
+            "[00:01.00]Opening verse\n");
+        const LoadedLyrics parsed = LyricsParser::parseText(lrc, QStringLiteral("sidecar"));
+        QVERIFY(parsed.synced);
+        QCOMPARE(parsed.lines.size(), 3);
+        QCOMPARE(parsed.lines[0].text, QString("Opening verse"));
+        QCOMPARE(parsed.lines[0].timeSeconds, 1.5);
+        QCOMPARE(parsed.lines[1].text, QString("Repeated chorus"));
+        QCOMPARE(parsed.lines[1].timeSeconds, 5.5);
+        QCOMPARE(parsed.lines[2].timeSeconds, 20.5);
+
+        // LyricsModel updates activeIndex cleanly as position advances.
+        LyricsModel model;
+        model.setLyrics(parsed);
+        model.updatePosition(0.5);
+        QCOMPARE(model.activeIndex(), -1);
+        model.updatePosition(2.0);
+        QCOMPARE(model.activeIndex(), 0);
+        model.updatePosition(6.0);
+        QCOMPARE(model.activeIndex(), 1);
+        model.updatePosition(22.0);
+        QCOMPARE(model.activeIndex(), 2);
+
+        // Sidecar .lrc discovery + persistence of notifications, reducedMotion, visualizerMode.
+        QTemporaryDir dataDir;
+        QTemporaryDir musicDir;
+        QVERIFY(writeSineWav(musicDir.filePath("starlight.wav"), 440.0, 0.5));
+        QVERIFY(write(musicDir.filePath("starlight.lrc"), "[00:00.10]Hello starlight\n[00:02.00]Second line\n"));
+
+        {
+            Backend backend(dataDir.path(), true, false, new FakeFilePicker({}));
+            backend.scanFolder(musicDir.path());
+            QTRY_COMPARE_WITH_TIMEOUT(backend.totalTrackCount(), 1, 5000);
+            backend.playLibraryTrack(backend.tracksModel()->trackIdAt(0));
+            QVERIFY(backend.lyricsModel()->hasLyrics());
+            QVERIFY(backend.lyricsModel()->synced());
+            QCOMPARE(backend.lyricsModel()->rowCount(), 2);
+
+            backend.setNotificationsEnabled(false);
+            backend.setReducedMotion(true);
+            backend.setVisualizerMode(4);
+            backend.stopPlayback();
+        }
+
+        Backend restored(dataDir.path(), true, false, new FakeFilePicker({}));
+        QCOMPARE(restored.notificationsEnabled(), false);
+        QCOMPARE(restored.reducedMotion(), true);
+        QCOMPARE(restored.visualizerMode(), 4);
+        QVERIFY(QFile::exists(":/shaders/nebula.frag.qsb"));
+        QVERIFY(QFile::exists(":/shaders/tunnel.frag.qsb"));
+    }
+
     // --- Theme & Translator (Omarchy Shared Contracts) ---
 
     void themeFallsBack() {
@@ -891,8 +951,24 @@ private slots:
         QVERIFY(!queuePane->isVisible());
         QTest::keyClick(window, Qt::Key_U);
         QTRY_VERIFY(queuePane->isVisible());
-        QTest::keyClick(window, Qt::Key_U);
-        QTRY_VERIFY(!queuePane->isVisible());
+
+        // Toggle synced lyrics pane with L (closes queue mutually exclusively).
+        auto *lyricsPane = item(window->contentItem(), "lyricsPane");
+        QVERIFY(lyricsPane);
+        QTest::keyClick(window, Qt::Key_L);
+        QTRY_VERIFY(lyricsPane->isVisible());
+        QVERIFY(!queuePane->isVisible());
+        QTest::keyClick(window, Qt::Key_L);
+        QTRY_VERIFY(!lyricsPane->isVisible());
+
+        // Toggle compact mini-player with M and back with Escape.
+        auto *miniView = item(window->contentItem(), "miniPlayerView");
+        QVERIFY(miniView);
+        QVERIFY(!miniView->isVisible());
+        QTest::keyClick(window, Qt::Key_M);
+        QTRY_VERIFY(miniView->isVisible());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!miniView->isVisible());
 
         // Track info & opt-in Tag Editor dialog opens on I and closes on Escape.
         auto *infoDlg = window->findChild<QObject *>("trackInfoDialog");

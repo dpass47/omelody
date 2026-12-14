@@ -16,8 +16,10 @@
 #include "audioengine.h"
 #include "database.h"
 #include "filepicker.h"
+#include "lyrics.h"
 #include "models.h"
 #include "mpris.h"
+#include "notifier.h"
 #include "scanner.h"
 #include "watcher.h"
 
@@ -38,6 +40,7 @@ class Backend : public QObject {
     Q_PROPERTY(TrackListModel *searchTracksModel READ searchTracksModel CONSTANT)
     Q_PROPERTY(AlbumListModel *searchAlbumsModel READ searchAlbumsModel CONSTANT)
     Q_PROPERTY(ArtistListModel *searchArtistsModel READ searchArtistsModel CONSTANT)
+    Q_PROPERTY(LyricsModel *lyricsModel READ lyricsModel CONSTANT)
     Q_PROPERTY(QObject *audioEngine READ audioEngineObject CONSTANT)
 
     // Playback state
@@ -70,6 +73,9 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList outputDevices READ outputDevices NOTIFY outputDevicesChanged)
     Q_PROPERTY(QString outputDevice READ outputDevice NOTIFY audioSettingsChanged)
     Q_PROPERTY(int outputDeviceIndex READ outputDeviceIndex NOTIFY outputDevicesChanged)
+    Q_PROPERTY(bool notificationsEnabled READ notificationsEnabled NOTIFY audioSettingsChanged)
+    Q_PROPERTY(bool reducedMotion READ reducedMotion NOTIFY audioSettingsChanged)
+    Q_PROPERTY(int visualizerMode READ visualizerMode NOTIFY audioSettingsChanged)
 
     // Library & view state
     Q_PROPERTY(int totalTrackCount READ totalTrackCount NOTIFY libraryChanged)
@@ -114,6 +120,7 @@ public:
     TrackListModel *searchTracksModel() { return &m_searchTracksModel; }
     AlbumListModel *searchAlbumsModel() { return &m_searchAlbumsModel; }
     ArtistListModel *searchArtistsModel() { return &m_searchArtistsModel; }
+    LyricsModel *lyricsModel() { return &m_lyricsModel; }
     QObject *audioEngineObject() { return &m_audio; }
     AudioEngine &audioEngine() { return m_audio; }
     Database &database() { return m_database; }
@@ -148,6 +155,9 @@ public:
     QVariantList outputDevices() const;
     QString outputDevice() const { return m_settings.outputDevice; }
     int outputDeviceIndex() const;
+    bool notificationsEnabled() const { return m_settings.notificationsEnabled; }
+    bool reducedMotion() const { return m_settings.reducedMotion; }
+    int visualizerMode() const { return m_settings.visualizerMode; }
 
     int totalTrackCount() const { return m_totalTrackCount; }
     QString trackSortBy() const { return m_trackSortBy; }
@@ -240,6 +250,9 @@ public:
     Q_INVOKABLE void setOutputDevice(const QString &deviceId);
     Q_INVOKABLE void setOutputDeviceByIndex(int index);
     Q_INVOKABLE void refreshOutputDevices();
+    Q_INVOKABLE void setNotificationsEnabled(bool enabled);
+    Q_INVOKABLE void setReducedMotion(bool reduced);
+    Q_INVOKABLE void setVisualizerMode(int mode);
 
     Q_INVOKABLE void enqueueTrack(qint64 trackId, bool playNext = false);
     Q_INVOKABLE void removeQueueItem(qint64 queueItemId);
@@ -280,6 +293,8 @@ private:
     void reloadLibrary();
     void reloadTracksModel();
     void reloadPlaylistsOnly();
+    void loadLyricsForCurrentTrack();
+    void notifyCurrentTrack();
     void executeSearch();
     void playCollection(QVector<Track> tracks, qint64 startTrackId = 0);
     void startCurrentTrack(double startPosition = 0.0, bool fadeIn = false);
@@ -309,6 +324,7 @@ private:
     AudioEngine m_audio;
     LibraryWatcher m_watcher;
     MprisService m_mpris;
+    DesktopNotifier m_notifier;
     ArtworkFetcher m_artworkFetcher;
     FilePicker *m_picker = nullptr;
 
@@ -325,6 +341,7 @@ private:
     TrackListModel m_searchTracksModel;
     AlbumListModel m_searchAlbumsModel;
     ArtistListModel m_searchArtistsModel;
+    LyricsModel m_lyricsModel;
 
     QVector<QueueItem> m_queue;
     int m_currentIndex = -1;

@@ -1,0 +1,63 @@
+#pragma once
+
+#include <QAbstractListModel>
+#include <QString>
+#include <QVector>
+
+struct LyricLine {
+    double timeSeconds = -1.0; // < 0 for unsynced plain lyrics
+    QString text;
+};
+
+struct LoadedLyrics {
+    QVector<LyricLine> lines;
+    bool synced = false;
+    QString source; // "sidecar" or "embedded"
+};
+
+class LyricsParser {
+public:
+    static LoadedLyrics parseText(const QString &rawText, const QString &sourceLabel = {});
+    static LoadedLyrics loadForAudioFile(const QString &audioPath);
+};
+
+class LyricsModel : public QAbstractListModel {
+    Q_OBJECT
+    Q_PROPERTY(int count READ rowCount NOTIFY changed)
+    Q_PROPERTY(bool synced READ synced NOTIFY changed)
+    Q_PROPERTY(bool hasLyrics READ hasLyrics NOTIFY changed)
+    Q_PROPERTY(QString source READ source NOTIFY changed)
+    Q_PROPERTY(int activeIndex READ activeIndex NOTIFY activeIndexChanged)
+
+public:
+    enum Roles {
+        TimeSecondsRole = Qt::UserRole + 1,
+        TextRole,
+        ActiveRole,
+    };
+
+    explicit LyricsModel(QObject *parent = nullptr);
+
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    bool synced() const { return m_synced; }
+    bool hasLyrics() const { return !m_lines.isEmpty(); }
+    QString source() const { return m_source; }
+    int activeIndex() const { return m_activeIndex; }
+
+    void setLyrics(const LoadedLyrics &lyrics);
+    void clear();
+    void updatePosition(double positionSeconds);
+
+signals:
+    void changed();
+    void activeIndexChanged();
+
+private:
+    QVector<LyricLine> m_lines;
+    bool m_synced = false;
+    QString m_source;
+    int m_activeIndex = -1;
+};

@@ -50,12 +50,20 @@ void VisualizerItem::setActive(bool active) {
 }
 
 void VisualizerItem::setMode(int mode) {
-    const int clamped = qBound(0, mode, 3);
+    const int clamped = qBound(0, mode, 5);
     if (m_mode == clamped)
         return;
     m_mode = clamped;
     emit modeChanged();
     update();
+}
+
+void VisualizerItem::setReducedMotion(bool reduced) {
+    if (m_reducedMotion == reduced)
+        return;
+    m_reducedMotion = reduced;
+    m_timer.setInterval(m_reducedMotion ? 50 : 16);
+    emit reducedMotionChanged();
 }
 
 void VisualizerItem::setEngine(QObject *engine) {
@@ -91,9 +99,12 @@ void VisualizerItem::tick() {
         return;
 
     m_frame = m_engine->sampleAnalysis();
+    const qreal dt = m_reducedMotion ? 0.012 : 0.016;
+    m_shaderTime += dt * (1.0 + static_cast<qreal>(m_frame.bass) * (m_reducedMotion ? 0.25 : 0.85));
+
     if (m_frame.active) {
         m_history.push_back(m_frame.waveform);
-        while (m_history.size() > kHistoryFrames)
+        while (m_history.size() > (m_reducedMotion ? 4 : kHistoryFrames))
             m_history.pop_front();
         ++m_frameCount;
     } else if (!m_history.empty()) {
@@ -104,7 +115,11 @@ void VisualizerItem::tick() {
         m_receivingAudio = m_frame.active;
         emit telemetryChanged();
     }
-    update();
+    if (m_mode >= 4) {
+        emit shaderUniformsChanged();
+    } else {
+        update();
+    }
 }
 
 void VisualizerItem::paint(QPainter *painter) {

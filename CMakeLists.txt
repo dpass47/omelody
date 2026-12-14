@@ -9,7 +9,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Concurrent Qml Quick QuickControls2 DBus Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Concurrent Qml Quick QuickControls2 DBus ShaderTools Test)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0 gstreamer-audio-1.0)
 pkg_check_modules(TAGLIB REQUIRED IMPORTED_TARGET taglib)
@@ -28,11 +28,25 @@ target_compile_options(omelody_core PUBLIC -Wall -Wextra)
 
 add_executable(omelody src/main.cpp src/resources.qrc)
 target_link_libraries(omelody PRIVATE omelody_core)
+qt6_add_shaders(omelody "omelody_shaders"
+  PREFIX "/shaders"
+  BASE "src/shaders"
+  FILES
+    src/shaders/nebula.frag
+    src/shaders/tunnel.frag
+)
 
 # The tests load the real Main.qml, so they carry the resources too.
 enable_testing()
 add_executable(omelody_tests tests/omelody_tests.cpp src/resources.qrc)
 target_link_libraries(omelody_tests PRIVATE omelody_core Qt6::Test)
+qt6_add_shaders(omelody_tests "omelody_test_shaders"
+  PREFIX "/shaders"
+  BASE "src/shaders"
+  FILES
+    src/shaders/nebula.frag
+    src/shaders/tunnel.frag
+)
 add_test(NAME omelody_tests COMMAND omelody_tests)
 set_tests_properties(omelody_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 

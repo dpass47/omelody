@@ -15,8 +15,14 @@ class VisualizerItem : public QQuickPaintedItem {
     Q_PROPERTY(QColor background READ background WRITE setBackground NOTIFY backgroundChanged)
     Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
     Q_PROPERTY(int mode READ mode WRITE setMode NOTIFY modeChanged)
+    Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion NOTIFY reducedMotionChanged)
     Q_PROPERTY(bool receivingAudio READ receivingAudio NOTIFY telemetryChanged)
     Q_PROPERTY(int frameCount READ frameCount NOTIFY telemetryChanged)
+    Q_PROPERTY(qreal bassLevel READ bassLevel NOTIFY shaderUniformsChanged)
+    Q_PROPERTY(qreal midLevel READ midLevel NOTIFY shaderUniformsChanged)
+    Q_PROPERTY(qreal trebleLevel READ trebleLevel NOTIFY shaderUniformsChanged)
+    Q_PROPERTY(qreal rmsLevel READ rmsLevel NOTIFY shaderUniformsChanged)
+    Q_PROPERTY(qreal shaderTime READ shaderTime NOTIFY shaderUniformsChanged)
     Q_PROPERTY(QObject *engine READ engine WRITE setEngine NOTIFY engineChanged)
 
 public:
@@ -35,8 +41,16 @@ public:
     int mode() const { return m_mode; }
     void setMode(int mode);
 
+    bool reducedMotion() const { return m_reducedMotion; }
+    void setReducedMotion(bool reduced);
+
     bool receivingAudio() const { return m_receivingAudio; }
     int frameCount() const { return m_frameCount; }
+    qreal bassLevel() const { return m_frame.bass; }
+    qreal midLevel() const { return m_frame.mid; }
+    qreal trebleLevel() const { return m_frame.treble; }
+    qreal rmsLevel() const { return m_frame.rms; }
+    qreal shaderTime() const { return m_shaderTime; }
 
     QObject *engine() const { return m_engine.data(); }
     void setEngine(QObject *engine);
@@ -48,7 +62,9 @@ signals:
     void backgroundChanged();
     void activeChanged();
     void modeChanged();
+    void reducedMotionChanged();
     void telemetryChanged();
+    void shaderUniformsChanged();
     void engineChanged();
 
 private:
@@ -65,8 +81,10 @@ private:
     QColor m_background = QColor("#101010");
     bool m_active = false;
     int m_mode = 0;
+    bool m_reducedMotion = false;
     bool m_receivingAudio = false;
     int m_frameCount = 0;
+    qreal m_shaderTime = 0.0;
     QTimer m_timer;
     AudioAnalysisFrame m_frame;
     std::deque<std::array<float, AudioAnalysisFrame::kWaveformPoints>> m_history;

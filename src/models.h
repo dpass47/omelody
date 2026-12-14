@@ -79,6 +79,9 @@ struct PlaybackSettings {
     QString eqPreset = QStringLiteral("Flat");
     QVector<double> eqBands = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
     QString outputDevice;
+    bool notificationsEnabled = true;
+    bool reducedMotion = false;
+    int visualizerMode = 0;
 };
 
 struct OutputDevice {
