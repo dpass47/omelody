@@ -73,14 +73,19 @@ class Backend : public QObject {
 
     // Library & view state
     Q_PROPERTY(int totalTrackCount READ totalTrackCount NOTIFY libraryChanged)
+    Q_PROPERTY(QString trackSortBy READ trackSortBy NOTIFY libraryChanged)
+    Q_PROPERTY(bool trackSortAscending READ trackSortAscending NOTIFY libraryChanged)
+    Q_PROPERTY(QString smartFilter READ smartFilter NOTIFY libraryChanged)
     Q_PROPERTY(bool scanning READ scanning NOTIFY busyChanged)
     Q_PROPERTY(bool fetchingArtwork READ fetchingArtwork NOTIFY busyChanged)
+    Q_PROPERTY(int artworkProgressCurrent READ artworkProgressCurrent NOTIFY artworkProgressChanged)
+    Q_PROPERTY(int artworkProgressTotal READ artworkProgressTotal NOTIFY artworkProgressChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY messagesChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY messagesChanged)
     Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY searchChanged)
     Q_PROPERTY(bool searchActive READ searchActive NOTIFY searchChanged)
 
-    // Detail selection state
+    // Detail selection & inspector state
     Q_PROPERTY(QString selectedAlbumTitle READ selectedAlbumTitle NOTIFY detailChanged)
     Q_PROPERTY(QString selectedAlbumArtist READ selectedAlbumArtist NOTIFY detailChanged)
     Q_PROPERTY(QString selectedAlbumArtworkUrl READ selectedAlbumArtworkUrl NOTIFY detailChanged)
@@ -88,6 +93,8 @@ class Backend : public QObject {
     Q_PROPERTY(QString selectedArtistName READ selectedArtistName NOTIFY detailChanged)
     Q_PROPERTY(qint64 selectedPlaylistId READ selectedPlaylistId NOTIFY playlistSelectionChanged)
     Q_PROPERTY(QString selectedPlaylistName READ selectedPlaylistName NOTIFY playlistSelectionChanged)
+    Q_PROPERTY(QStringList selectedPlaylistCovers READ selectedPlaylistCovers NOTIFY playlistSelectionChanged)
+    Q_PROPERTY(QVariantMap inspectedTrack READ inspectedTrack NOTIFY inspectedTrackChanged)
 
 public:
     explicit Backend(const QString &dataDir = {}, bool useFakeAudio = false, bool enableMpris = true,
@@ -142,9 +149,14 @@ public:
     QString outputDevice() const { return m_settings.outputDevice; }
     int outputDeviceIndex() const;
 
-    int totalTrackCount() const { return m_tracksModel.rowCount(); }
+    int totalTrackCount() const { return m_totalTrackCount; }
+    QString trackSortBy() const { return m_trackSortBy; }
+    bool trackSortAscending() const { return m_trackSortAscending; }
+    QString smartFilter() const { return m_smartFilter; }
     bool scanning() const { return m_scanning; }
     bool fetchingArtwork() const { return m_artworkFetcher.running(); }
+    int artworkProgressCurrent() const { return m_artworkFetcher.progressCurrent(); }
+    int artworkProgressTotal() const { return m_artworkFetcher.progressTotal(); }
     QString statusMessage() const { return m_statusMessage; }
     QString errorMessage() const { return m_errorMessage; }
     QString searchQuery() const { return m_searchQuery; }
@@ -157,6 +169,8 @@ public:
     QString selectedArtistName() const { return m_selectedArtistName; }
     qint64 selectedPlaylistId() const { return m_selectedPlaylistId; }
     QString selectedPlaylistName() const { return m_selectedPlaylistName; }
+    QStringList selectedPlaylistCovers() const { return m_selectedPlaylistCovers; }
+    QVariantMap inspectedTrack() const { return m_inspectedTrack; }
 
     QVariantMap mprisMetadata() const;
 
@@ -166,7 +180,20 @@ public:
     Q_INVOKABLE void rescanSource(qint64 sourceId);
     Q_INVOKABLE void removeSource(qint64 sourceId);
     Q_INVOKABLE void fetchMissingArtwork();
+    Q_INVOKABLE void cancelArtworkFetch();
+    Q_INVOKABLE void chooseAlbumCover(const QString &title, const QString &artist);
+    Q_INVOKABLE void setAlbumCoverFile(const QString &title, const QString &artist, const QString &imagePath);
+    Q_INVOKABLE void pruneArtworkCache();
     Q_INVOKABLE void dismissMessages();
+
+    // Sorting, smart views, Track Info & opt-in Tag Editor
+    Q_INVOKABLE void setTrackSort(const QString &sortBy, bool ascending);
+    Q_INVOKABLE void toggleTrackSort(const QString &sortBy);
+    Q_INVOKABLE void setSmartFilter(const QString &filter);
+    Q_INVOKABLE void inspectTrack(qint64 trackId);
+    Q_INVOKABLE bool saveTrackTags(qint64 trackId, const QString &title, const QString &artist,
+                                   const QString &albumArtist, const QString &album, const QString &genre,
+                                   int year, int trackNumber, int discNumber);
 
     // Search & detail navigation
     Q_INVOKABLE void setSearchQuery(const QString &query);
@@ -228,6 +255,10 @@ public:
     Q_INVOKABLE void addToPlaylist(qint64 playlistId, qint64 trackId);
     Q_INVOKABLE void removeFromPlaylist(qint64 playlistId, qint64 trackId);
     Q_INVOKABLE void movePlaylistTrack(qint64 playlistId, qint64 trackId, int toIndex);
+    Q_INVOKABLE void chooseImportPlaylist();
+    Q_INVOKABLE void importPlaylistFile(const QString &filePath);
+    Q_INVOKABLE void chooseExportPlaylist(qint64 playlistId);
+    Q_INVOKABLE void exportPlaylistFile(qint64 playlistId, const QString &filePath);
 
 signals:
     void playbackChanged();
@@ -238,13 +269,16 @@ signals:
     void outputDevicesChanged();
     void libraryChanged();
     void busyChanged();
+    void artworkProgressChanged();
     void messagesChanged();
     void searchChanged();
     void detailChanged();
     void playlistSelectionChanged();
+    void inspectedTrackChanged();
 
 private:
     void reloadLibrary();
+    void reloadTracksModel();
     void reloadPlaylistsOnly();
     void executeSearch();
     void playCollection(QVector<Track> tracks, qint64 startTrackId = 0);
@@ -304,6 +338,10 @@ private:
     QTimer m_positionSaveTimer;
 
     QSet<qint64> m_favoriteIds;
+    int m_totalTrackCount = 0;
+    QString m_trackSortBy = QStringLiteral("title");
+    bool m_trackSortAscending = true;
+    QString m_smartFilter = QStringLiteral("all");
     QString m_searchQuery;
     QTimer m_searchTimer;
 
@@ -314,6 +352,13 @@ private:
     QString m_selectedArtistName;
     qint64 m_selectedPlaylistId = 0;
     QString m_selectedPlaylistName;
+    QStringList m_selectedPlaylistCovers;
+    QVariantMap m_inspectedTrack;
+
+    // Pending portal file picker context
+    qint64 m_pendingExportPlaylistId = 0;
+    QString m_pendingCoverAlbumTitle;
+    QString m_pendingCoverAlbumArtist;
 
     bool m_scanning = false;
     QString m_statusMessage;

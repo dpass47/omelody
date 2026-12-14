@@ -96,7 +96,30 @@ Track readTrack(const Stmt &stmt, int offset = 0) {
     t.artworkAccent = stmt.colText(offset + 10);
     t.playCount = stmt.colInt(offset + 11);
     t.lastPlayedAt = stmt.colIsNull(offset + 12) ? 0 : stmt.colInt64(offset + 12);
+    t.year = stmt.colInt(offset + 13);
+    t.genre = stmt.colText(offset + 14);
+    t.bitrate = stmt.colInt(offset + 15);
+    t.sampleRate = stmt.colInt(offset + 16);
+    t.codec = stmt.colText(offset + 17);
     return t;
+}
+
+QByteArray trackOrderClause(const QString &sortBy, bool ascending, const char *prefix = "") {
+    const QByteArray dir = ascending ? " ASC" : " DESC";
+    const QByteArray p(prefix);
+    if (sortBy == QStringLiteral("artist"))
+        return "lower(COALESCE(NULLIF(" + p + "artist, ''), 'zzz'))" + dir + ", lower(" + p + "title) ASC, " + p + "id ASC";
+    if (sortBy == QStringLiteral("album"))
+        return "lower(COALESCE(NULLIF(" + p + "album, ''), 'zzz'))" + dir + ", " + p + "disc_number ASC, " + p + "track_number ASC, lower(" + p + "title) ASC";
+    if (sortBy == QStringLiteral("year"))
+        return p + "year" + dir + ", lower(" + p + "title) ASC";
+    if (sortBy == QStringLiteral("duration"))
+        return "COALESCE(" + p + "duration_seconds, 0)" + dir + ", lower(" + p + "title) ASC";
+    if (sortBy == QStringLiteral("added"))
+        return p + "indexed_at" + dir + ", " + p + "id" + dir;
+    if (sortBy == QStringLiteral("plays"))
+        return p + "play_count" + dir + ", lower(" + p + "title) ASC";
+    return "lower(" + p + "title)" + dir + ", " + p + "id ASC";
 }
 
 Album readAlbum(const Stmt &stmt) {
@@ -129,11 +152,13 @@ LibrarySource readSource(const Stmt &stmt) {
 
 constexpr const char *kTrackColumns =
     "id, path, title, artist, album_artist, album, track_number, disc_number, "
-    "duration_seconds, artwork_path, artwork_accent, play_count, last_played_at";
+    "duration_seconds, artwork_path, artwork_accent, play_count, last_played_at, "
+    "year, genre, bitrate, sample_rate, codec";
 
 constexpr const char *kJoinedTrackColumns =
     "t.id, t.path, t.title, t.artist, t.album_artist, t.album, t.track_number, t.disc_number, "
-    "t.duration_seconds, t.artwork_path, t.artwork_accent, t.play_count, t.last_played_at";
+    "t.duration_seconds, t.artwork_path, t.artwork_accent, t.play_count, t.last_played_at, "
+    "t.year, t.genre, t.bitrate, t.sample_rate, t.codec";
 
 constexpr const char *kAlbumArtistExpr =
     "COALESCE(NULLIF(album_artist, ''), NULLIF(artist, ''), 'Unknown artist')";
@@ -322,6 +347,24 @@ bool Database::migrate(QString *error) {
             return false;
         }
     }
+
+    if (version < 3) {
+        const char *ddl3 = R"SQL(
+            BEGIN IMMEDIATE;
+            ALTER TABLE tracks ADD COLUMN year INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE tracks ADD COLUMN genre TEXT;
+            ALTER TABLE tracks ADD COLUMN bitrate INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE tracks ADD COLUMN sample_rate INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE tracks ADD COLUMN codec TEXT;
+            UPDATE tracks SET modified_at = 0 WHERE codec IS NULL;
+            INSERT OR IGNORE INTO schema_migrations(version) VALUES (3);
+            COMMIT;
+        )SQL";
+        if (!exec(ddl3, error)) {
+            exec("ROLLBACK;");
+            return false;
+        }
+    }
     return true;
 }
 
@@ -377,8 +420,9 @@ LibrarySource Database::reconcileSource(const QString &rootPath, const QVector<T
         Stmt upsertTrack(
             m_db,
             "INSERT INTO tracks(path, title, artist, album_artist, album, track_number, disc_number, "
-            "duration_seconds, file_size, modified_at, artwork_path, artwork_accent) "
-            "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) "
+            "duration_seconds, file_size, modified_at, artwork_path, artwork_accent, year, genre, "
+            "bitrate, sample_rate, codec) "
+            "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) "
             "ON CONFLICT(path) DO UPDATE SET "
             "title = excluded.title, artist = excluded.artist, album_artist = excluded.album_artist, "
             "album = excluded.album, track_number = excluded.track_number, disc_number = excluded.disc_number, "
@@ -386,6 +430,8 @@ LibrarySource Database::reconcileSource(const QString &rootPath, const QVector<T
             "modified_at = excluded.modified_at, "
             "artwork_path = COALESCE(excluded.artwork_path, tracks.artwork_path), "
             "artwork_accent = COALESCE(excluded.artwork_accent, tracks.artwork_accent), "
+            "year = excluded.year, genre = excluded.genre, bitrate = excluded.bitrate, "
+            "sample_rate = excluded.sample_rate, codec = excluded.codec, "
             "indexed_at = unixepoch() "
             "RETURNING id");
 
@@ -408,6 +454,11 @@ LibrarySource Database::reconcileSource(const QString &rootPath, const QVector<T
             upsertTrack.bindInt64(10, t.modifiedAt);
             upsertTrack.bindNullableText(11, t.artworkPath);
             upsertTrack.bindNullableText(12, t.artworkAccent);
+            upsertTrack.bindInt(13, t.year);
+            upsertTrack.bindNullableText(14, t.genre);
+            upsertTrack.bindInt(15, t.bitrate);
+            upsertTrack.bindInt(16, t.sampleRate);
+            upsertTrack.bindNullableText(17, t.codec);
 
             if (upsertTrack.step() != SQLITE_ROW) {
                 rollback();
@@ -490,16 +541,16 @@ QHash<QString, Track> Database::sourceScanCache(qint64 sourceId) const {
     QHash<QString, Track> cache;
     if (!m_db)
         return cache;
-    Stmt s(m_db,
-           "SELECT t.id, t.path, t.title, t.artist, t.album_artist, t.album, t.track_number, "
-           "t.disc_number, t.duration_seconds, t.artwork_path, t.artwork_accent, t.play_count, "
-           "t.last_played_at, t.file_size, t.modified_at "
-           "FROM source_tracks st JOIN tracks t ON t.id = st.track_id WHERE st.source_id = ?1");
+    const QByteArray sql =
+        QByteArray("SELECT ") + kJoinedTrackColumns
+        + ", t.file_size, t.modified_at FROM source_tracks st JOIN tracks t ON t.id = st.track_id "
+          "WHERE st.source_id = ?1";
+    Stmt s(m_db, sql.constData());
     s.bindInt64(1, sourceId);
     while (s.valid() && s.step() == SQLITE_ROW) {
         Track t = readTrack(s, 0);
-        t.fileSize = s.colInt64(13);
-        t.modifiedAt = s.colInt64(14);
+        t.fileSize = s.colInt64(18);
+        t.modifiedAt = s.colInt64(19);
         cache.insert(t.path, t);
     }
     return cache;
@@ -554,13 +605,13 @@ QStringList Database::readLegacySourcePaths(const QString &legacyDbPath) const {
     return paths;
 }
 
-QVector<Track> Database::allTracks() const {
+QVector<Track> Database::allTracks(const QString &sortBy, bool ascending) const {
     QMutexLocker lock(&m_mutex);
     QVector<Track> out;
     if (!m_db)
         return out;
     const QByteArray sql =
-        QByteArray("SELECT ") + kTrackColumns + " FROM tracks ORDER BY lower(title), id";
+        QByteArray("SELECT ") + kTrackColumns + " FROM tracks ORDER BY " + trackOrderClause(sortBy, ascending);
     Stmt s(m_db, sql.constData());
     while (s.valid() && s.step() == SQLITE_ROW)
         out.append(readTrack(s));
@@ -576,6 +627,23 @@ Track Database::trackById(qint64 id, bool *found) const {
     const QByteArray sql = QByteArray("SELECT ") + kTrackColumns + " FROM tracks WHERE id = ?1";
     Stmt s(m_db, sql.constData());
     s.bindInt64(1, id);
+    if (s.valid() && s.step() == SQLITE_ROW) {
+        if (found)
+            *found = true;
+        return readTrack(s);
+    }
+    return {};
+}
+
+Track Database::trackByPath(const QString &canonicalPath, bool *found) const {
+    QMutexLocker lock(&m_mutex);
+    if (found)
+        *found = false;
+    if (!m_db)
+        return {};
+    const QByteArray sql = QByteArray("SELECT ") + kTrackColumns + " FROM tracks WHERE path = ?1";
+    Stmt s(m_db, sql.constData());
+    s.bindText(1, canonicalPath);
     if (s.valid() && s.step() == SQLITE_ROW) {
         if (found)
             *found = true;
@@ -753,6 +821,44 @@ bool Database::setAlbumArtwork(const QString &title, const QString &artist, cons
     return true;
 }
 
+bool Database::updateTrackMetadata(qint64 trackId, const Track &updated, QString *error) {
+    QMutexLocker lock(&m_mutex);
+    if (!m_db || trackId <= 0)
+        return false;
+    Stmt s(m_db,
+           "UPDATE tracks SET title = ?1, artist = ?2, album_artist = ?3, album = ?4, genre = ?5, "
+           "year = ?6, track_number = ?7, disc_number = ?8, file_size = ?9, modified_at = ?10 "
+           "WHERE id = ?11");
+    s.bindText(1, updated.title);
+    s.bindNullableText(2, updated.artist);
+    s.bindNullableText(3, updated.albumArtist);
+    s.bindNullableText(4, updated.album);
+    s.bindNullableText(5, updated.genre);
+    s.bindInt(6, updated.year);
+    s.bindInt(7, updated.trackNumber);
+    s.bindInt(8, updated.discNumber);
+    s.bindInt64(9, updated.fileSize);
+    s.bindInt64(10, updated.modifiedAt);
+    s.bindInt64(11, trackId);
+    if (s.step() != SQLITE_DONE) {
+        if (error)
+            *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+        return false;
+    }
+    return true;
+}
+
+QSet<QString> Database::referencedArtworkPaths() const {
+    QMutexLocker lock(&m_mutex);
+    QSet<QString> out;
+    if (!m_db)
+        return out;
+    Stmt s(m_db, "SELECT DISTINCT artwork_path FROM tracks WHERE artwork_path IS NOT NULL AND artwork_path != ''");
+    while (s.valid() && s.step() == SQLITE_ROW)
+        out.insert(s.colText(0));
+    return out;
+}
+
 QSet<qint64> Database::favoriteTrackIds() const {
     QMutexLocker lock(&m_mutex);
     QSet<qint64> ids;
@@ -764,14 +870,18 @@ QSet<qint64> Database::favoriteTrackIds() const {
     return ids;
 }
 
-QVector<Track> Database::favoriteTracks() const {
+QVector<Track> Database::favoriteTracks(const QString &sortBy, bool ascending) const {
     QMutexLocker lock(&m_mutex);
     QVector<Track> out;
     if (!m_db)
         return out;
+    const QByteArray order =
+        sortBy == QStringLiteral("added")
+            ? (ascending ? QByteArray("f.added_at ASC, t.id ASC") : QByteArray("f.added_at DESC, t.id ASC"))
+            : trackOrderClause(sortBy, ascending, "t.");
     const QByteArray sql =
-        QByteArray("SELECT ") + kJoinedTrackColumns
-        + " FROM favorites f JOIN tracks t ON t.id = f.track_id ORDER BY f.added_at DESC, t.id";
+        QByteArray("SELECT ") + kJoinedTrackColumns + " FROM favorites f JOIN tracks t ON t.id = f.track_id ORDER BY "
+        + order;
     Stmt s(m_db, sql.constData());
     while (s.valid() && s.step() == SQLITE_ROW)
         out.append(readTrack(s));
@@ -807,17 +917,44 @@ QVector<Playlist> Database::playlists() const {
     QVector<Playlist> out;
     if (!m_db)
         return out;
-    Stmt s(m_db,
-           "SELECT p.id, p.name, COUNT(pt.track_id) "
-           "FROM playlists p LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id "
-           "GROUP BY p.id ORDER BY lower(p.name), p.id");
-    while (s.valid() && s.step() == SQLITE_ROW) {
-        Playlist p;
-        p.id = s.colInt64(0);
-        p.name = s.colText(1);
-        p.trackCount = s.colInt(2);
-        out.append(p);
+    {
+        Stmt s(m_db,
+               "SELECT p.id, p.name, COUNT(pt.track_id) "
+               "FROM playlists p LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id "
+               "GROUP BY p.id ORDER BY lower(p.name), p.id");
+        while (s.valid() && s.step() == SQLITE_ROW) {
+            Playlist p;
+            p.id = s.colInt64(0);
+            p.name = s.colText(1);
+            p.trackCount = s.colInt(2);
+            out.append(p);
+        }
     }
+    Stmt covers(m_db,
+                "SELECT DISTINCT t.artwork_path FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id "
+                "WHERE pt.playlist_id = ?1 AND t.artwork_path IS NOT NULL AND t.artwork_path != '' "
+                "ORDER BY pt.position LIMIT 4");
+    for (Playlist &p : out) {
+        covers.reset();
+        covers.bindInt64(1, p.id);
+        while (covers.valid() && covers.step() == SQLITE_ROW)
+            p.coverPaths << covers.colText(0);
+    }
+    return out;
+}
+
+QStringList Database::playlistCoverPaths(qint64 playlistId) const {
+    QMutexLocker lock(&m_mutex);
+    QStringList out;
+    if (!m_db || playlistId <= 0)
+        return out;
+    Stmt s(m_db,
+           "SELECT DISTINCT t.artwork_path FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id "
+           "WHERE pt.playlist_id = ?1 AND t.artwork_path IS NOT NULL AND t.artwork_path != '' "
+           "ORDER BY pt.position LIMIT 4");
+    s.bindInt64(1, playlistId);
+    while (s.valid() && s.step() == SQLITE_ROW)
+        out << s.colText(0);
     return out;
 }
 
@@ -1008,6 +1145,52 @@ QVector<Track> Database::recentlyPlayedTracks(int limit) const {
         + " FROM tracks WHERE last_played_at IS NOT NULL ORDER BY last_played_at DESC, id LIMIT ?1";
     Stmt s(m_db, sql.constData());
     s.bindInt(1, qMax(1, limit));
+    while (s.valid() && s.step() == SQLITE_ROW)
+        out.append(readTrack(s));
+    return out;
+}
+
+QVector<Track> Database::mostPlayedTracks(int limit) const {
+    QMutexLocker lock(&m_mutex);
+    QVector<Track> out;
+    if (!m_db)
+        return out;
+    const QByteArray sql =
+        QByteArray("SELECT ") + kTrackColumns
+        + " FROM tracks WHERE play_count > 0 ORDER BY play_count DESC, last_played_at DESC, lower(title) LIMIT ?1";
+    Stmt s(m_db, sql.constData());
+    s.bindInt(1, qMax(1, limit));
+    while (s.valid() && s.step() == SQLITE_ROW)
+        out.append(readTrack(s));
+    return out;
+}
+
+QVector<Track> Database::recentlyAddedTracks(int limit) const {
+    QMutexLocker lock(&m_mutex);
+    QVector<Track> out;
+    if (!m_db)
+        return out;
+    const QByteArray sql =
+        QByteArray("SELECT ") + kTrackColumns + " FROM tracks ORDER BY indexed_at DESC, id DESC LIMIT ?1";
+    Stmt s(m_db, sql.constData());
+    s.bindInt(1, qMax(1, limit));
+    while (s.valid() && s.step() == SQLITE_ROW)
+        out.append(readTrack(s));
+    return out;
+}
+
+QVector<Track> Database::duplicateTracks() const {
+    QMutexLocker lock(&m_mutex);
+    QVector<Track> out;
+    if (!m_db)
+        return out;
+    const QByteArray sql =
+        QByteArray("SELECT ") + kTrackColumns
+        + " FROM tracks WHERE (lower(title), lower(COALESCE(artist, ''))) IN ("
+          "  SELECT lower(title), lower(COALESCE(artist, '')) FROM tracks "
+          "  GROUP BY lower(title), lower(COALESCE(artist, '')) HAVING COUNT(*) > 1"
+          ") ORDER BY lower(title), lower(COALESCE(artist, '')), bitrate DESC, id";
+    Stmt s(m_db, sql.constData());
     while (s.valid() && s.step() == SQLITE_ROW)
         out.append(readTrack(s));
     return out;

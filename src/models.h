@@ -23,6 +23,11 @@ struct Track {
     QString artworkAccent;
     int playCount = 0;
     qint64 lastPlayedAt = 0;
+    int year = 0;
+    QString genre;
+    int bitrate = 0;
+    int sampleRate = 0;
+    QString codec;
 };
 
 struct Album {
@@ -51,6 +56,7 @@ struct Playlist {
     qint64 id = 0;
     QString name;
     int trackCount = 0;
+    QStringList coverPaths;
 };
 
 struct QueueItem {
@@ -125,6 +131,12 @@ public:
         ArtworkAccentRole,
         FavoriteRole,
         PathRole,
+        PlayCountRole,
+        YearRole,
+        GenreRole,
+        BitrateRole,
+        SampleRateRole,
+        CodecRole,
     };
 
     explicit TrackListModel(QObject *parent = nullptr);
@@ -245,6 +257,10 @@ public:
         PlaylistIdRole = Qt::UserRole + 1,
         NameRole,
         TrackCountRole,
+        Cover0Role,
+        Cover1Role,
+        Cover2Role,
+        Cover3Role,
     };
 
     explicit PlaylistListModel(QObject *parent = nullptr);

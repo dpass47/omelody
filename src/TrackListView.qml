@@ -10,6 +10,9 @@ Item {
     property string emptyText: qsTr("No tracks to show")
     property bool showAlbumColumn: true
     property bool playlistMode: false
+    property bool sortEnabled: false
+    property string sortBy: "title"
+    property bool sortAscending: true
     property real currentTrackId: 0
     property bool isPlaying: false
 
@@ -17,8 +20,16 @@ Item {
     signal favoriteToggled(real trackId)
     signal playlistPickerRequested(real trackId)
     signal enqueueRequested(real trackId)
+    signal infoRequested(real trackId)
+    signal sortRequested(string column)
     signal moveRequested(real trackId, int toIndex)
     signal removeRequested(real trackId)
+
+    function sortMarker(column) {
+        if (!sortEnabled || sortBy !== column)
+            return ""
+        return sortAscending ? " ↑" : " ↓"
+    }
 
     function formatDuration(seconds) {
         if (seconds === undefined || seconds === null || seconds < 0)
@@ -53,30 +64,47 @@ Item {
             Item { Layout.preferredWidth: 36 }
             Label {
                 Layout.fillWidth: true
-                Layout.fillHeight: false
-                text: qsTr("Title")
+                text: qsTr("Title") + root.sortMarker("title")
                 font.pixelSize: 11
                 font.bold: true
-                color: theme.colors.muted
+                color: root.sortEnabled && root.sortBy === "title" ? theme.accent : theme.colors.muted
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: root.sortEnabled
+                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: root.sortRequested("title")
+                }
             }
             Label {
                 visible: root.showAlbumColumn && root.width >= 620
                 Layout.preferredWidth: Math.min(220, root.width * 0.25)
-                text: qsTr("Album")
+                text: qsTr("Album") + root.sortMarker("album")
                 font.pixelSize: 11
                 font.bold: true
-                color: theme.colors.muted
+                color: root.sortEnabled && root.sortBy === "album" ? theme.accent : theme.colors.muted
                 elide: Text.ElideRight
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: root.sortEnabled
+                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: root.sortRequested("album")
+                }
             }
             Label {
-                Layout.preferredWidth: 52
+                Layout.preferredWidth: 58
                 horizontalAlignment: Text.AlignRight
-                text: qsTr("Time")
+                text: qsTr("Time") + root.sortMarker("duration")
                 font.pixelSize: 11
                 font.bold: true
-                color: theme.colors.muted
+                color: root.sortEnabled && root.sortBy === "duration" ? theme.accent : theme.colors.muted
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: root.sortEnabled
+                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: root.sortRequested("duration")
+                }
             }
-            Item { Layout.preferredWidth: root.playlistMode ? 104 : 108 }
+            Item { Layout.preferredWidth: root.playlistMode ? 104 : 138 }
         }
 
         Rectangle {
@@ -201,7 +229,7 @@ Item {
                             }
 
                             Label {
-                                Layout.preferredWidth: 52
+                                Layout.preferredWidth: 58
                                 horizontalAlignment: Text.AlignRight
                                 text: root.formatDuration(rowItem.durationSeconds)
                                 font.pixelSize: 12
@@ -213,8 +241,27 @@ Item {
                     // Row actions (always stay on a single line, fixed total width)
                     RowLayout {
                         visible: !root.playlistMode
-                        Layout.preferredWidth: 108
-                        spacing: 2
+                        Layout.preferredWidth: 138
+                        spacing: 0
+
+                        ToolButton {
+                            id: infoBtn
+                            Layout.preferredWidth: 32
+                            Layout.preferredHeight: 34
+                            text: "ⓘ"
+                            focusPolicy: Qt.NoFocus
+                            Material.roundedScale: theme.radius
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Track info & tags")
+                            contentItem: Label {
+                                text: infoBtn.text
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                                font.pixelSize: 13
+                                color: infoBtn.hovered ? theme.accent : theme.colors.muted
+                            }
+                            onClicked: root.infoRequested(rowItem.trackId)
+                        }
 
                         ToolButton {
                             id: favBtn

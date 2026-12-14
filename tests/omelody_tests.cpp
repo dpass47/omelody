@@ -22,6 +22,7 @@
 #include "backend.h"
 #include "database.h"
 #include "filepicker.h"
+#include "playlistio.h"
 #include "scanner.h"
 #include "theme.h"
 #include "translator.h"
@@ -37,6 +38,20 @@ public:
     void chooseDirectory(const QString &) override {
         if (!m_path.isEmpty())
             emit directoryChosen(m_path);
+        else
+            emit canceled();
+    }
+
+    void chooseOpenFile(const QString &purpose, const QString &) override {
+        if (!m_path.isEmpty())
+            emit fileChosen(purpose, m_path);
+        else
+            emit canceled();
+    }
+
+    void chooseSaveFile(const QString &purpose, const QString &, const QString &) override {
+        if (!m_path.isEmpty())
+            emit fileChosen(purpose, m_path);
         else
             emit canceled();
     }
@@ -569,6 +584,80 @@ private slots:
         QCOMPARE(restored.replayGainPreamp(), 2.0);
     }
 
+    // --- Milestone 2: Sorting, Smart Views, Tag Editor, M3U8, Artwork Prune ---
+
+    void milestone2SortingSmartViewsDuplicatesTagEditorM3uAndCachePrune() {
+        QTemporaryDir dataDir;
+        QTemporaryDir musicDir;
+        QVERIFY(QDir(musicDir.path()).mkpath("sub"));
+        QVERIFY(writeSineWav(musicDir.filePath("alpha.wav"), 330.0, 0.3));
+        QVERIFY(writeSineWav(musicDir.filePath("beta.wav"), 440.0, 0.9));
+        QVERIFY(writeSineWav(musicDir.filePath("sub/alpha_copy.wav"), 330.0, 0.3));
+
+        Backend backend(dataDir.path(), true, false, new FakeFilePicker({}));
+        backend.scanFolder(musicDir.path());
+        QTRY_COMPARE_WITH_TIMEOUT(backend.totalTrackCount(), 3, 5000);
+
+        // Extended technical metadata indexed from WAV.
+        const qint64 alphaId = backend.tracksModel()->trackIdAt(0);
+        backend.inspectTrack(alphaId);
+        QCOMPARE(backend.inspectedTrack().value("codec").toString(), QString("WAV"));
+        QCOMPARE(backend.inspectedTrack().value("sampleRate").toInt(), 44100);
+
+        // Explicit opt-in Tag Editor writes tags directly to WAV and updates SQLite.
+        QVERIFY(backend.saveTrackTags(alphaId, "Same Song", "Aster", "Aster", "Horizons", "Ambient", 2024, 1, 1));
+        QCOMPARE(backend.inspectedTrack().value("title").toString(), QString("Same Song"));
+        QCOMPARE(backend.inspectedTrack().value("year").toInt(), 2024);
+
+        // Give the second copy identical title+artist so Duplicate Detector catches both.
+        qint64 copyId = 0;
+        for (const Track &t : backend.database().allTracks()) {
+            if (t.path.endsWith("alpha_copy.wav"))
+                copyId = t.id;
+        }
+        QVERIFY(copyId > 0);
+        QVERIFY(backend.saveTrackTags(copyId, "Same Song", "Aster", "Aster", "Horizons", "Ambient", 2024, 2, 1));
+
+        // Duplicate smart view finds the 2 matching tracks.
+        backend.setSmartFilter("duplicates");
+        QCOMPARE(backend.tracksModel()->rowCount(), 2);
+
+        // Sorting by year descending puts 2024 tracks first.
+        backend.setSmartFilter("all");
+        backend.setTrackSort("year", false);
+        QCOMPARE(backend.tracksModel()->data(backend.tracksModel()->index(0), TrackListModel::YearRole).toInt(), 2024);
+
+        // M3U8 export & re-import round-trip.
+        backend.createPlaylist("Road Mix");
+        const qint64 plId = backend.selectedPlaylistId();
+        QVERIFY(plId > 0);
+        backend.addToPlaylist(plId, alphaId);
+        backend.addToPlaylist(plId, copyId);
+
+        const QString m3uPath = dataDir.filePath("road_mix.m3u8");
+        backend.exportPlaylistFile(plId, m3uPath);
+        QVERIFY(QFileInfo::exists(m3uPath));
+
+        backend.importPlaylistFile(m3uPath);
+        QCOMPARE(backend.playlistsModel()->rowCount(), 2);
+        QCOMPARE(backend.playlistTracksModel()->rowCount(), 2);
+
+        // Manual album cover + orphan artwork cache pruning.
+        const QString imgPath = dataDir.filePath("custom.png");
+        QImage cover(64, 64, QImage::Format_RGB888);
+        cover.fill(QColor(180, 70, 120));
+        QVERIFY(cover.save(imgPath, "PNG"));
+
+        backend.setAlbumCoverFile("Horizons", "Aster", imgPath);
+        QVERIFY(!backend.database().referencedArtworkPaths().isEmpty());
+
+        const QString orphanPath = dataDir.filePath("artwork/orphan_unused.jpg");
+        QVERIFY(write(orphanPath, "stale"));
+        QVERIFY(QFileInfo::exists(orphanPath));
+        backend.pruneArtworkCache();
+        QVERIFY(!QFileInfo::exists(orphanPath));
+    }
+
     // --- Theme & Translator (Omarchy Shared Contracts) ---
 
     void themeFallsBack() {
@@ -804,6 +893,14 @@ private slots:
         QTRY_VERIFY(queuePane->isVisible());
         QTest::keyClick(window, Qt::Key_U);
         QTRY_VERIFY(!queuePane->isVisible());
+
+        // Track info & opt-in Tag Editor dialog opens on I and closes on Escape.
+        auto *infoDlg = window->findChild<QObject *>("trackInfoDialog");
+        QVERIFY(infoDlg);
+        QTest::keyClick(window, 'i');
+        QTRY_VERIFY(infoDlg->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!infoDlg->property("visible").toBool());
 
         // Quick Equalizer popup opens on E and closes on Escape.
         auto *eqPopup = window->findChild<QObject *>("eqPopup");

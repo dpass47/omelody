@@ -29,9 +29,12 @@ ApplicationWindow {
     property bool queueOpen: false
     property bool fullscreenVisualizer: false
     property real pendingPlaylistTrackId: 0
+    property real renamePlaylistId: 0
+    property string renamePlaylistInitial: ""
 
     // Single-key shortcuts are disabled while typing in search or dialogs.
-    readonly property bool typing: searchField.activeFocus || newPlaylistDialog.opened || playlistPickerPopup.opened || eqPopup.opened
+    readonly property bool typing: searchField.activeFocus || newPlaylistDialog.opened || renamePlaylistDialog.opened
+                                   || playlistPickerPopup.opened || eqPopup.opened || trackInfoDialog.opened
 
     readonly property int effectivePage: {
         if (currentView === 5)
@@ -95,10 +98,12 @@ ApplicationWindow {
     Shortcut { sequence: "7"; enabled: !win.typing; onActivated: win.selectView(6) }
     Shortcut { sequence: "U"; enabled: !win.typing; onActivated: win.queueOpen = !win.queueOpen }
     Shortcut { sequence: "E"; enabled: !win.typing; onActivated: eqPopup.opened ? eqPopup.close() : eqPopup.open() }
+    Shortcut { sequence: "I"; enabled: !win.typing && backend.hasCurrentTrack; onActivated: trackInfoDialog.openForTrack(backend.currentTrackId) }
     Shortcut { sequence: "F"; enabled: !win.typing && win.currentView === 5; onActivated: win.fullscreenVisualizer = !win.fullscreenVisualizer }
     Shortcut {
         sequence: "Escape"
-        enabled: !helpPopup.opened && !newPlaylistDialog.opened && !playlistPickerPopup.opened && !eqPopup.opened
+        enabled: !helpPopup.opened && !newPlaylistDialog.opened && !renamePlaylistDialog.opened
+                 && !playlistPickerPopup.opened && !eqPopup.opened && !trackInfoDialog.opened
         onActivated: {
             if (win.fullscreenVisualizer) {
                 win.fullscreenVisualizer = false
@@ -690,11 +695,12 @@ ApplicationWindow {
                                     onFavoriteToggled: trackId => backend.toggleFavorite(trackId)
                                     onPlaylistPickerRequested: trackId => win.openPlaylistPicker(trackId)
                                     onEnqueueRequested: trackId => backend.enqueueTrack(trackId, false)
+                                    onInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
                                 }
                             }
                         }
 
-                        // Page 2: All songs
+                        // Page 2: All songs + Smart views + Sorting
                         Item {
                             ColumnLayout {
                                 anchors.fill: parent
@@ -702,16 +708,76 @@ ApplicationWindow {
                                 anchors.rightMargin: 20
                                 anchors.topMargin: 12
                                 anchors.bottomMargin: 8
-                                spacing: 8
+                                spacing: 10
 
                                 RowLayout {
                                     Layout.fillWidth: true
+                                    spacing: 6
+
+                                    Repeater {
+                                        model: [
+                                            { id: "all", label: qsTr("All") },
+                                            { id: "recent", label: qsTr("Recently played") },
+                                            { id: "most_played", label: qsTr("Most played") },
+                                            { id: "added", label: qsTr("Recently added") },
+                                            { id: "duplicates", label: qsTr("Duplicates") }
+                                        ]
+                                        delegate: Button {
+                                            id: filterChip
+                                            required property var modelData
+                                            text: modelData.label
+                                            highlighted: backend.smartFilter === modelData.id
+                                            focusPolicy: Qt.NoFocus
+                                            Material.roundedScale: theme.radius
+                                            onClicked: backend.setSmartFilter(modelData.id)
+                                            contentItem: Label {
+                                                text: filterChip.text
+                                                font.pixelSize: 12
+                                                color: filterChip.highlighted ? theme.accentForeground : theme.foreground
+                                                horizontalAlignment: Text.AlignHCenter
+                                                verticalAlignment: Text.AlignVCenter
+                                            }
+                                        }
+                                    }
+
+                                    Item { Layout.fillWidth: true }
+
                                     Label {
                                         text: qsTr("%Ln tracks", "", backend.tracksModel.count)
                                         font.pixelSize: 12
                                         color: theme.colors.muted
                                     }
-                                    Item { Layout.fillWidth: true }
+
+                                    ComboBox {
+                                        id: sortCombo
+                                        visible: backend.smartFilter === "all"
+                                        Layout.preferredWidth: 146
+                                        readonly property var keys: ["title", "artist", "album", "year", "duration", "added", "plays"]
+                                        model: [
+                                            qsTr("Sort: Title"),
+                                            qsTr("Sort: Artist"),
+                                            qsTr("Sort: Album"),
+                                            qsTr("Sort: Year"),
+                                            qsTr("Sort: Time"),
+                                            qsTr("Sort: Added"),
+                                            qsTr("Sort: Plays")
+                                        ]
+                                        currentIndex: Math.max(0, keys.indexOf(backend.trackSortBy))
+                                        focusPolicy: Qt.NoFocus
+                                        Material.roundedScale: theme.radius
+                                        onActivated: index => backend.setTrackSort(keys[index], backend.trackSortAscending)
+                                    }
+
+                                    ToolButton {
+                                        visible: backend.smartFilter === "all"
+                                        Layout.preferredWidth: 32
+                                        Layout.preferredHeight: 32
+                                        text: backend.trackSortAscending ? "↑" : "↓"
+                                        focusPolicy: Qt.NoFocus
+                                        ToolTip.visible: hovered
+                                        ToolTip.text: qsTr("Toggle sort direction")
+                                        onClicked: backend.setTrackSort(backend.trackSortBy, !backend.trackSortAscending)
+                                    }
                                 }
 
                                 TrackListView {
@@ -719,12 +785,20 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
                                     model: backend.tracksModel
+                                    sortEnabled: backend.smartFilter === "all"
+                                    sortBy: backend.trackSortBy
+                                    sortAscending: backend.trackSortAscending
                                     currentTrackId: backend.currentTrackId
                                     isPlaying: backend.playing
+                                    emptyText: backend.smartFilter === "duplicates"
+                                               ? qsTr("No duplicate tracks found")
+                                               : qsTr("No tracks in this view yet")
                                     onPlayRequested: trackId => backend.playLibraryTrack(trackId)
                                     onFavoriteToggled: trackId => backend.toggleFavorite(trackId)
                                     onPlaylistPickerRequested: trackId => win.openPlaylistPicker(trackId)
                                     onEnqueueRequested: trackId => backend.enqueueTrack(trackId, false)
+                                    onInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
+                                    onSortRequested: col => backend.toggleTrackSort(col)
                                 }
                             }
                         }
@@ -856,6 +930,13 @@ ApplicationWindow {
                                             }
 
                                             Button {
+                                                text: qsTr("Set cover")
+                                                focusPolicy: Qt.NoFocus
+                                                Material.roundedScale: theme.radius
+                                                onClicked: backend.chooseAlbumCover(backend.selectedAlbumTitle, backend.selectedAlbumArtist)
+                                            }
+
+                                            Button {
                                                 id: playAlbumBtn
                                                 text: qsTr("Play album")
                                                 highlighted: true
@@ -883,6 +964,7 @@ ApplicationWindow {
                                             onFavoriteToggled: trackId => backend.toggleFavorite(trackId)
                                             onPlaylistPickerRequested: trackId => win.openPlaylistPicker(trackId)
                                             onEnqueueRequested: trackId => backend.enqueueTrack(trackId, false)
+                                            onInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
                                         }
                                     }
                                 }
@@ -1025,6 +1107,7 @@ ApplicationWindow {
                                             onFavoriteToggled: trackId => backend.toggleFavorite(trackId)
                                             onPlaylistPickerRequested: trackId => win.openPlaylistPicker(trackId)
                                             onEnqueueRequested: trackId => backend.enqueueTrack(trackId, false)
+                                            onInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
                                         }
                                     }
                                 }
@@ -1037,6 +1120,9 @@ ApplicationWindow {
                                 anchors.fill: parent
                                 anchors.margins: 20
                                 model: backend.favoritesModel
+                                sortEnabled: true
+                                sortBy: backend.trackSortBy
+                                sortAscending: backend.trackSortAscending
                                 currentTrackId: backend.currentTrackId
                                 isPlaying: backend.playing
                                 emptyText: qsTr("Mark songs with ♥ to collect your favorites here")
@@ -1044,10 +1130,12 @@ ApplicationWindow {
                                 onFavoriteToggled: trackId => backend.toggleFavorite(trackId)
                                 onPlaylistPickerRequested: trackId => win.openPlaylistPicker(trackId)
                                 onEnqueueRequested: trackId => backend.enqueueTrack(trackId, false)
+                                onInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
+                                onSortRequested: col => backend.toggleTrackSort(col)
                             }
                         }
 
-                        // Page 6: Playlists
+                        // Page 6: Playlists (with 2x2 cover collages, rename, M3U import/export)
                         Item {
                             RowLayout {
                                 anchors.fill: parent
@@ -1056,24 +1144,41 @@ ApplicationWindow {
 
                                 // Left playlist list
                                 ColumnLayout {
-                                    Layout.preferredWidth: 240
+                                    Layout.fillWidth: false
+                                    Layout.minimumWidth: 264
+                                    Layout.preferredWidth: 264
+                                    Layout.maximumWidth: 264
                                     Layout.fillHeight: true
                                     spacing: 10
 
-                                    Button {
-                                        id: newPlaylistBtn
+                                    RowLayout {
                                         Layout.fillWidth: true
-                                        text: qsTr("+ New playlist")
-                                        highlighted: true
-                                        focusPolicy: Qt.NoFocus
-                                        Material.roundedScale: theme.radius
-                                        onClicked: newPlaylistDialog.open()
-                                        contentItem: Label {
-                                            text: newPlaylistBtn.text
-                                            font: newPlaylistBtn.font
-                                            color: theme.accentForeground
-                                            horizontalAlignment: Text.AlignHCenter
-                                            verticalAlignment: Text.AlignVCenter
+                                        spacing: 6
+
+                                        Button {
+                                            id: newPlaylistBtn
+                                            Layout.fillWidth: true
+                                            text: qsTr("+ New playlist")
+                                            highlighted: true
+                                            focusPolicy: Qt.NoFocus
+                                            Material.roundedScale: theme.radius
+                                            onClicked: newPlaylistDialog.open()
+                                            contentItem: Label {
+                                                text: newPlaylistBtn.text
+                                                font: newPlaylistBtn.font
+                                                color: theme.accentForeground
+                                                horizontalAlignment: Text.AlignHCenter
+                                                verticalAlignment: Text.AlignVCenter
+                                            }
+                                        }
+
+                                        Button {
+                                            text: qsTr("Import")
+                                            focusPolicy: Qt.NoFocus
+                                            Material.roundedScale: theme.radius
+                                            ToolTip.visible: hovered
+                                            ToolTip.text: qsTr("Import M3U/M3U8 playlist")
+                                            onClicked: backend.chooseImportPlaylist()
                                         }
                                     }
 
@@ -1088,10 +1193,15 @@ ApplicationWindow {
                                             required property var playlistId
                                             required property string name
                                             required property int trackCount
+                                            required property string cover0
+                                            required property string cover1
+                                            required property string cover2
+                                            required property string cover3
                                             readonly property bool selected: playlistId === backend.selectedPlaylistId
+                                            readonly property var coverList: [cover0, cover1, cover2, cover3].filter(c => c !== "")
 
                                             width: ListView.view.width
-                                            height: 44
+                                            height: 52
                                             radius: Math.min(4, theme.radius)
                                             color: selected ? theme.colors.selection
                                                             : (plHover.hovered ? Qt.alpha(theme.colors.selection, 0.45) : "transparent")
@@ -1100,9 +1210,15 @@ ApplicationWindow {
 
                                             RowLayout {
                                                 anchors.fill: parent
-                                                anchors.leftMargin: 10
-                                                anchors.rightMargin: 6
-                                                spacing: 6
+                                                anchors.leftMargin: 8
+                                                anchors.rightMargin: 4
+                                                spacing: 8
+
+                                                PlaylistCollage {
+                                                    Layout.preferredWidth: 36
+                                                    Layout.preferredHeight: 36
+                                                    covers: plItem.coverList
+                                                }
 
                                                 Item {
                                                     Layout.fillWidth: true
@@ -1135,8 +1251,22 @@ ApplicationWindow {
                                                 }
 
                                                 ToolButton {
-                                                    Layout.preferredWidth: 28
-                                                    Layout.preferredHeight: 28
+                                                    Layout.preferredWidth: 26
+                                                    Layout.preferredHeight: 26
+                                                    text: "✎"
+                                                    focusPolicy: Qt.NoFocus
+                                                    ToolTip.visible: hovered
+                                                    ToolTip.text: qsTr("Rename playlist")
+                                                    onClicked: {
+                                                        win.renamePlaylistId = plItem.playlistId
+                                                        win.renamePlaylistInitial = plItem.name
+                                                        renamePlaylistDialog.open()
+                                                    }
+                                                }
+
+                                                ToolButton {
+                                                    Layout.preferredWidth: 26
+                                                    Layout.preferredHeight: 26
                                                     text: "×"
                                                     focusPolicy: Qt.NoFocus
                                                     ToolTip.visible: hovered
@@ -1152,18 +1282,42 @@ ApplicationWindow {
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
-                                    spacing: 10
+                                    spacing: 12
 
                                     RowLayout {
                                         Layout.fillWidth: true
                                         visible: backend.selectedPlaylistId > 0
+                                        spacing: 14
 
-                                        Label {
+                                        PlaylistCollage {
+                                            Layout.preferredWidth: 64
+                                            Layout.preferredHeight: 64
+                                            covers: backend.selectedPlaylistCovers
+                                        }
+
+                                        ColumnLayout {
                                             Layout.fillWidth: true
-                                            text: backend.selectedPlaylistName
-                                            font.pixelSize: 20
-                                            font.bold: true
-                                            elide: Text.ElideRight
+                                            spacing: 2
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: backend.selectedPlaylistName
+                                                font.pixelSize: 20
+                                                font.bold: true
+                                                elide: Text.ElideRight
+                                            }
+                                            Label {
+                                                text: qsTr("%Ln tracks", "", backend.playlistTracksModel.count)
+                                                font.pixelSize: 12
+                                                color: theme.colors.muted
+                                            }
+                                        }
+
+                                        Button {
+                                            text: qsTr("Export M3U8")
+                                            enabled: backend.playlistTracksModel.count > 0
+                                            focusPolicy: Qt.NoFocus
+                                            Material.roundedScale: theme.radius
+                                            onClicked: backend.chooseExportPlaylist(backend.selectedPlaylistId)
                                         }
 
                                         Button {
@@ -1658,25 +1812,55 @@ ApplicationWindow {
                                             Label {
                                                 Layout.fillWidth: true
                                                 wrapMode: Text.Wrap
-                                                text: qsTr("Embedded and local sidecar artwork stay offline. This manual action queries Apple's public iTunes Search API for missing album covers and caches matches locally.")
+                                                text: qsTr("Embedded and local sidecar artwork stay offline. This manual action queries MusicBrainz Cover Art Archive first, then falls back to Apple's iTunes Search API, caching matches locally.")
                                                 font.pixelSize: 12
                                                 color: theme.colors.muted
                                             }
-                                            Button {
-                                                id: fetchArtBtn
-                                                text: backend.fetchingArtwork ? qsTr("Fetching artwork…") : qsTr("Fetch missing artwork")
-                                                enabled: !backend.fetchingArtwork && backend.totalTrackCount > 0
-                                                highlighted: true
-                                                focusPolicy: Qt.NoFocus
-                                                Material.roundedScale: theme.radius
-                                                onClicked: backend.fetchMissingArtwork()
-                                                contentItem: Label {
-                                                    text: fetchArtBtn.text
-                                                    font: fetchArtBtn.font
-                                                    color: theme.accentForeground
-                                                    horizontalAlignment: Text.AlignHCenter
-                                                    verticalAlignment: Text.AlignVCenter
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 10
+
+                                                Button {
+                                                    id: fetchArtBtn
+                                                    text: backend.fetchingArtwork
+                                                          ? qsTr("Fetching %1 / %2…").arg(backend.artworkProgressCurrent).arg(backend.artworkProgressTotal)
+                                                          : qsTr("Fetch missing artwork")
+                                                    enabled: !backend.fetchingArtwork && backend.totalTrackCount > 0
+                                                    highlighted: true
+                                                    focusPolicy: Qt.NoFocus
+                                                    Material.roundedScale: theme.radius
+                                                    onClicked: backend.fetchMissingArtwork()
+                                                    contentItem: Label {
+                                                        text: fetchArtBtn.text
+                                                        font: fetchArtBtn.font
+                                                        color: theme.accentForeground
+                                                        horizontalAlignment: Text.AlignHCenter
+                                                        verticalAlignment: Text.AlignVCenter
+                                                    }
                                                 }
+
+                                                Button {
+                                                    visible: backend.fetchingArtwork
+                                                    text: qsTr("Cancel")
+                                                    focusPolicy: Qt.NoFocus
+                                                    Material.roundedScale: theme.radius
+                                                    onClicked: backend.cancelArtworkFetch()
+                                                }
+
+                                                Button {
+                                                    text: qsTr("Clean artwork cache")
+                                                    enabled: !backend.fetchingArtwork
+                                                    focusPolicy: Qt.NoFocus
+                                                    Material.roundedScale: theme.radius
+                                                    onClicked: backend.pruneArtworkCache()
+                                                }
+                                            }
+                                            ProgressBar {
+                                                visible: backend.fetchingArtwork && backend.artworkProgressTotal > 0
+                                                Layout.fillWidth: true
+                                                from: 0
+                                                to: Math.max(1, backend.artworkProgressTotal)
+                                                value: backend.artworkProgressCurrent
                                             }
                                         }
                                     }
@@ -2297,6 +2481,49 @@ ApplicationWindow {
         }
     }
 
+    // Rename playlist dialog
+    Dialog {
+        id: renamePlaylistDialog
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        title: qsTr("Rename playlist")
+        Material.roundedScale: theme.radius
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.radius
+        }
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: {
+            renameField.text = win.renamePlaylistInitial
+            renameField.forceActiveFocus()
+            renameField.selectAll()
+        }
+        onAccepted: {
+            if (renameField.text.trim() !== "")
+                backend.renamePlaylist(win.renamePlaylistId, renameField.text)
+        }
+
+        Item {
+            implicitWidth: 300
+            implicitHeight: renameField.implicitHeight
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            TextField {
+                id: renameField
+                anchors.fill: parent
+                placeholderText: qsTr("Playlist name")
+                onAccepted: renamePlaylistDialog.accept()
+            }
+        }
+    }
+
+    // Track info & opt-in Tag Editor dialog (shortcut: I)
+    TrackInfoDialog {
+        id: trackInfoDialog
+    }
+
     // Quick Equalizer popup (shortcut: E)
     Popup {
         id: eqPopup
@@ -2360,6 +2587,7 @@ ApplicationWindow {
                     { keys: "1 – 7", action: qsTr("Switch library views") },
                     { keys: "U", action: qsTr("Show or hide the queue") },
                     { keys: "E", action: qsTr("Show or hide the equalizer") },
+                    { keys: "I", action: qsTr("Inspect or edit current track tags") },
                     { keys: "F", action: qsTr("Toggle fullscreen visualizer") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Q", action: qsTr("Quit") }

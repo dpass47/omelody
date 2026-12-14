@@ -228,6 +228,35 @@ ArtworkResult ArtworkCache::storeSidecar(const QString &directoryPath) {
     return {};
 }
 
+ArtworkResult ArtworkCache::storeLocalFile(const QString &filePath) {
+    const QFileInfo info(filePath);
+    if (!info.exists() || !info.isFile() || info.size() <= 0 || info.size() > kMaxArtworkBytes)
+        return {};
+    QFile f(filePath);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    const QString ext = info.suffix().toLower();
+    return storeBytes(f.readAll(), ext == QStringLiteral("jpeg") ? QStringLiteral("jpg") : ext);
+}
+
+int ArtworkCache::pruneUnused(const QSet<QString> &referencedPaths) {
+    QMutexLocker lock(&m_mutex);
+    QDir dir(m_directory);
+    if (!dir.exists())
+        return 0;
+    int removed = 0;
+    for (const QFileInfo &info : dir.entryInfoList(QDir::Files)) {
+        const QString fullPath = info.absoluteFilePath();
+        if (!referencedPaths.contains(fullPath)) {
+            if (QFile::remove(fullPath)) {
+                m_accentCache.remove(info.completeBaseName());
+                ++removed;
+            }
+        }
+    }
+    return removed;
+}
+
 bool LibraryScanner::isSupportedExtension(const QString &filePath) {
     static const QSet<QString> kSupported = {
         QStringLiteral("aac"),  QStringLiteral("aiff"), QStringLiteral("alac"), QStringLiteral("ape"),
@@ -303,6 +332,8 @@ ScanOutcome LibraryScanner::scanFolder(const QString &rootPath, ArtworkCache &ar
             track.title = cleanTagString(tag->title());
             track.artist = cleanTagString(tag->artist());
             track.album = cleanTagString(tag->album());
+            track.genre = cleanTagString(tag->genre());
+            track.year = static_cast<int>(tag->year());
             track.trackNumber = static_cast<int>(tag->track());
         }
         if (track.title.isEmpty())
@@ -316,8 +347,12 @@ ScanOutcome LibraryScanner::scanFolder(const QString &rootPath, ArtworkCache &ar
             track.trackNumber = parseLeadingNumber(firstProperty(props, "TRACKNUMBER"));
         track.discNumber = parseLeadingNumber(firstProperty(props, "DISCNUMBER"));
 
-        if (TagLib::AudioProperties *audioProps = ref.audioProperties())
+        if (TagLib::AudioProperties *audioProps = ref.audioProperties()) {
             track.durationSeconds = audioProps->lengthInSeconds();
+            track.bitrate = audioProps->bitrate();
+            track.sampleRate = audioProps->sampleRate();
+        }
+        track.codec = info.suffix().toUpper();
 
         // Extract embedded front cover first; otherwise check per-directory sidecar once.
         QString extHint;
@@ -350,4 +385,52 @@ ScanOutcome LibraryScanner::scanFolder(const QString &rootPath, ArtworkCache &ar
     outcome.report.skipped = qMax(0, outcome.report.discovered - outcome.report.indexed);
     outcome.ok = true;
     return outcome;
+}
+
+bool LibraryScanner::writeTrackTags(const QString &filePath, Track &track, QString *error) {
+    const QFileInfo info(filePath);
+    if (!info.exists() || !info.isFile()) {
+        if (error)
+            *error = QStringLiteral("Audio file does not exist: %1").arg(filePath);
+        return false;
+    }
+
+    const QByteArray localPath = QFile::encodeName(filePath);
+    TagLib::FileRef ref(localPath.constData(), false);
+    if (ref.isNull() || !ref.tag()) {
+        if (error)
+            *error = QStringLiteral("Could not open audio file for tag editing.");
+        return false;
+    }
+
+    TagLib::Tag *tag = ref.tag();
+    tag->setTitle(TagLib::String(track.title.toUtf8().constData(), TagLib::String::UTF8));
+    tag->setArtist(TagLib::String(track.artist.toUtf8().constData(), TagLib::String::UTF8));
+    tag->setAlbum(TagLib::String(track.album.toUtf8().constData(), TagLib::String::UTF8));
+    tag->setGenre(TagLib::String(track.genre.toUtf8().constData(), TagLib::String::UTF8));
+    tag->setYear(static_cast<unsigned int>(qMax(0, track.year)));
+    tag->setTrack(static_cast<unsigned int>(qMax(0, track.trackNumber)));
+
+    TagLib::PropertyMap props = ref.properties();
+    if (track.albumArtist.isEmpty())
+        props.erase("ALBUMARTIST");
+    else
+        props.replace("ALBUMARTIST", TagLib::String(track.albumArtist.toUtf8().constData(), TagLib::String::UTF8));
+
+    if (track.discNumber <= 0)
+        props.erase("DISCNUMBER");
+    else
+        props.replace("DISCNUMBER", TagLib::String(QString::number(track.discNumber).toUtf8().constData(), TagLib::String::UTF8));
+    ref.setProperties(props);
+
+    if (!ref.save()) {
+        if (error)
+            *error = QStringLiteral("Could not write tags to file. Check file permissions.");
+        return false;
+    }
+
+    const QFileInfo updatedInfo(filePath);
+    track.fileSize = updatedInfo.size();
+    track.modifiedAt = updatedInfo.lastModified().toMSecsSinceEpoch();
+    return true;
 }

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 
+#include "playlistio.h"
 #include "portalfilepicker.h"
 
 namespace {
@@ -98,6 +99,18 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
 
     // Portal picker
     connect(m_picker, &FilePicker::directoryChosen, this, &Backend::scanFolder);
+    connect(m_picker, &FilePicker::fileChosen, this, [this](const QString &purpose, const QString &path) {
+        if (purpose == QStringLiteral("import_m3u")) {
+            importPlaylistFile(path);
+        } else if (purpose == QStringLiteral("export_m3u")) {
+            exportPlaylistFile(m_pendingExportPlaylistId, path);
+            m_pendingExportPlaylistId = 0;
+        } else if (purpose == QStringLiteral("album_cover")) {
+            setAlbumCoverFile(m_pendingCoverAlbumTitle, m_pendingCoverAlbumArtist, path);
+            m_pendingCoverAlbumTitle.clear();
+            m_pendingCoverAlbumArtist.clear();
+        }
+    });
     connect(m_picker, &FilePicker::failed, this, &Backend::setError);
 
     // Search debounce
@@ -146,19 +159,23 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
             startScanJob(src.path, src.id, false);
     });
 
-    // Manual remote artwork lookup completion
-    connect(&m_artworkFetcher, &ArtworkFetcher::finished, this, [this](const ArtworkFetchReport &report) {
-        emit busyChanged();
-        reloadLibrary();
-        if (report.downloaded > 0)
-            setStatus(tr("Fetched %Ln album covers", "", report.downloaded));
-        else if (report.considered == 0)
-            setStatus(tr("All albums already have artwork"));
-        else
-            setStatus(tr("No matching covers were found"));
-        if (report.failed > 0)
-            setError(tr("%Ln artwork lookups failed", "", report.failed));
-    });
+    // Manual remote artwork lookup progress & completion
+    connect(&m_artworkFetcher, &ArtworkFetcher::progressChanged, this, &Backend::artworkProgressChanged);
+    connect(&m_artworkFetcher, &ArtworkFetcher::finished, this,
+            [this](const ArtworkFetchReport &report, bool wasCanceled) {
+                emit busyChanged();
+                reloadLibrary();
+                if (wasCanceled)
+                    setStatus(tr("Artwork fetch canceled"));
+                else if (report.downloaded > 0)
+                    setStatus(tr("Fetched %Ln album covers", "", report.downloaded));
+                else if (report.considered == 0)
+                    setStatus(tr("All albums already have artwork"));
+                else
+                    setStatus(tr("No matching covers were found"));
+                if (report.failed > 0 && !wasCanceled)
+                    setError(tr("%Ln artwork lookups failed", "", report.failed));
+            });
 
     // Restore persisted queue and settings (always starts stopped, preserving resume position).
     const StoredQueue stored = m_database.loadQueue();
@@ -302,8 +319,11 @@ void Backend::reloadLibrary() {
     m_searchTracksModel.setFavoriteIds(m_favoriteIds);
     m_favoritesModel.setFavoriteIds(m_favoriteIds);
 
-    m_tracksModel.setTracks(m_database.allTracks());
-    m_favoritesModel.setTracks(m_database.favoriteTracks());
+    const QVector<Track> full = m_database.allTracks(m_trackSortBy, m_trackSortAscending);
+    m_totalTrackCount = static_cast<int>(full.size());
+    reloadTracksModel();
+
+    m_favoritesModel.setTracks(m_database.favoriteTracks(m_trackSortBy, m_trackSortAscending));
     m_albumsModel.setAlbums(m_database.albums());
     m_artistsModel.setArtists(m_database.artists());
 
@@ -333,15 +353,31 @@ void Backend::reloadLibrary() {
     emit libraryChanged();
 }
 
+void Backend::reloadTracksModel() {
+    if (m_smartFilter == QStringLiteral("recent"))
+        m_tracksModel.setTracks(m_database.recentlyPlayedTracks(100));
+    else if (m_smartFilter == QStringLiteral("most_played"))
+        m_tracksModel.setTracks(m_database.mostPlayedTracks(100));
+    else if (m_smartFilter == QStringLiteral("added"))
+        m_tracksModel.setTracks(m_database.recentlyAddedTracks(100));
+    else if (m_smartFilter == QStringLiteral("duplicates"))
+        m_tracksModel.setTracks(m_database.duplicateTracks());
+    else
+        m_tracksModel.setTracks(m_database.allTracks(m_trackSortBy, m_trackSortAscending));
+}
+
 void Backend::reloadPlaylistsOnly() {
     const QVector<Playlist> list = m_database.playlists();
     m_playlistsModel.setPlaylists(list);
     if (m_selectedPlaylistId > 0) {
         bool stillExists = false;
+        m_selectedPlaylistCovers.clear();
         for (const Playlist &p : list) {
             if (p.id == m_selectedPlaylistId) {
                 stillExists = true;
                 m_selectedPlaylistName = p.name;
+                for (const QString &cp : p.coverPaths)
+                    m_selectedPlaylistCovers << QUrl::fromLocalFile(cp).toString();
                 break;
             }
         }
@@ -350,6 +386,7 @@ void Backend::reloadPlaylistsOnly() {
         } else {
             m_selectedPlaylistId = 0;
             m_selectedPlaylistName.clear();
+            m_selectedPlaylistCovers.clear();
             m_playlistTracksModel.setTracks({});
         }
         emit playlistSelectionChanged();
@@ -436,6 +473,150 @@ void Backend::fetchMissingArtwork() {
     clearError();
     m_artworkFetcher.start();
     emit busyChanged();
+}
+
+void Backend::cancelArtworkFetch() {
+    m_artworkFetcher.cancel();
+}
+
+void Backend::chooseAlbumCover(const QString &title, const QString &artist) {
+    m_pendingCoverAlbumTitle = title;
+    m_pendingCoverAlbumArtist = artist;
+    m_picker->chooseOpenFile(QStringLiteral("album_cover"), tr("Choose album cover image"));
+}
+
+void Backend::setAlbumCoverFile(const QString &title, const QString &artist, const QString &imagePath) {
+    if (title.isEmpty() || imagePath.isEmpty())
+        return;
+    const ArtworkResult art = m_artworkCache.storeLocalFile(imagePath);
+    if (art.path.isEmpty()) {
+        setError(tr("Could not read that cover image file."));
+        return;
+    }
+    QString err;
+    if (!m_database.setAlbumArtwork(title, artist, art.path, art.accent, &err)) {
+        setError(err);
+        return;
+    }
+    clearError();
+    reloadLibrary();
+    setStatus(tr("Updated album cover"));
+}
+
+void Backend::pruneArtworkCache() {
+    const QSet<QString> refs = m_database.referencedArtworkPaths();
+    const int removed = m_artworkCache.pruneUnused(refs);
+    if (removed > 0)
+        setStatus(tr("Removed %Ln unused cached artwork files", "", removed));
+    else
+        setStatus(tr("Artwork cache is already clean"));
+}
+
+void Backend::setTrackSort(const QString &sortBy, bool ascending) {
+    if (m_trackSortBy == sortBy && m_trackSortAscending == ascending)
+        return;
+    m_trackSortBy = sortBy;
+    m_trackSortAscending = ascending;
+    reloadTracksModel();
+    m_favoritesModel.setTracks(m_database.favoriteTracks(m_trackSortBy, m_trackSortAscending));
+    emit libraryChanged();
+}
+
+void Backend::toggleTrackSort(const QString &sortBy) {
+    if (m_trackSortBy == sortBy)
+        setTrackSort(sortBy, !m_trackSortAscending);
+    else
+        setTrackSort(sortBy, sortBy != QStringLiteral("plays") && sortBy != QStringLiteral("added"));
+}
+
+void Backend::setSmartFilter(const QString &filter) {
+    if (m_smartFilter == filter)
+        return;
+    m_smartFilter = filter;
+    reloadTracksModel();
+    emit libraryChanged();
+}
+
+void Backend::inspectTrack(qint64 trackId) {
+    bool found = false;
+    const Track t = m_database.trackById(trackId, &found);
+    if (!found)
+        return;
+    QVariantMap m;
+    m.insert(QStringLiteral("id"), t.id);
+    m.insert(QStringLiteral("path"), t.path);
+    m.insert(QStringLiteral("title"), t.title);
+    m.insert(QStringLiteral("artist"), t.artist);
+    m.insert(QStringLiteral("albumArtist"), t.albumArtist);
+    m.insert(QStringLiteral("album"), t.album);
+    m.insert(QStringLiteral("genre"), t.genre);
+    m.insert(QStringLiteral("year"), t.year);
+    m.insert(QStringLiteral("trackNumber"), t.trackNumber);
+    m.insert(QStringLiteral("discNumber"), t.discNumber);
+    m.insert(QStringLiteral("durationSeconds"), t.durationSeconds);
+    m.insert(QStringLiteral("bitrate"), t.bitrate);
+    m.insert(QStringLiteral("sampleRate"), t.sampleRate);
+    m.insert(QStringLiteral("codec"), t.codec);
+    m.insert(QStringLiteral("playCount"), t.playCount);
+    m.insert(QStringLiteral("artworkUrl"),
+             t.artworkPath.isEmpty() ? QString() : QUrl::fromLocalFile(t.artworkPath).toString());
+    m.insert(QStringLiteral("artworkAccent"), t.artworkAccent);
+    m_inspectedTrack = std::move(m);
+    emit inspectedTrackChanged();
+}
+
+bool Backend::saveTrackTags(qint64 trackId, const QString &title, const QString &artist,
+                            const QString &albumArtist, const QString &album, const QString &genre,
+                            int year, int trackNumber, int discNumber) {
+    bool found = false;
+    Track t = m_database.trackById(trackId, &found);
+    if (!found) {
+        setError(tr("That track is no longer in your library."));
+        return false;
+    }
+    const QString cleanTitle = title.trimmed();
+    if (cleanTitle.isEmpty()) {
+        setError(tr("Track title cannot be empty."));
+        return false;
+    }
+    t.title = cleanTitle;
+    t.artist = artist.trimmed();
+    t.albumArtist = albumArtist.trimmed();
+    t.album = album.trimmed();
+    t.genre = genre.trimmed();
+    t.year = qMax(0, year);
+    t.trackNumber = qMax(0, trackNumber);
+    t.discNumber = qMax(0, discNumber);
+
+    QString err;
+    if (!LibraryScanner::writeTrackTags(t.path, t, &err)) {
+        setError(err);
+        return false;
+    }
+    if (!m_database.updateTrackMetadata(trackId, t, &err)) {
+        setError(err);
+        return false;
+    }
+
+    // Update queue entry metadata in memory if this track is queued.
+    bool updatedCurrent = false;
+    for (int i = 0; i < m_queue.size(); ++i) {
+        if (m_queue[i].track.id == trackId) {
+            m_queue[i].track = t;
+            if (i == m_currentIndex)
+                updatedCurrent = true;
+        }
+    }
+    m_queueModel.setItems(m_queue);
+    reloadLibrary();
+    inspectTrack(trackId);
+    if (updatedCurrent) {
+        emit playbackChanged();
+        pushMprisMetadata();
+    }
+    clearError();
+    setStatus(tr("Saved tags to audio file"));
+    return true;
 }
 
 void Backend::dismissMessages() {
@@ -1205,9 +1386,12 @@ void Backend::toggleFavorite(qint64 trackId) {
 void Backend::selectPlaylist(qint64 playlistId) {
     m_selectedPlaylistId = playlistId;
     m_selectedPlaylistName.clear();
+    m_selectedPlaylistCovers.clear();
     for (const Playlist &p : m_playlistsModel.playlists()) {
         if (p.id == playlistId) {
             m_selectedPlaylistName = p.name;
+            for (const QString &cp : p.coverPaths)
+                m_selectedPlaylistCovers << QUrl::fromLocalFile(cp).toString();
             break;
         }
     }
@@ -1278,6 +1462,53 @@ void Backend::movePlaylistTrack(qint64 playlistId, qint64 trackId, int toIndex) 
     }
     if (m_selectedPlaylistId == playlistId)
         m_playlistTracksModel.setTracks(m_database.playlistTracks(playlistId));
+}
+
+void Backend::chooseImportPlaylist() {
+    clearError();
+    m_picker->chooseOpenFile(QStringLiteral("import_m3u"), tr("Import M3U playlist"));
+}
+
+void Backend::importPlaylistFile(const QString &filePath) {
+    if (filePath.trimmed().isEmpty())
+        return;
+    const M3uImportReport report = PlaylistIO::importM3u8(filePath, m_database);
+    if (!report.ok) {
+        setError(report.error);
+        return;
+    }
+    clearError();
+    reloadPlaylistsOnly();
+    selectPlaylist(report.playlistId);
+    setStatus(tr("Imported %Ln tracks into playlist", "", report.imported));
+    if (report.missing > 0)
+        setError(tr("%Ln playlist entries were not found in your library", "", report.missing));
+}
+
+void Backend::chooseExportPlaylist(qint64 playlistId) {
+    if (playlistId <= 0)
+        return;
+    clearError();
+    m_pendingExportPlaylistId = playlistId;
+    QString base = m_selectedPlaylistName;
+    if (base.isEmpty())
+        base = QStringLiteral("playlist");
+    base.replace('/', '_');
+    m_picker->chooseSaveFile(QStringLiteral("export_m3u"), tr("Export M3U8 playlist"),
+                             base + QStringLiteral(".m3u8"));
+}
+
+void Backend::exportPlaylistFile(qint64 playlistId, const QString &filePath) {
+    if (playlistId <= 0 || filePath.trimmed().isEmpty())
+        return;
+    const QVector<Track> tracks = m_database.playlistTracks(playlistId);
+    QString err;
+    if (!PlaylistIO::exportM3u8(filePath, tracks, &err)) {
+        setError(err);
+        return;
+    }
+    clearError();
+    setStatus(tr("Exported playlist to %1").arg(QFileInfo(filePath).fileName()));
 }
 
 void Backend::persistSettings() {

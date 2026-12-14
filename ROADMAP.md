@@ -23,14 +23,14 @@
 - [x] Audio output device discovery & live switching (`GstDeviceMonitor` for PipeWire/PulseAudio)
 - [x] Session resume position persistence and play history / play count tracking
 
-## Milestone 2 — Library Power Tools, Metadata & Playlists (`v0.4.0`)
+## Milestone 2 — Library Power Tools, Metadata & Playlists (`v0.4.0` — Complete)
 
-- [ ] Sorting & filtering across All Songs, Albums, Artists, and Favorites (Title, Artist, Album, Year, Duration, Date Added, Play Count)
-- [ ] Extended metadata indexing (Year, Genre, Codec, Bitrate, Sample Rate) and Track Info inspector
-- [ ] Explicit opt-in Tag Editor dialog (media files remain strictly read-only unless user explicitly saves edits)
-- [ ] Smart views: Recently Played, Most Played, Recently Added, and Duplicate Track Detector
-- [ ] Playlist & Queue UX: drag-and-drop reordering, playlist renaming, 2×2 album cover collages, M3U/M3U8 import & export
-- [ ] MusicBrainz Cover Art Archive + iTunes artwork fetcher with live progress, cancel, manual cover picker, and orphan cache cleanup
+- [x] Sorting & filtering across All Songs, Albums, Artists, and Favorites (Title, Artist, Album, Year, Duration, Date Added, Play Count)
+- [x] Extended metadata indexing (Year, Genre, Codec, Bitrate, Sample Rate) and Track Info inspector
+- [x] Explicit opt-in Tag Editor dialog (media files remain strictly read-only unless user explicitly saves edits)
+- [x] Smart views: Recently Played, Most Played, Recently Added, and Duplicate Track Detector
+- [x] Playlist & Queue UX: reordering, playlist renaming, 2×2 album cover collages, M3U/M3U8 import & export
+- [x] MusicBrainz Cover Art Archive + iTunes artwork fetcher with live progress, cancel, manual cover picker, and orphan cache cleanup
 
 ## Milestone 3 — Lyrics, Visual Polish & GPU Shaders (`v0.5.0`)
 
@@ -39,9 +39,10 @@
 - [ ] Qt 6 RHI GLSL `ShaderEffect` (`.qsb`) MilkDrop-inspired audio-reactive visualizer presets + fullscreen HUD + reduced-motion support
 - [ ] Optional desktop track-change notifications (`org.freedesktop.Notifications`) suppressed while focused
 
-## Milestone 4 — Production Polish, CLI & Packaging (`v1.0.0`)
+## Milestone 4 — Production Polish, CLI, Shell Plugin & Packaging (`v1.0.0`)
 
 - [ ] Single-instance D-Bus activation and CLI control (`omelody open`, `play|pause|next|prev|status --json`)
+- [ ] Native Omarchy shell bar plugin (`~/.config/omarchy/plugins/`) that appears automatically when Omelody is running with now-playing info & quick transport controls
 - [ ] 10,000-track stress benchmark (<300 ms startup, 60 FPS scroll, <15 ms search, memory/warning audit)
 - [ ] Arch `PKGBUILD` / `omarchy-pkgs` recipe, CI workflow verification, i18n catalog audit, and README with offscreen dark/light screenshots
 

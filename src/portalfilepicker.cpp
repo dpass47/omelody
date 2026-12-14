@@ -2,7 +2,6 @@
 
 #include <QCoreApplication>
 #include <QDBusConnection>
-#include <QDBusInterface>
 #include <QDBusMessage>
 #include <QDBusObjectPath>
 #include <QDBusPendingCallWatcher>
@@ -26,6 +25,31 @@ void PortalFilePicker::disconnectActiveRequest() {
 }
 
 void PortalFilePicker::chooseDirectory(const QString &title) {
+    QVariantMap options;
+    options.insert(QStringLiteral("directory"), true);
+    options.insert(QStringLiteral("modal"), true);
+    options.insert(QStringLiteral("multiple"), false);
+    startPortalCall(QStringLiteral("OpenFile"), title, options, QString());
+}
+
+void PortalFilePicker::chooseOpenFile(const QString &purpose, const QString &title) {
+    QVariantMap options;
+    options.insert(QStringLiteral("directory"), false);
+    options.insert(QStringLiteral("modal"), true);
+    options.insert(QStringLiteral("multiple"), false);
+    startPortalCall(QStringLiteral("OpenFile"), title, options, purpose);
+}
+
+void PortalFilePicker::chooseSaveFile(const QString &purpose, const QString &title, const QString &suggestedName) {
+    QVariantMap options;
+    options.insert(QStringLiteral("modal"), true);
+    if (!suggestedName.isEmpty())
+        options.insert(QStringLiteral("current_name"), suggestedName);
+    startPortalCall(QStringLiteral("SaveFile"), title, options, purpose);
+}
+
+void PortalFilePicker::startPortalCall(const QString &method, const QString &title, QVariantMap options,
+                                       const QString &purpose) {
     disconnectActiveRequest();
 
     QDBusConnection bus = QDBusConnection::sessionBus();
@@ -42,21 +66,17 @@ void PortalFilePicker::chooseDirectory(const QString &title) {
     const QString expectedPath =
         QStringLiteral("/org/freedesktop/portal/desktop/request/%1/%2").arg(senderName, token);
 
+    m_activePurpose = purpose;
     m_activeRequestPath = expectedPath;
     bus.connect(QStringLiteral("org.freedesktop.portal.Desktop"), expectedPath,
                 QStringLiteral("org.freedesktop.portal.Request"), QStringLiteral("Response"), this,
                 SLOT(onPortalResponse(uint, QVariantMap)));
 
-    QVariantMap options;
     options.insert(QStringLiteral("handle_token"), token);
-    options.insert(QStringLiteral("directory"), true);
-    options.insert(QStringLiteral("modal"), true);
-    options.insert(QStringLiteral("multiple"), false);
 
     QDBusMessage call = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.portal.Desktop"),
                                                        QStringLiteral("/org/freedesktop/portal/desktop"),
-                                                       QStringLiteral("org.freedesktop.portal.FileChooser"),
-                                                       QStringLiteral("OpenFile"));
+                                                       QStringLiteral("org.freedesktop.portal.FileChooser"), method);
     call << QString() << title << options;
 
     QDBusPendingCall pending = bus.asyncCall(call);
@@ -82,7 +102,10 @@ void PortalFilePicker::chooseDirectory(const QString &title) {
 }
 
 void PortalFilePicker::onPortalResponse(uint response, const QVariantMap &results) {
+    const QString purpose = m_activePurpose;
+    m_activePurpose.clear();
     disconnectActiveRequest();
+
     if (response != 0) {
         emit canceled();
         return;
@@ -97,5 +120,8 @@ void PortalFilePicker::onPortalResponse(uint response, const QVariantMap &result
         emit failed(tr("Selected folder could not be resolved to a local path."));
         return;
     }
-    emit directoryChosen(local);
+    if (purpose.isEmpty())
+        emit directoryChosen(local);
+    else
+        emit fileChosen(purpose, local);
 }

@@ -30,9 +30,10 @@ public:
     bool removeSource(qint64 sourceId, QString *error = nullptr);
     QStringList readLegacySourcePaths(const QString &legacyDbPath) const;
 
-    // Library reads
-    QVector<Track> allTracks() const;
+    // Library reads & smart views
+    QVector<Track> allTracks(const QString &sortBy = QStringLiteral("title"), bool ascending = true) const;
     Track trackById(qint64 id, bool *found = nullptr) const;
+    Track trackByPath(const QString &canonicalPath, bool *found = nullptr) const;
     QVector<Album> albums() const;
     QVector<Album> albumsMissingArtwork() const;
     QVector<Album> artistAlbums(const QString &artist) const;
@@ -42,10 +43,12 @@ public:
     SearchResults search(const QString &query) const;
     bool setAlbumArtwork(const QString &title, const QString &artist, const QString &artworkPath,
                          const QString &artworkAccent, QString *error = nullptr);
+    bool updateTrackMetadata(qint64 trackId, const Track &updated, QString *error = nullptr);
+    QSet<QString> referencedArtworkPaths() const;
 
     // Favorites
     QSet<qint64> favoriteTrackIds() const;
-    QVector<Track> favoriteTracks() const;
+    QVector<Track> favoriteTracks(const QString &sortBy = QStringLiteral("added"), bool ascending = false) const;
     bool toggleFavorite(qint64 trackId, bool *isNowFavorite = nullptr, QString *error = nullptr);
 
     // Playlists
@@ -54,13 +57,17 @@ public:
     bool renamePlaylist(qint64 playlistId, const QString &name, QString *error = nullptr);
     bool deletePlaylist(qint64 playlistId, QString *error = nullptr);
     QVector<Track> playlistTracks(qint64 playlistId) const;
+    QStringList playlistCoverPaths(qint64 playlistId) const;
     bool addToPlaylist(qint64 playlistId, qint64 trackId, QString *error = nullptr);
     bool removeFromPlaylist(qint64 playlistId, qint64 trackId, QString *error = nullptr);
     bool movePlaylistTrack(qint64 playlistId, qint64 trackId, int toIndex, QString *error = nullptr);
 
-    // Play history & counts
+    // Play history & smart collections
     bool recordPlay(qint64 trackId, QString *error = nullptr);
-    QVector<Track> recentlyPlayedTracks(int limit = 50) const;
+    QVector<Track> recentlyPlayedTracks(int limit = 100) const;
+    QVector<Track> mostPlayedTracks(int limit = 100) const;
+    QVector<Track> recentlyAddedTracks(int limit = 100) const;
+    QVector<Track> duplicateTracks() const;
 
     // Queue & playback settings (stable queue_items IDs)
     StoredQueue loadQueue() const;

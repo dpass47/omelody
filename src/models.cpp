@@ -43,6 +43,18 @@ QVariant TrackListModel::data(const QModelIndex &index, int role) const {
         return m_favorites.contains(track.id);
     case PathRole:
         return track.path;
+    case PlayCountRole:
+        return track.playCount;
+    case YearRole:
+        return track.year;
+    case GenreRole:
+        return track.genre;
+    case BitrateRole:
+        return track.bitrate;
+    case SampleRateRole:
+        return track.sampleRate;
+    case CodecRole:
+        return track.codec;
     default:
         return {};
     }
@@ -61,6 +73,12 @@ QHash<int, QByteArray> TrackListModel::roleNames() const {
         {ArtworkAccentRole, "artworkAccent"},
         {FavoriteRole, "favorite"},
         {PathRole, "path"},
+        {PlayCountRole, "playCount"},
+        {YearRole, "year"},
+        {GenreRole, "genre"},
+        {BitrateRole, "bitrate"},
+        {SampleRateRole, "sampleRate"},
+        {CodecRole, "codec"},
     };
 }
 
@@ -246,6 +264,14 @@ QVariant PlaylistListModel::data(const QModelIndex &index, int role) const {
         return playlist.name;
     case TrackCountRole:
         return playlist.trackCount;
+    case Cover0Role:
+        return playlist.coverPaths.size() > 0 ? fileUrl(playlist.coverPaths[0]) : QString();
+    case Cover1Role:
+        return playlist.coverPaths.size() > 1 ? fileUrl(playlist.coverPaths[1]) : QString();
+    case Cover2Role:
+        return playlist.coverPaths.size() > 2 ? fileUrl(playlist.coverPaths[2]) : QString();
+    case Cover3Role:
+        return playlist.coverPaths.size() > 3 ? fileUrl(playlist.coverPaths[3]) : QString();
     default:
         return {};
     }
@@ -256,6 +282,10 @@ QHash<int, QByteArray> PlaylistListModel::roleNames() const {
         {PlaylistIdRole, "playlistId"},
         {NameRole, "name"},
         {TrackCountRole, "trackCount"},
+        {Cover0Role, "cover0"},
+        {Cover1Role, "cover1"},
+        {Cover2Role, "cover2"},
+        {Cover3Role, "cover3"},
     };
 }
 
