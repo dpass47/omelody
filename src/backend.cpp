@@ -1558,6 +1558,82 @@ void Backend::setAutoFetchMissingOnLaunch(bool enabled) {
     emit audioSettingsChanged();
 }
 
+void Backend::setVisualizerPalette(const QString &palette) {
+    static const QSet<QString> kAllowed = {
+        QStringLiteral("auto"),   QStringLiteral("theme"), QStringLiteral("neon"),
+        QStringLiteral("sunset"), QStringLiteral("aurora"), QStringLiteral("fire"),
+        QStringLiteral("ocean"),  QStringLiteral("rainbow"), QStringLiteral("custom"),
+    };
+    const QString clean = kAllowed.contains(palette) ? palette : QStringLiteral("auto");
+    if (m_settings.visualizerPalette == clean)
+        return;
+    m_settings.visualizerPalette = clean;
+    persistSettings();
+    emit audioSettingsChanged();
+}
+
+void Backend::setVisualizerCustomColor(const QString &hexColor) {
+    const QString trimmed = hexColor.trimmed();
+    static const QRegularExpression hexRe(QStringLiteral(R"(^#[0-9a-fA-F]{6}$)"));
+    if (!hexRe.match(trimmed).hasMatch())
+        return;
+    const QString clean = trimmed.toLower();
+    if (m_settings.visualizerCustomColor == clean && m_settings.visualizerPalette == QStringLiteral("custom"))
+        return;
+    m_settings.visualizerCustomColor = clean;
+    m_settings.visualizerPalette = QStringLiteral("custom");
+    persistSettings();
+    emit audioSettingsChanged();
+}
+
+void Backend::setVisualizerSensitivity(double sensitivity) {
+    const double clamped = qBound(0.4, sensitivity, 2.2);
+    if (qFuzzyCompare(m_settings.visualizerSensitivity, clamped))
+        return;
+    m_settings.visualizerSensitivity = clamped;
+    persistSettings();
+    emit audioSettingsChanged();
+}
+
+void Backend::setVisualizerBarStyle(const QString &style) {
+    static const QSet<QString> kAllowed = {
+        QStringLiteral("bars"),
+        QStringLiteral("mirror"),
+        QStringLiteral("led"),
+        QStringLiteral("glow"),
+    };
+    const QString clean = kAllowed.contains(style) ? style : QStringLiteral("bars");
+    if (m_settings.visualizerBarStyle == clean)
+        return;
+    m_settings.visualizerBarStyle = clean;
+    persistSettings();
+    emit audioSettingsChanged();
+}
+
+void Backend::setVisualizerPeakCaps(bool enabled) {
+    if (m_settings.visualizerPeakCaps == enabled)
+        return;
+    m_settings.visualizerPeakCaps = enabled;
+    persistSettings();
+    emit audioSettingsChanged();
+}
+
+void Backend::setVisualizerShowGrid(bool enabled) {
+    if (m_settings.visualizerShowGrid == enabled)
+        return;
+    m_settings.visualizerShowGrid = enabled;
+    persistSettings();
+    emit audioSettingsChanged();
+}
+
+void Backend::setVisualizerBloomSpin(bool enabled) {
+    if (m_settings.visualizerBloomSpin == enabled)
+        return;
+    m_settings.visualizerBloomSpin = enabled;
+    persistSettings();
+    emit audioSettingsChanged();
+}
+
 void Backend::loadLyricsForCurrentTrack(bool allowAutoFetch) {
     if (!hasCurrentTrack()) {
         m_lyricsFetcher.cancelSingle();

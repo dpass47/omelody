@@ -83,6 +83,13 @@ class Backend : public QObject {
     Q_PROPERTY(bool ambientGlow READ ambientGlow NOTIFY audioSettingsChanged)
     Q_PROPERTY(bool autoFetchLyrics READ autoFetchLyrics NOTIFY audioSettingsChanged)
     Q_PROPERTY(bool autoFetchMissingOnLaunch READ autoFetchMissingOnLaunch NOTIFY audioSettingsChanged)
+    Q_PROPERTY(QString visualizerPalette READ visualizerPalette NOTIFY audioSettingsChanged)
+    Q_PROPERTY(QString visualizerCustomColor READ visualizerCustomColor NOTIFY audioSettingsChanged)
+    Q_PROPERTY(double visualizerSensitivity READ visualizerSensitivity NOTIFY audioSettingsChanged)
+    Q_PROPERTY(QString visualizerBarStyle READ visualizerBarStyle NOTIFY audioSettingsChanged)
+    Q_PROPERTY(bool visualizerPeakCaps READ visualizerPeakCaps NOTIFY audioSettingsChanged)
+    Q_PROPERTY(bool visualizerShowGrid READ visualizerShowGrid NOTIFY audioSettingsChanged)
+    Q_PROPERTY(bool visualizerBloomSpin READ visualizerBloomSpin NOTIFY audioSettingsChanged)
 
     // Library & view state
     Q_PROPERTY(int totalTrackCount READ totalTrackCount NOTIFY libraryChanged)
@@ -177,6 +184,13 @@ public:
     bool ambientGlow() const { return m_settings.ambientGlow; }
     bool autoFetchLyrics() const { return m_settings.autoFetchLyrics; }
     bool autoFetchMissingOnLaunch() const { return m_settings.autoFetchMissingOnLaunch; }
+    QString visualizerPalette() const { return m_settings.visualizerPalette; }
+    QString visualizerCustomColor() const { return m_settings.visualizerCustomColor; }
+    double visualizerSensitivity() const { return m_settings.visualizerSensitivity; }
+    QString visualizerBarStyle() const { return m_settings.visualizerBarStyle; }
+    bool visualizerPeakCaps() const { return m_settings.visualizerPeakCaps; }
+    bool visualizerShowGrid() const { return m_settings.visualizerShowGrid; }
+    bool visualizerBloomSpin() const { return m_settings.visualizerBloomSpin; }
 
     int totalTrackCount() const { return m_totalTrackCount; }
     QString trackSortBy() const { return m_trackSortBy; }
@@ -292,6 +306,13 @@ public:
     Q_INVOKABLE void setAmbientGlow(bool enabled);
     Q_INVOKABLE void setAutoFetchLyrics(bool enabled);
     Q_INVOKABLE void setAutoFetchMissingOnLaunch(bool enabled);
+    Q_INVOKABLE void setVisualizerPalette(const QString &palette);
+    Q_INVOKABLE void setVisualizerCustomColor(const QString &hexColor);
+    Q_INVOKABLE void setVisualizerSensitivity(double sensitivity);
+    Q_INVOKABLE void setVisualizerBarStyle(const QString &style);
+    Q_INVOKABLE void setVisualizerPeakCaps(bool enabled);
+    Q_INVOKABLE void setVisualizerShowGrid(bool enabled);
+    Q_INVOKABLE void setVisualizerBloomSpin(bool enabled);
 
     Q_INVOKABLE void enqueueTrack(qint64 trackId, bool playNext = false);
     Q_INVOKABLE void removeQueueItem(qint64 queueItemId);

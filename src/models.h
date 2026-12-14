@@ -87,6 +87,13 @@ struct PlaybackSettings {
     bool ambientGlow = true;
     bool autoFetchLyrics = true;
     bool autoFetchMissingOnLaunch = true;
+    QString visualizerPalette = QStringLiteral("auto"); // auto, theme, neon, sunset, aurora, fire, ocean, rainbow, custom
+    QString visualizerCustomColor = QStringLiteral("#00f5d4");
+    double visualizerSensitivity = 1.0;
+    QString visualizerBarStyle = QStringLiteral("bars"); // bars, mirror, led, glow
+    bool visualizerPeakCaps = true;
+    bool visualizerShowGrid = true;
+    bool visualizerBloomSpin = true;
 };
 
 struct OutputDevice {

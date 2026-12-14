@@ -53,6 +53,12 @@
 - [x] Unknown-album metadata matcher (`MetadataMatcher`) backed by duration-verified Deezer Track + iTunes Song search with `Artist - Title` filename parsing — links untagged tracks to their real album, album artist, year, track number, and cover art without modifying source files
 - [x] Batch **Match unknown albums** action in Settings and per-track **Match album online** button inside `TrackInfoDialog.qml`
 
+## Visualizer Studio (`v0.8.0` — Complete)
+
+- [x] Collapsible **Visualizer Studio** customization bar (`Customize` button or `V` on Visualizer page) persisted via SQLite migration v8
+- [x] 9 live color palettes (`Album`, `Theme`, `Neon`, `Sunset`, `Aurora`, `Inferno`, `Ocean`, `Prism` animated rainbow, and `Custom` `#RRGGBB` hex) driving Spectrum, Hybrid, Scope, Bloom, Nebula, and Tunnel
+- [x] 4 visual styles (`Smooth`, `Mirror`, `LED`, `Neon glow`), live `Reactivity` gain slider (`0.4×`–`2.2×`), and toggles for `Peaks` (including radial peak dots in Bloom), `Spin` (audio-reactive Bloom rotation), and `Stage glow`
+
 ## Milestone 4 — Production Polish, CLI, Shell Plugin & Packaging (`v1.0.0`)
 
 - [ ] Single-instance D-Bus activation and CLI control (`omelody open`, `play|pause|next|prev|status --json`)

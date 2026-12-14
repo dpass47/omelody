@@ -9,7 +9,22 @@
 
 namespace {
 constexpr double kTwoPi = 6.28318530717958647692;
+
+QColor lerpColor(const QColor &a, const QColor &b, qreal t) {
+    const qreal u = qBound<qreal>(0.0, t, 1.0);
+    return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * u,
+                            a.greenF() + (b.greenF() - a.greenF()) * u,
+                            a.blueF() + (b.blueF() - a.blueF()) * u,
+                            a.alphaF() + (b.alphaF() - a.alphaF()) * u);
 }
+
+QColor threeStop(const QColor &c0, const QColor &c1, const QColor &c2, qreal t) {
+    const qreal u = qBound<qreal>(0.0, t, 1.0);
+    if (u < 0.5)
+        return lerpColor(c0, c1, u * 2.0);
+    return lerpColor(c1, c2, (u - 0.5) * 2.0);
+}
+} // namespace
 
 VisualizerItem::VisualizerItem(QQuickItem *parent) : QQuickPaintedItem(parent) {
     setAntialiasing(true);
@@ -29,6 +44,7 @@ void VisualizerItem::setAccent(const QColor &color) {
         return;
     m_accent = color;
     emit accentChanged();
+    emit primaryColorChanged();
     update();
 }
 
@@ -66,6 +82,65 @@ void VisualizerItem::setReducedMotion(bool reduced) {
     emit reducedMotionChanged();
 }
 
+void VisualizerItem::setColorPalette(const QString &palette) {
+    if (m_palette == palette)
+        return;
+    m_palette = palette;
+    emit styleChanged();
+    emit primaryColorChanged();
+    update();
+}
+
+void VisualizerItem::setCustomColor(const QColor &color) {
+    if (!color.isValid() || m_customColor == color)
+        return;
+    m_customColor = color;
+    emit styleChanged();
+    emit primaryColorChanged();
+    update();
+}
+
+void VisualizerItem::setSensitivity(qreal sensitivity) {
+    const qreal clamped = qBound<qreal>(0.4, sensitivity, 2.2);
+    if (qFuzzyCompare(m_sensitivity, clamped))
+        return;
+    m_sensitivity = clamped;
+    emit styleChanged();
+    update();
+}
+
+void VisualizerItem::setBarStyle(const QString &style) {
+    if (m_barStyle == style)
+        return;
+    m_barStyle = style;
+    emit styleChanged();
+    update();
+}
+
+void VisualizerItem::setPeakCaps(bool enabled) {
+    if (m_peakCaps == enabled)
+        return;
+    m_peakCaps = enabled;
+    emit styleChanged();
+    update();
+}
+
+void VisualizerItem::setShowGrid(bool enabled) {
+    if (m_showGrid == enabled)
+        return;
+    m_showGrid = enabled;
+    emit styleChanged();
+    update();
+}
+
+void VisualizerItem::setBloomSpin(bool enabled) {
+    if (m_bloomSpin == enabled)
+        return;
+    m_bloomSpin = enabled;
+    emit styleChanged();
+    update();
+}
+
 void VisualizerItem::setEngine(QObject *engine) {
     auto *audio = qobject_cast<AudioEngine *>(engine);
     if (m_engine == audio)
@@ -75,6 +150,37 @@ void VisualizerItem::setEngine(QObject *engine) {
     m_engine = audio;
     syncActiveState();
     emit engineChanged();
+}
+
+QColor VisualizerItem::samplePalette(qreal t, qreal energy) const {
+    const qreal u = qBound<qreal>(0.0, t, 1.0);
+    QColor base;
+    if (m_palette == QStringLiteral("neon")) {
+        base = threeStop(QColor("#00f5d4"), QColor("#9b5de5"), QColor("#f15bb5"), u);
+    } else if (m_palette == QStringLiteral("sunset")) {
+        base = threeStop(QColor("#ff595e"), QColor("#ffca3a"), QColor("#c77dff"), u);
+    } else if (m_palette == QStringLiteral("aurora")) {
+        base = threeStop(QColor("#34d399"), QColor("#06b6d4"), QColor("#818cf8"), u);
+    } else if (m_palette == QStringLiteral("fire")) {
+        base = threeStop(QColor("#dc2626"), QColor("#f97316"), QColor("#fde047"), u);
+    } else if (m_palette == QStringLiteral("ocean")) {
+        base = threeStop(QColor("#2563eb"), QColor("#38bdf8"), QColor("#a5f3fc"), u);
+    } else if (m_palette == QStringLiteral("rainbow")) {
+        const qreal hue = std::fmod(u * 0.92 + m_shaderTime * 0.04, 1.0);
+        base = QColor::fromHslF(hue < 0.0 ? hue + 1.0 : hue, 0.92, 0.58);
+    } else if (m_palette == QStringLiteral("custom") && m_customColor.isValid()) {
+        base = threeStop(m_customColor.darker(135), m_customColor, m_customColor.lighter(135), u);
+    } else {
+        // "auto" / "theme": accent-driven gradient with subtle brightness lift
+        base = threeStop(m_accent.darker(135), m_accent, m_accent.lighter(135), u);
+    }
+    if (energy > 0.01)
+        return base.lighter(100 + static_cast<int>(qBound<qreal>(0.0, energy, 1.0) * 32.0));
+    return base;
+}
+
+QColor VisualizerItem::primaryColor() const {
+    return samplePalette(0.45, 0.0);
 }
 
 void VisualizerItem::syncActiveState() {
@@ -100,7 +206,10 @@ void VisualizerItem::tick() {
 
     m_frame = m_engine->sampleAnalysis();
     const qreal dt = m_reducedMotion ? 0.012 : 0.016;
-    m_shaderTime += dt * (1.0 + static_cast<qreal>(m_frame.bass) * (m_reducedMotion ? 0.25 : 0.85));
+    const qreal reactiveBass = bassLevel();
+    m_shaderTime += dt * (1.0 + reactiveBass * (m_reducedMotion ? 0.25 : 0.85));
+    if (m_bloomSpin && !m_reducedMotion)
+        m_bloomAngle += dt * (0.18 + midLevel() * 0.55);
 
     if (m_frame.active) {
         m_history.push_back(m_frame.waveform);
@@ -115,6 +224,8 @@ void VisualizerItem::tick() {
         m_receivingAudio = m_frame.active;
         emit telemetryChanged();
     }
+    if (m_palette == QStringLiteral("rainbow") && (m_frameCount % 3 == 0))
+        emit primaryColorChanged();
     if (m_mode >= 4) {
         emit shaderUniformsChanged();
     } else {
@@ -129,25 +240,26 @@ void VisualizerItem::paint(QPainter *painter) {
 
     painter->setRenderHint(QPainter::Antialiasing, true);
 
-    // Subtle radial ambient glow tinted by the active accent.
-    const QColor stageBg = m_background.lightness() > 140 ? m_background.darker(104) : m_background.darker(135);
+    const QColor stageBg = m_background.lightness() > 140 ? m_background.darker(104) : m_background.darker(145);
     painter->fillRect(bounds, stageBg);
 
-    QRadialGradient glow(bounds.width() * 0.5, bounds.height() * 0.15, bounds.width() * 0.72);
-    QColor halo = m_accent;
-    halo.setAlphaF(0.11 + static_cast<double>(m_frame.bass) * 0.14);
-    glow.setColorAt(0.0, halo);
-    halo.setAlphaF(0.0);
-    glow.setColorAt(1.0, halo);
-    painter->fillRect(bounds, glow);
+    const QColor leadColor = samplePalette(0.5, 0.0);
+    if (m_showGrid) {
+        QRadialGradient glow(bounds.width() * 0.5, bounds.height() * 0.18, bounds.width() * 0.72);
+        QColor halo = leadColor;
+        halo.setAlphaF(qBound<qreal>(0.08, 0.11 + bassLevel() * 0.14, 0.34));
+        glow.setColorAt(0.0, halo);
+        halo.setAlphaF(0.0);
+        glow.setColorAt(1.0, halo);
+        painter->fillRect(bounds, glow);
 
-    // Subtle horizontal reference grid lines.
-    QColor grid = m_accent;
-    grid.setAlphaF(0.08);
-    painter->setPen(QPen(grid, 1.0));
-    for (int i = 1; i <= 3; ++i) {
-        const qreal y = bounds.height() * (i / 4.0);
-        painter->drawLine(QPointF(16.0, y), QPointF(bounds.width() - 16.0, y));
+        QColor grid = leadColor;
+        grid.setAlphaF(0.08);
+        painter->setPen(QPen(grid, 1.0));
+        for (int i = 1; i <= 3; ++i) {
+            const qreal y = bounds.height() * (i / 4.0);
+            painter->drawLine(QPointF(16.0, y), QPointF(bounds.width() - 16.0, y));
+        }
     }
 
     const QRectF inner = bounds.adjusted(20.0, 20.0, -20.0, -20.0);
@@ -176,36 +288,98 @@ void VisualizerItem::paintSpectrumBars(QPainter *p, const QRectF &rect, bool wit
     const qreal slot = barRect.width() / kBars;
     const qreal gap = qMax(1.5, slot * 0.22);
     const qreal barW = qMax(2.0, slot - gap);
-
-    QLinearGradient barGrad(barRect.left(), barRect.bottom(), barRect.left(), barRect.top());
-    QColor low = m_accent.darker(150);
-    low.setAlphaF(0.75);
-    QColor mid = m_accent;
-    mid.setAlphaF(0.95);
-    QColor high = m_accent.lighter(135);
-    high.setAlphaF(1.0);
-    barGrad.setColorAt(0.0, low);
-    barGrad.setColorAt(0.65, mid);
-    barGrad.setColorAt(1.0, high);
-
-    QColor capColor = m_accent.lighter(155);
-    capColor.setAlphaF(0.92);
+    const bool isMirror = (m_barStyle == QStringLiteral("mirror"));
+    const bool isLed = (m_barStyle == QStringLiteral("led"));
+    const bool isGlow = (m_barStyle == QStringLiteral("glow"));
 
     p->setPen(Qt::NoPen);
     for (int i = 0; i < kBars; ++i) {
-        const qreal level = qBound(0.015, static_cast<qreal>(m_frame.spectrum[static_cast<size_t>(i)]), 1.0);
-        const qreal h = level * barRect.height();
+        const qreal freqT = static_cast<qreal>(i) / static_cast<qreal>(kBars - 1);
+        const qreal raw = static_cast<qreal>(m_frame.spectrum[static_cast<size_t>(i)]) * m_sensitivity;
+        const qreal level = qBound<qreal>(0.015, raw, 1.0);
         const qreal x = barRect.left() + i * slot + gap * 0.5;
+        const QColor barColor = samplePalette(freqT, level * 0.4);
+
+        if (isMirror) {
+            const qreal halfH = level * (barRect.height() * 0.48);
+            const qreal midY = barRect.center().y();
+            QLinearGradient g(x, midY - halfH, x, midY + halfH);
+            g.setColorAt(0.0, barColor.lighter(135));
+            g.setColorAt(0.5, barColor);
+            g.setColorAt(1.0, barColor.darker(120));
+            if (isGlow) {
+                QColor halo = barColor;
+                halo.setAlphaF(0.24);
+                p->setBrush(halo);
+                p->drawRoundedRect(QRectF(x - 2.0, midY - halfH - 2.0, barW + 4.0, halfH * 2.0 + 4.0), 4.0, 4.0);
+            }
+            p->setBrush(g);
+            p->drawRoundedRect(QRectF(x, midY - halfH, barW, halfH * 2.0), qMin(3.0, barW * 0.4),
+                               qMin(3.0, barW * 0.4));
+
+            if (m_peakCaps) {
+                const qreal peak = qBound<qreal>(0.02, static_cast<qreal>(m_frame.peaks[static_cast<size_t>(i)]) * m_sensitivity, 1.0);
+                if (peak > 0.04) {
+                    const qreal pOff = peak * (barRect.height() * 0.48);
+                    QColor cap = barColor.lighter(160);
+                    cap.setAlphaF(0.92);
+                    p->setBrush(cap);
+                    p->drawRoundedRect(QRectF(x, qMax(barRect.top(), midY - pOff - 3.0), barW, 2.5), 1.0, 1.0);
+                    p->drawRoundedRect(QRectF(x, qMin(barRect.bottom() - 2.5, midY + pOff + 0.5), barW, 2.5), 1.0, 1.0);
+                }
+            }
+            continue;
+        }
+
+        const qreal h = level * barRect.height();
         const qreal y = barRect.bottom() - h;
 
-        p->setBrush(barGrad);
-        p->drawRoundedRect(QRectF(x, y, barW, h), qMin(3.0, barW * 0.4), qMin(3.0, barW * 0.4));
+        if (isLed) {
+            constexpr qreal kSegH = 5.0;
+            constexpr qreal kSegGap = 2.5;
+            const int litCount = qMax(1, static_cast<int>(h / (kSegH + kSegGap)));
+            for (int seg = 0; seg < litCount; ++seg) {
+                const qreal sy = barRect.bottom() - (seg + 1) * (kSegH + kSegGap) + kSegGap;
+                if (sy < barRect.top())
+                    break;
+                const qreal heightRatio = qBound<qreal>(0.0, (barRect.bottom() - sy) / barRect.height(), 1.0);
+                QColor segCol = samplePalette(freqT, heightRatio * 0.65);
+                segCol.setAlphaF(0.75 + heightRatio * 0.25);
+                p->setBrush(segCol);
+                p->drawRoundedRect(QRectF(x, sy, barW, kSegH), 1.5, 1.5);
+            }
+        } else {
+            QLinearGradient barGrad(x, barRect.bottom(), x, barRect.top());
+            QColor low = barColor.darker(145);
+            low.setAlphaF(0.78);
+            QColor mid = barColor;
+            mid.setAlphaF(0.96);
+            QColor high = barColor.lighter(140);
+            high.setAlphaF(1.0);
+            barGrad.setColorAt(0.0, low);
+            barGrad.setColorAt(0.65, mid);
+            barGrad.setColorAt(1.0, high);
 
-        const qreal peak = static_cast<qreal>(m_frame.peaks[static_cast<size_t>(i)]);
-        if (peak > 0.03) {
-            const qreal py = barRect.bottom() - qBound(0.02, peak, 1.0) * barRect.height() - 3.0;
-            p->setBrush(capColor);
-            p->drawRoundedRect(QRectF(x, qMax(barRect.top(), py), barW, 2.5), 1.0, 1.0);
+            if (isGlow) {
+                QColor halo = barColor;
+                halo.setAlphaF(0.26);
+                p->setBrush(halo);
+                p->drawRoundedRect(QRectF(x - 2.5, qMax(barRect.top(), y - 3.0), barW + 5.0, h + 3.0), 4.0, 4.0);
+            }
+
+            p->setBrush(barGrad);
+            p->drawRoundedRect(QRectF(x, y, barW, h), qMin(3.0, barW * 0.4), qMin(3.0, barW * 0.4));
+        }
+
+        if (m_peakCaps) {
+            const qreal peak = static_cast<qreal>(m_frame.peaks[static_cast<size_t>(i)]) * m_sensitivity;
+            if (peak > 0.03) {
+                const qreal py = barRect.bottom() - qBound<qreal>(0.02, peak, 1.0) * barRect.height() - 3.0;
+                QColor capColor = barColor.lighter(160);
+                capColor.setAlphaF(0.94);
+                p->setBrush(capColor);
+                p->drawRoundedRect(QRectF(x, qMax(barRect.top(), py), barW, 2.5), 1.0, 1.0);
+            }
         }
     }
 
@@ -219,76 +393,117 @@ void VisualizerItem::paintOscilloscope(QPainter *p, const QRectF &rect, bool ful
     constexpr int kPts = AudioAnalysisFrame::kWaveformPoints;
     const qreal midY = rect.center().y();
     const qreal amp = rect.height() * (fullHeight ? 0.42 : 0.44);
+    const QColor lead = samplePalette(0.5, 0.0);
 
     // Subtle baseline.
-    QColor base = m_accent;
+    QColor base = lead;
     base.setAlphaF(0.18);
     p->setPen(QPen(base, 1.0));
     p->drawLine(QPointF(rect.left(), midY), QPointF(rect.right(), midY));
 
-    auto drawTrace = [&](const std::array<float, kPts> &wave, qreal alpha, qreal widthPx, const QColor &col) {
+    QLinearGradient strokeGrad(rect.left(), midY, rect.right(), midY);
+    strokeGrad.setColorAt(0.0, samplePalette(0.05, 0.2));
+    strokeGrad.setColorAt(0.5, samplePalette(0.50, 0.3));
+    strokeGrad.setColorAt(1.0, samplePalette(0.95, 0.2));
+
+    auto drawTrace = [&](const std::array<float, kPts> &wave, qreal alpha, qreal widthPx, bool gradient) {
         QPainterPath path;
         for (int i = 0; i < kPts; ++i) {
             const qreal x = rect.left() + (rect.width() * i) / (kPts - 1);
-            const qreal y = midY - qBound(-1.0, static_cast<qreal>(wave[static_cast<size_t>(i)]), 1.0) * amp;
+            const qreal sample = qBound<qreal>(-1.0, static_cast<qreal>(wave[static_cast<size_t>(i)]) * m_sensitivity, 1.0);
+            const qreal y = midY - sample * amp;
             if (i == 0)
                 path.moveTo(x, y);
             else
                 path.lineTo(x, y);
         }
-        QColor c = col;
-        c.setAlphaF(alpha);
-        QPen pen(c, widthPx, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        p->save();
+        p->setOpacity(alpha);
+        QPen pen(gradient ? QBrush(strokeGrad) : QBrush(lead), widthPx, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
         p->setPen(pen);
         p->setBrush(Qt::NoBrush);
         p->drawPath(path);
+        p->restore();
     };
 
-    // Draw translucent phosphor trail from oldest to newest.
+    const bool isGlow = (m_barStyle == QStringLiteral("glow"));
     const size_t total = m_history.size();
     for (size_t i = 0; i < total; ++i) {
         const bool newest = (i + 1 == total);
         const qreal age = static_cast<qreal>(i + 1) / static_cast<qreal>(qMax<size_t>(1, total));
         if (newest) {
-            drawTrace(m_history[i], 0.28, fullHeight ? 6.0 : 4.5, m_accent);
-            drawTrace(m_history[i], 0.96, fullHeight ? 2.4 : 1.9, m_accent.lighter(135));
+            drawTrace(m_history[i], isGlow ? 0.42 : 0.28, fullHeight ? (isGlow ? 9.0 : 6.0) : 4.5, true);
+            drawTrace(m_history[i], 0.98, fullHeight ? 2.6 : 2.0, true);
         } else {
-            drawTrace(m_history[i], age * 0.22, fullHeight ? 1.5 : 1.1, m_accent);
+            drawTrace(m_history[i], age * 0.22, fullHeight ? 1.5 : 1.1, false);
         }
     }
 
-    // If idle/silent, show a calm flat trace so the stage feels intentional.
     if (m_history.empty())
-        drawTrace(m_frame.waveform, 0.5, 1.6, m_accent);
+        drawTrace(m_frame.waveform, 0.5, 1.6, true);
 }
 
 void VisualizerItem::paintRadialBloom(QPainter *p, const QRectF &rect) {
     constexpr int kBars = AudioAnalysisFrame::kSpectrumBands;
     const QPointF center = rect.center();
     const qreal minDim = qMin(rect.width(), rect.height());
-    const qreal baseR = minDim * (0.19 + static_cast<qreal>(m_frame.bass) * 0.06);
-    const qreal maxReach = minDim * 0.26;
+    const qreal baseR = minDim * (0.19 + qMin<qreal>(0.10, bassLevel() * 0.065));
+    const qreal maxReach = minDim * 0.27;
+    const bool isGlow = (m_barStyle == QStringLiteral("glow"));
+    const bool isMirror = (m_barStyle == QStringLiteral("mirror"));
+
+    // Soft core aura halo pulsing on bass.
+    if (m_showGrid || isGlow) {
+        QRadialGradient coreGlow(center, baseR * 1.9);
+        QColor c0 = samplePalette(0.5, rmsLevel() * 0.5);
+        c0.setAlphaF(qBound<qreal>(0.10, (isGlow ? 0.28 : 0.16) + bassLevel() * 0.22, 0.52));
+        coreGlow.setColorAt(0.0, c0);
+        c0.setAlphaF(0.0);
+        coreGlow.setColorAt(1.0, c0);
+        p->setPen(Qt::NoPen);
+        p->setBrush(coreGlow);
+        p->drawEllipse(center, baseR * 1.9, baseR * 1.9);
+    }
 
     // Inner bass pulse ring.
-    QColor ringColor = m_accent;
-    ringColor.setAlphaF(0.28 + static_cast<qreal>(m_frame.rms) * 0.4);
-    p->setPen(QPen(ringColor, 2.0));
+    QColor ringColor = samplePalette(0.35, rmsLevel() * 0.4);
+    ringColor.setAlphaF(qBound<qreal>(0.25, 0.30 + rmsLevel() * 0.45, 0.90));
+    p->setPen(QPen(ringColor, isGlow ? 3.0 : 2.0));
     p->setBrush(Qt::NoBrush);
     p->drawEllipse(center, baseR - 6.0, baseR - 6.0);
 
-    // Radial frequency rays.
+    // Radial frequency rays (with optional slow spin & mirror inward rays).
     for (int i = 0; i < kBars; ++i) {
-        const double angle = (static_cast<double>(i) / kBars) * kTwoPi - kTwoPi * 0.25;
-        const qreal level = qBound(0.04, static_cast<qreal>(m_frame.spectrum[static_cast<size_t>(i)]), 1.0);
-        const qreal r0 = baseR;
+        const qreal freqT = static_cast<qreal>(i) / static_cast<qreal>(kBars);
+        const double angle = freqT * kTwoPi - kTwoPi * 0.25 + m_bloomAngle;
+        const qreal level = qBound<qreal>(0.04, static_cast<qreal>(m_frame.spectrum[static_cast<size_t>(i)]) * m_sensitivity, 1.0);
+        const qreal r0 = isMirror ? qMax<qreal>(baseR * 0.45, baseR - level * maxReach * 0.35) : baseR;
         const qreal r1 = baseR + level * maxReach;
         const QPointF p0(center.x() + std::cos(angle) * r0, center.y() + std::sin(angle) * r0);
         const QPointF p1(center.x() + std::cos(angle) * r1, center.y() + std::sin(angle) * r1);
 
-        QColor ray = m_accent.lighter(100 + static_cast<int>(level * 45));
-        ray.setAlphaF(0.55 + level * 0.45);
-        p->setPen(QPen(ray, qMax(2.2, minDim * 0.008), Qt::SolidLine, Qt::RoundCap));
+        QColor ray = samplePalette(freqT, level * 0.55);
+        const qreal rayW = qMax(2.2, minDim * 0.0085);
+        if (isGlow) {
+            QColor halo = ray;
+            halo.setAlphaF(0.28);
+            p->setPen(QPen(halo, rayW * 2.4, Qt::SolidLine, Qt::RoundCap));
+            p->drawLine(p0, p1);
+        }
+        ray.setAlphaF(0.60 + level * 0.40);
+        p->setPen(QPen(ray, rayW, Qt::SolidLine, Qt::RoundCap));
         p->drawLine(p0, p1);
+
+        if (m_peakCaps) {
+            const qreal peak = qBound<qreal>(0.04, static_cast<qreal>(m_frame.peaks[static_cast<size_t>(i)]) * m_sensitivity, 1.0);
+            const qreal pr = baseR + peak * maxReach + 5.0;
+            const QPointF dot(center.x() + std::cos(angle) * pr, center.y() + std::sin(angle) * pr);
+            QColor cap = ray.lighter(155);
+            cap.setAlphaF(0.9);
+            p->setPen(Qt::NoPen);
+            p->setBrush(cap);
+            p->drawEllipse(dot, qMax(1.6, rayW * 0.45), qMax(1.6, rayW * 0.45));
+        }
     }
 
     // Center live oscilloscope ring.
@@ -296,16 +511,18 @@ void VisualizerItem::paintRadialBloom(QPainter *p, const QRectF &rect) {
     QPainterPath loop;
     for (int i = 0; i <= kPts; ++i) {
         const int idx = i % kPts;
-        const double angle = (static_cast<double>(idx) / kPts) * kTwoPi;
-        const qreal r = baseR * 0.62 + static_cast<qreal>(m_frame.waveform[static_cast<size_t>(idx)]) * (baseR * 0.28);
+        const double angle = (static_cast<double>(idx) / kPts) * kTwoPi - m_bloomAngle * 0.5;
+        const qreal sample = qBound<qreal>(-1.0, static_cast<qreal>(m_frame.waveform[static_cast<size_t>(idx)]) * m_sensitivity, 1.0);
+        const qreal r = baseR * 0.62 + sample * (baseR * 0.28);
         const QPointF pt(center.x() + std::cos(angle) * r, center.y() + std::sin(angle) * r);
         if (i == 0)
             loop.moveTo(pt);
         else
             loop.lineTo(pt);
     }
-    QColor waveCol = m_accent.lighter(145);
-    waveCol.setAlphaF(0.85);
-    p->setPen(QPen(waveCol, 1.8));
+    QColor waveCol = samplePalette(0.65, 0.55);
+    waveCol.setAlphaF(0.88);
+    p->setPen(QPen(waveCol, isGlow ? 2.4 : 1.8));
+    p->setBrush(Qt::NoBrush);
     p->drawPath(loop);
 }

@@ -516,6 +516,31 @@ private slots:
         QCOMPARE(restored.themeMode(), QString("amoled"));
         QCOMPARE(restored.customAccent(), QString("#1db954"));
         QCOMPARE(restored.ambientGlow(), false);
+
+        // Visualizer Studio settings persist cleanly across restarts.
+        QTemporaryDir vizDir;
+        {
+            Backend v(vizDir.path(), true, false, new FakeFilePicker({}));
+            v.setVisualizerMode(3);
+            v.setVisualizerPalette("neon");
+            v.setVisualizerBarStyle("mirror");
+            v.setVisualizerSensitivity(1.5);
+            v.setVisualizerPeakCaps(false);
+            v.setVisualizerShowGrid(false);
+            v.setVisualizerBloomSpin(false);
+            v.setVisualizerCustomColor("#ff00aa");
+            QCOMPARE(v.visualizerPalette(), QString("custom"));
+            QCOMPARE(v.visualizerCustomColor(), QString("#ff00aa"));
+        }
+        Backend v2(vizDir.path(), true, false, new FakeFilePicker({}));
+        QCOMPARE(v2.visualizerMode(), 3);
+        QCOMPARE(v2.visualizerPalette(), QString("custom"));
+        QCOMPARE(v2.visualizerCustomColor(), QString("#ff00aa"));
+        QCOMPARE(v2.visualizerBarStyle(), QString("mirror"));
+        QCOMPARE(v2.visualizerSensitivity(), 1.5);
+        QCOMPARE(v2.visualizerPeakCaps(), false);
+        QCOMPARE(v2.visualizerShowGrid(), false);
+        QCOMPARE(v2.visualizerBloomSpin(), false);
     }
 
     void lrclibLyricsCacheAndUnknownAlbumMatcherWorkSafely() {

@@ -102,6 +102,7 @@ ApplicationWindow {
     property bool queueOpen: false
     property bool lyricsOpen: false
     property bool nowPlayingOpen: false
+    property bool visualizerCustomizeOpen: false
     property bool miniPlayer: false
     property bool fullscreenVisualizer: false
     property real pendingPlaylistTrackId: 0
@@ -161,7 +162,7 @@ ApplicationWindow {
     }
 
     // Single-key shortcuts are disabled while typing in search, theme hex input, or dialogs.
-    readonly property bool typing: searchField.activeFocus || customHexField.activeFocus
+    readonly property bool typing: searchField.activeFocus || customHexField.activeFocus || vizCustomHexField.activeFocus
                                    || newPlaylistDialog.opened || renamePlaylistDialog.opened
                                    || playlistPickerPopup.opened || eqPopup.opened || trackInfoDialog.opened
 
@@ -232,6 +233,7 @@ ApplicationWindow {
     Shortcut { sequence: "E"; enabled: !win.typing; onActivated: eqPopup.opened ? eqPopup.close() : eqPopup.open() }
     Shortcut { sequence: "I"; enabled: !win.typing && backend.hasCurrentTrack; onActivated: trackInfoDialog.openForTrack(backend.currentTrackId) }
     Shortcut { sequence: "F"; enabled: !win.typing && !win.miniPlayer && win.currentView === 5; onActivated: win.fullscreenVisualizer = !win.fullscreenVisualizer }
+    Shortcut { sequence: "V"; enabled: !win.typing && !win.miniPlayer && win.currentView === 5; onActivated: win.visualizerCustomizeOpen = !win.visualizerCustomizeOpen }
     Shortcut {
         sequence: "Escape"
         enabled: !helpPopup.opened && !newPlaylistDialog.opened && !renamePlaylistDialog.opened
@@ -1836,41 +1838,69 @@ ApplicationWindow {
                                     RowLayout {
                                         visible: !win.fullscreenVisualizer
                                         Layout.fillWidth: true
-                                        spacing: 10
+                                        spacing: 8
 
-                                        Label {
+                                        Flow {
                                             Layout.fillWidth: true
-                                            text: visualizer.receivingAudio
-                                                  ? qsTr("Live decoded audio · 64-band log FFT · real PCM oscilloscope")
-                                                  : qsTr("Play a track to drive the live audio analyzer")
-                                            font.pixelSize: 12
-                                            color: win.mutedColor
-                                            elide: Text.ElideRight
+                                            spacing: 6
+
+                                            Repeater {
+                                                model: [
+                                                    { id: 0, label: qsTr("Hybrid") },
+                                                    { id: 1, label: qsTr("Spectrum") },
+                                                    { id: 2, label: qsTr("Scope") },
+                                                    { id: 3, label: qsTr("Bloom") },
+                                                    { id: 4, label: qsTr("Nebula") },
+                                                    { id: 5, label: qsTr("Tunnel") }
+                                                ]
+                                                delegate: Button {
+                                                    id: modeBtn
+                                                    required property var modelData
+                                                    text: modelData.label
+                                                    highlighted: backend.visualizerMode === modelData.id
+                                                    focusPolicy: Qt.NoFocus
+                                                    implicitHeight: 34
+                                                    topInset: 0
+                                                    bottomInset: 0
+                                                    leftPadding: 14
+                                                    rightPadding: 14
+                                                    Material.roundedScale: theme.radius
+                                                    onClicked: backend.setVisualizerMode(modelData.id)
+                                                    contentItem: Label {
+                                                        text: modeBtn.text
+                                                        font.pixelSize: 12
+                                                        font.bold: modeBtn.highlighted
+                                                        color: modeBtn.highlighted ? win.appAccentForeground : win.appForeground
+                                                        horizontalAlignment: Text.AlignHCenter
+                                                        verticalAlignment: Text.AlignVCenter
+                                                    }
+                                                }
+                                            }
                                         }
 
-                                        Repeater {
-                                            model: [
-                                                { id: 0, label: qsTr("Hybrid") },
-                                                { id: 1, label: qsTr("Spectrum") },
-                                                { id: 2, label: qsTr("Scope") },
-                                                { id: 3, label: qsTr("Bloom") },
-                                                { id: 4, label: qsTr("Nebula") },
-                                                { id: 5, label: qsTr("Tunnel") }
-                                            ]
-                                            delegate: Button {
-                                                id: modeBtn
-                                                required property var modelData
-                                                text: modelData.label
-                                                highlighted: backend.visualizerMode === modelData.id
-                                                focusPolicy: Qt.NoFocus
-                                                Material.roundedScale: theme.radius
-                                                onClicked: backend.setVisualizerMode(modelData.id)
-                                                contentItem: Label {
-                                                    text: modeBtn.text
-                                                    font: modeBtn.font
-                                                    color: modeBtn.highlighted ? win.appAccentForeground : win.appForeground
-                                                    horizontalAlignment: Text.AlignHCenter
-                                                    verticalAlignment: Text.AlignVCenter
+                                        Button {
+                                            id: vizCustomizeBtn
+                                            highlighted: win.visualizerCustomizeOpen
+                                            focusPolicy: Qt.NoFocus
+                                            implicitHeight: 34
+                                            topInset: 0
+                                            bottomInset: 0
+                                            leftPadding: 12
+                                            rightPadding: 12
+                                            Material.roundedScale: theme.radius
+                                            onClicked: win.visualizerCustomizeOpen = !win.visualizerCustomizeOpen
+                                            contentItem: RowLayout {
+                                                spacing: 6
+                                                Icon {
+                                                    name: "palette"
+                                                    size: 14
+                                                    color: vizCustomizeBtn.highlighted ? win.appAccentForeground : win.appForeground
+                                                }
+                                                Label {
+                                                    text: qsTr("Customize")
+                                                    font.pixelSize: 12
+                                                    font.bold: vizCustomizeBtn.highlighted
+                                                    color: vizCustomizeBtn.highlighted ? win.appAccentForeground : win.appForeground
                                                 }
                                             }
                                         }
@@ -1878,8 +1908,225 @@ ApplicationWindow {
                                         Button {
                                             text: qsTr("Fullscreen")
                                             focusPolicy: Qt.NoFocus
+                                            implicitHeight: 34
+                                            topInset: 0
+                                            bottomInset: 0
+                                            leftPadding: 12
+                                            rightPadding: 12
                                             Material.roundedScale: theme.radius
                                             onClicked: win.fullscreenVisualizer = true
+                                        }
+                                    }
+
+                                    // Collapsible Visualizer Studio customization bar
+                                    Rectangle {
+                                        id: vizStudioPanel
+                                        objectName: "vizStudioPanel"
+                                        visible: win.visualizerCustomizeOpen && !win.fullscreenVisualizer
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: vizStudioCol.implicitHeight + 24
+                                        radius: 10
+                                        color: win.panelColor
+                                        border.color: win.borderColor
+
+                                        ColumnLayout {
+                                            id: vizStudioCol
+                                            anchors.fill: parent
+                                            anchors.margins: 12
+                                            spacing: 10
+
+                                            // Row 1: Color palettes + custom hex
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 10
+
+                                                Label {
+                                                    Layout.preferredWidth: 74
+                                                    text: qsTr("Colors")
+                                                    font.pixelSize: 12
+                                                    font.bold: true
+                                                    color: win.mutedColor
+                                                }
+
+                                                Flow {
+                                                    Layout.fillWidth: true
+                                                    spacing: 6
+
+                                                    Repeater {
+                                                        model: [
+                                                            { id: "auto", label: qsTr("Album"), c0: win.ambientTint, c1: win.appAccent },
+                                                            { id: "theme", label: qsTr("Theme"), c0: win.appAccent, c1: Qt.lighter(win.appAccent, 1.3) },
+                                                            { id: "neon", label: qsTr("Neon"), c0: "#00f5d4", c1: "#f15bb5" },
+                                                            { id: "sunset", label: qsTr("Sunset"), c0: "#ff595e", c1: "#ffca3a" },
+                                                            { id: "aurora", label: qsTr("Aurora"), c0: "#34d399", c1: "#818cf8" },
+                                                            { id: "fire", label: qsTr("Inferno"), c0: "#dc2626", c1: "#fde047" },
+                                                            { id: "ocean", label: qsTr("Ocean"), c0: "#2563eb", c1: "#a5f3fc" },
+                                                            { id: "rainbow", label: qsTr("Prism"), c0: "#ec4899", c1: "#38bdf8" },
+                                                            { id: "custom", label: qsTr("Custom"), c0: backend.visualizerCustomColor, c1: backend.visualizerCustomColor }
+                                                        ]
+                                                        delegate: Button {
+                                                            id: palChip
+                                                            required property var modelData
+                                                            highlighted: backend.visualizerPalette === modelData.id
+                                                            focusPolicy: Qt.NoFocus
+                                                            implicitHeight: 30
+                                                            topInset: 0
+                                                            bottomInset: 0
+                                                            leftPadding: 10
+                                                            rightPadding: 10
+                                                            Material.roundedScale: theme.radius
+                                                            onClicked: backend.setVisualizerPalette(modelData.id)
+                                                            contentItem: RowLayout {
+                                                                spacing: 6
+                                                                Rectangle {
+                                                                    Layout.preferredWidth: 12
+                                                                    Layout.preferredHeight: 12
+                                                                    radius: 6
+                                                                    border.color: palChip.highlighted ? win.appAccentForeground : Qt.alpha(win.appForeground, 0.25)
+                                                                    border.width: 1
+                                                                    gradient: Gradient {
+                                                                        orientation: Gradient.Horizontal
+                                                                        GradientStop { position: 0.0; color: palChip.modelData.c0 }
+                                                                        GradientStop { position: 1.0; color: palChip.modelData.c1 }
+                                                                    }
+                                                                }
+                                                                Label {
+                                                                    text: palChip.modelData.label
+                                                                    font.pixelSize: 11
+                                                                    font.bold: palChip.highlighted
+                                                                    color: palChip.highlighted ? win.appAccentForeground : win.appForeground
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    TextField {
+                                                        id: vizCustomHexField
+                                                        visible: backend.visualizerPalette === "custom"
+                                                        width: 96
+                                                        implicitHeight: 30
+                                                        placeholderText: "#00f5d4"
+                                                        text: backend.visualizerCustomColor
+                                                        font.pixelSize: 11
+                                                        topPadding: 4
+                                                        bottomPadding: 4
+                                                        Material.roundedScale: theme.radius
+                                                        onAccepted: backend.setVisualizerCustomColor(text)
+                                                    }
+
+                                                    Button {
+                                                        visible: backend.visualizerPalette === "custom"
+                                                        text: qsTr("Apply")
+                                                        focusPolicy: Qt.NoFocus
+                                                        implicitHeight: 30
+                                                        topInset: 0
+                                                        bottomInset: 0
+                                                        Material.roundedScale: theme.radius
+                                                        onClicked: backend.setVisualizerCustomColor(vizCustomHexField.text)
+                                                    }
+                                                }
+                                            }
+
+                                            // Row 2: Style + Sensitivity + Feature toggles
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 12
+
+                                                Label {
+                                                    Layout.preferredWidth: 74
+                                                    text: qsTr("Style")
+                                                    font.pixelSize: 12
+                                                    font.bold: true
+                                                    color: win.mutedColor
+                                                }
+
+                                                RowLayout {
+                                                    spacing: 5
+                                                    Repeater {
+                                                        model: [
+                                                            { id: "bars", label: qsTr("Smooth") },
+                                                            { id: "mirror", label: qsTr("Mirror") },
+                                                            { id: "led", label: qsTr("LED") },
+                                                            { id: "glow", label: qsTr("Neon glow") }
+                                                        ]
+                                                        delegate: Button {
+                                                            id: styleChip
+                                                            required property var modelData
+                                                            text: modelData.label
+                                                            highlighted: backend.visualizerBarStyle === modelData.id
+                                                            focusPolicy: Qt.NoFocus
+                                                            implicitHeight: 28
+                                                            topInset: 0
+                                                            bottomInset: 0
+                                                            leftPadding: 10
+                                                            rightPadding: 10
+                                                            Material.roundedScale: theme.radius
+                                                            onClicked: backend.setVisualizerBarStyle(modelData.id)
+                                                            contentItem: Label {
+                                                                text: styleChip.text
+                                                                font.pixelSize: 11
+                                                                font.bold: styleChip.highlighted
+                                                                color: styleChip.highlighted ? win.appAccentForeground : win.appForeground
+                                                                horizontalAlignment: Text.AlignHCenter
+                                                                verticalAlignment: Text.AlignVCenter
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                Label {
+                                                    text: qsTr("Reactivity")
+                                                    font.pixelSize: 11
+                                                    color: win.mutedColor
+                                                    Layout.leftMargin: 6
+                                                }
+
+                                                SleekSlider {
+                                                    id: vizSensSlider
+                                                    Layout.preferredWidth: 110
+                                                    accentColor: win.appAccent
+                                                    trackColor: Qt.alpha(win.appForeground, 0.16)
+                                                    from: 0.4
+                                                    to: 2.2
+                                                    stepSize: 0.1
+                                                    focusPolicy: Qt.NoFocus
+                                                    value: pressed ? value : backend.visualizerSensitivity
+                                                    onMoved: backend.setVisualizerSensitivity(value)
+                                                }
+
+                                                Label {
+                                                    Layout.preferredWidth: 34
+                                                    text: backend.visualizerSensitivity.toFixed(1) + "×"
+                                                    font.pixelSize: 11
+                                                    color: win.appAccent
+                                                }
+
+                                                Item { Layout.fillWidth: true }
+
+                                                CheckBox {
+                                                    text: qsTr("Peaks")
+                                                    checked: backend.visualizerPeakCaps
+                                                    focusPolicy: Qt.NoFocus
+                                                    font.pixelSize: 11
+                                                    onToggled: backend.setVisualizerPeakCaps(checked)
+                                                }
+
+                                                CheckBox {
+                                                    text: qsTr("Spin")
+                                                    checked: backend.visualizerBloomSpin
+                                                    focusPolicy: Qt.NoFocus
+                                                    font.pixelSize: 11
+                                                    onToggled: backend.setVisualizerBloomSpin(checked)
+                                                }
+
+                                                CheckBox {
+                                                    text: qsTr("Stage glow")
+                                                    checked: backend.visualizerShowGrid
+                                                    focusPolicy: Qt.NoFocus
+                                                    font.pixelSize: 11
+                                                    onToggled: backend.setVisualizerShowGrid(checked)
+                                                }
+                                            }
                                         }
                                     }
 
@@ -1889,7 +2136,7 @@ ApplicationWindow {
                                         radius: win.fullscreenVisualizer ? 0 : 10
                                         clip: true
                                         color: win.appBackground
-                                        border.color: win.fullscreenVisualizer ? "transparent" : Qt.alpha(win.appAccent, 0.35)
+                                        border.color: win.fullscreenVisualizer ? "transparent" : Qt.alpha(visualizer.primaryColor, 0.42)
                                         border.width: win.fullscreenVisualizer ? 0 : 1
 
                                         VisualizerView {
@@ -1897,10 +2144,19 @@ ApplicationWindow {
                                             objectName: "visualizer"
                                             anchors.fill: parent
                                             engine: backend.audioEngine
-                                            accent: backend.currentArtworkAccent !== "" ? backend.currentArtworkAccent : win.appAccent
+                                            accent: backend.visualizerPalette === "theme"
+                                                    ? win.appAccent
+                                                    : (backend.currentArtworkAccent !== "" ? backend.currentArtworkAccent : win.appAccent)
                                             background: win.appBackground
                                             mode: backend.visualizerMode
                                             reducedMotion: backend.reducedMotion
+                                            colorPalette: backend.visualizerPalette
+                                            customColor: backend.visualizerCustomColor
+                                            sensitivity: backend.visualizerSensitivity
+                                            barStyle: backend.visualizerBarStyle
+                                            peakCaps: backend.visualizerPeakCaps
+                                            showGrid: backend.visualizerShowGrid
+                                            bloomSpin: backend.visualizerBloomSpin
                                             active: win.currentView === 5 && win.visible && !win.miniPlayer
                                             visible: backend.visualizerMode < 4
                                         }
@@ -1916,7 +2172,7 @@ ApplicationWindow {
                                                 property real uTreble: visualizer.trebleLevel
                                                 property real uRms: visualizer.rmsLevel
                                                 property real uAspect: height > 0 ? width / height : 1.0
-                                                property color uAccent: visualizer.accent
+                                                property color uAccent: visualizer.primaryColor
                                                 property color uBg: win.appBackground
                                                 fragmentShader: backend.visualizerMode === 4
                                                                 ? "qrc:/shaders/nebula.frag.qsb"

@@ -16,6 +16,14 @@ class VisualizerItem : public QQuickPaintedItem {
     Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
     Q_PROPERTY(int mode READ mode WRITE setMode NOTIFY modeChanged)
     Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion NOTIFY reducedMotionChanged)
+    Q_PROPERTY(QString colorPalette READ colorPalette WRITE setColorPalette NOTIFY styleChanged)
+    Q_PROPERTY(QColor customColor READ customColor WRITE setCustomColor NOTIFY styleChanged)
+    Q_PROPERTY(qreal sensitivity READ sensitivity WRITE setSensitivity NOTIFY styleChanged)
+    Q_PROPERTY(QString barStyle READ barStyle WRITE setBarStyle NOTIFY styleChanged)
+    Q_PROPERTY(bool peakCaps READ peakCaps WRITE setPeakCaps NOTIFY styleChanged)
+    Q_PROPERTY(bool showGrid READ showGrid WRITE setShowGrid NOTIFY styleChanged)
+    Q_PROPERTY(bool bloomSpin READ bloomSpin WRITE setBloomSpin NOTIFY styleChanged)
+    Q_PROPERTY(QColor primaryColor READ primaryColor NOTIFY primaryColorChanged)
     Q_PROPERTY(bool receivingAudio READ receivingAudio NOTIFY telemetryChanged)
     Q_PROPERTY(int frameCount READ frameCount NOTIFY telemetryChanged)
     Q_PROPERTY(qreal bassLevel READ bassLevel NOTIFY shaderUniformsChanged)
@@ -44,12 +52,35 @@ public:
     bool reducedMotion() const { return m_reducedMotion; }
     void setReducedMotion(bool reduced);
 
+    QString colorPalette() const { return m_palette; }
+    void setColorPalette(const QString &palette);
+
+    QColor customColor() const { return m_customColor; }
+    void setCustomColor(const QColor &color);
+
+    qreal sensitivity() const { return m_sensitivity; }
+    void setSensitivity(qreal sensitivity);
+
+    QString barStyle() const { return m_barStyle; }
+    void setBarStyle(const QString &style);
+
+    bool peakCaps() const { return m_peakCaps; }
+    void setPeakCaps(bool enabled);
+
+    bool showGrid() const { return m_showGrid; }
+    void setShowGrid(bool enabled);
+
+    bool bloomSpin() const { return m_bloomSpin; }
+    void setBloomSpin(bool enabled);
+
+    QColor primaryColor() const;
+
     bool receivingAudio() const { return m_receivingAudio; }
     int frameCount() const { return m_frameCount; }
-    qreal bassLevel() const { return m_frame.bass; }
-    qreal midLevel() const { return m_frame.mid; }
-    qreal trebleLevel() const { return m_frame.treble; }
-    qreal rmsLevel() const { return m_frame.rms; }
+    qreal bassLevel() const { return qMin<qreal>(1.5, static_cast<qreal>(m_frame.bass) * m_sensitivity); }
+    qreal midLevel() const { return qMin<qreal>(1.5, static_cast<qreal>(m_frame.mid) * m_sensitivity); }
+    qreal trebleLevel() const { return qMin<qreal>(1.5, static_cast<qreal>(m_frame.treble) * m_sensitivity); }
+    qreal rmsLevel() const { return qMin<qreal>(1.5, static_cast<qreal>(m_frame.rms) * m_sensitivity); }
     qreal shaderTime() const { return m_shaderTime; }
 
     QObject *engine() const { return m_engine.data(); }
@@ -63,6 +94,8 @@ signals:
     void activeChanged();
     void modeChanged();
     void reducedMotionChanged();
+    void styleChanged();
+    void primaryColorChanged();
     void telemetryChanged();
     void shaderUniformsChanged();
     void engineChanged();
@@ -70,6 +103,7 @@ signals:
 private:
     void syncActiveState();
     void tick();
+    QColor samplePalette(qreal t, qreal energy = 0.0) const;
     void paintSpectrumBars(QPainter *p, const QRectF &rect, bool withScope);
     void paintOscilloscope(QPainter *p, const QRectF &rect, bool fullHeight);
     void paintRadialBloom(QPainter *p, const QRectF &rect);
@@ -82,9 +116,17 @@ private:
     bool m_active = false;
     int m_mode = 0;
     bool m_reducedMotion = false;
+    QString m_palette = QStringLiteral("auto");
+    QColor m_customColor = QColor("#00f5d4");
+    qreal m_sensitivity = 1.0;
+    QString m_barStyle = QStringLiteral("bars");
+    bool m_peakCaps = true;
+    bool m_showGrid = true;
+    bool m_bloomSpin = true;
     bool m_receivingAudio = false;
     int m_frameCount = 0;
     qreal m_shaderTime = 0.0;
+    qreal m_bloomAngle = 0.0;
     QTimer m_timer;
     AudioAnalysisFrame m_frame;
     std::deque<std::array<float, AudioAnalysisFrame::kWaveformPoints>> m_history;
