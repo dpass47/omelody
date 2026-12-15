@@ -4730,7 +4730,7 @@ ApplicationWindow {
                     customColor: backend.visualizerCustomColor
                     sensitivity: backend.visualizerSensitivity
                     reducedMotion: backend.reducedMotion
-                    active: backend.playing && win.active && !win.visualizerOpen && !win.fullscreenVisualizer && !win.miniPlayer && win.visible
+                    active: backend.playing && !win.visualizerOpen && !win.fullscreenVisualizer && !win.miniPlayer && win.visible
                     opacity: active ? (win.appLight ? 0.24 : 0.36) : 0.0
                     visible: opacity > 0.01
 
