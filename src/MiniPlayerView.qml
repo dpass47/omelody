@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import Omelody 1.0
 
 Rectangle {
     id: root
@@ -13,10 +14,40 @@ Rectangle {
     property color appAccentForeground: theme.accentForeground
     property color mutedColor: theme.colors.muted
     property color selectionColor: theme.colors.selection
+    property bool activeWindow: false
 
     signal expandRequested()
+    signal visualizerRequested()
 
     color: root.appBackground
+    clip: true
+
+    VisualizerView {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: 46
+        miniMode: true
+        engine: backend.audioEngine
+        accent: backend.visualizerPalette === "theme"
+                ? root.appAccent
+                : (backend.currentArtworkAccent !== "" ? backend.currentArtworkAccent : root.appAccent)
+        background: "transparent"
+        colorPalette: backend.visualizerPalette
+        customColor: backend.visualizerCustomColor
+        sensitivity: backend.visualizerSensitivity
+        reducedMotion: backend.reducedMotion
+        active: backend.playing && root.activeWindow
+        opacity: active ? 0.32 : 0.0
+        visible: opacity > 0.01
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: backend.reducedMotion ? 0 : 320
+                easing.type: Easing.OutCubic
+            }
+        }
+    }
 
     function formatTime(seconds) {
         if (seconds === undefined || seconds === null || seconds < 0 || isNaN(seconds))
@@ -62,6 +93,19 @@ Rectangle {
                         font.bold: true
                         color: root.appForeground
                         elide: Text.ElideRight
+                    }
+
+                    SleekIconButton {
+                        Layout.preferredWidth: 28
+                        Layout.preferredHeight: 28
+                        iconName: "waveform"
+                        iconSize: 14
+                        tooltipText: qsTr("Visualizer")
+                        accentColor: root.appAccent
+                        foregroundColor: root.appAccent
+                        mutedColor: root.mutedColor
+                        reducedMotion: backend.reducedMotion
+                        onClicked: root.visualizerRequested()
                     }
 
                     SleekIconButton {

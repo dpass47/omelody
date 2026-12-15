@@ -1113,14 +1113,30 @@ private slots:
         QTRY_COMPARE(backend.playbackStatus(), QString("playing"));
         QCOMPARE(nowPlaying->property("text").toString(), QString("sunrise"));
 
-        // Switch views with number keys: 6 = Visualizer, 7 = Settings, 1 = All songs.
+        // Switch library views with 1-5, toggle Visualizer Stage overlay with V,
+        // and open/close the Settings modal sheet with Ctrl+, / Escape without losing library view.
         auto *heading = item(window->contentItem(), "viewHeading");
         QVERIFY(heading);
-        QTest::keyClick(window, Qt::Key_6);
-        QCOMPARE(heading->property("text").toString(), QString("Visualizer"));
-        QTest::keyClick(window, Qt::Key_7);
-        QCOMPARE(heading->property("text").toString(), QString("Settings"));
+        QTest::keyClick(window, Qt::Key_2);
+        QCOMPARE(heading->property("text").toString(), QString("Albums"));
         QTest::keyClick(window, Qt::Key_1);
+        QCOMPARE(heading->property("text").toString(), QString("All songs"));
+
+        auto *vizOverlay = item(window->contentItem(), "visualizerOverlay");
+        QVERIFY(vizOverlay);
+        QVERIFY(!vizOverlay->isVisible());
+        QTest::keyClick(window, Qt::Key_V);
+        QTRY_VERIFY(vizOverlay->isVisible());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!vizOverlay->isVisible());
+
+        auto *settingsSheet = item(window->contentItem(), "settingsSheet");
+        QVERIFY(settingsSheet);
+        QVERIFY(!settingsSheet->isVisible());
+        QTest::keyClick(window, Qt::Key_Comma, Qt::ControlModifier);
+        QTRY_VERIFY(settingsSheet->isVisible());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!settingsSheet->isVisible());
         QCOMPARE(heading->property("text").toString(), QString("All songs"));
 
         // Toggle queue side pane with U.

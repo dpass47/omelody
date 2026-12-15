@@ -597,6 +597,19 @@ void AudioEngine::setAnalysisEnabled(bool enabled) {
         resetAnalysisBuffers();
 }
 
+void AudioEngine::acquireAnalysis() {
+    ++m_analysisConsumers;
+    if (m_analysisConsumers == 1)
+        setAnalysisEnabled(true);
+}
+
+void AudioEngine::releaseAnalysis() {
+    if (m_analysisConsumers > 0)
+        --m_analysisConsumers;
+    if (m_analysisConsumers == 0)
+        setAnalysisEnabled(false);
+}
+
 void AudioEngine::setGapless(bool enabled) {
     m_gapless.store(enabled, std::memory_order_relaxed);
     if (enabled && m_crossfadeSeconds > 0.0)

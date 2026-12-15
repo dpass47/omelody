@@ -102,11 +102,13 @@ ApplicationWindow {
     readonly property int rightPaneWidth: win.width < 940 ? 248 : (win.width < 1200 ? 276 : 300)
     readonly property int uiAnimMs: backend.reducedMotion ? 0 : 180
 
-    // 0: All songs, 1: Albums, 2: Artists, 3: Favorites, 4: Playlists, 5: Visualizer, 6: Settings
+    // 0: All songs, 1: Albums, 2: Artists, 3: Favorites, 4: Playlists
     property int currentView: 0
     property bool queueOpen: false
     property bool lyricsOpen: false
     property bool nowPlayingOpen: false
+    property bool visualizerOpen: false
+    property bool settingsOpen: false
     property bool visualizerCustomizeOpen: false
     property bool miniPlayer: false
     property bool fullscreenVisualizer: false
@@ -118,6 +120,7 @@ ApplicationWindow {
         if (miniPlayer)
             return
         fullscreenVisualizer = false
+        settingsOpen = false
         miniPlayer = true
         miniWindow.show()
         miniWindow.raise()
@@ -140,6 +143,21 @@ ApplicationWindow {
             exitMiniPlayer()
         else
             enterMiniPlayer()
+    }
+
+    function toggleVisualizer() {
+        if (fullscreenVisualizer) {
+            fullscreenVisualizer = false
+            visualizerOpen = false
+        } else {
+            settingsOpen = false
+            visualizerOpen = !visualizerOpen
+        }
+    }
+
+    function toggleSettings() {
+        fullscreenVisualizer = false
+        settingsOpen = !settingsOpen
     }
 
     function toggleQueue() {
@@ -172,10 +190,6 @@ ApplicationWindow {
                                    || playlistPickerPopup.opened || eqPopup.opened || trackInfoDialog.opened
 
     readonly property int effectivePage: {
-        if (currentView === 5)
-            return 7 // Visualizer always accessible
-        if (currentView === 6)
-            return 8 // Settings always accessible
         if (backend.totalTrackCount === 0 && !backend.scanning)
             return 0 // Empty welcome state
         if (backend.searchActive)
@@ -202,6 +216,8 @@ ApplicationWindow {
 
     function selectView(index) {
         fullscreenVisualizer = false
+        visualizerOpen = false
+        settingsOpen = false
         currentView = index
         if (backend.searchActive)
             backend.clearSearch()
@@ -223,22 +239,33 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Left"; onActivated: backend.previousTrack() }
     Shortcut { sequence: "Ctrl+Right"; onActivated: backend.nextTrack() }
     Shortcut { sequence: "Ctrl+M"; onActivated: backend.toggleMute() }
-    Shortcut { sequence: "Ctrl+F"; onActivated: { win.fullscreenVisualizer = false; searchField.forceActiveFocus(); searchField.selectAll() } }
-    Shortcut { sequence: "1"; enabled: !win.typing; onActivated: win.selectView(0) }
-    Shortcut { sequence: "2"; enabled: !win.typing; onActivated: win.selectView(1) }
-    Shortcut { sequence: "3"; enabled: !win.typing; onActivated: win.selectView(2) }
-    Shortcut { sequence: "4"; enabled: !win.typing; onActivated: win.selectView(3) }
-    Shortcut { sequence: "5"; enabled: !win.typing; onActivated: win.selectView(4) }
-    Shortcut { sequence: "6"; enabled: !win.typing; onActivated: win.selectView(5) }
-    Shortcut { sequence: "7"; enabled: !win.typing; onActivated: win.selectView(6) }
+    Shortcut { sequence: "Ctrl+,"; onActivated: { if (!win.miniPlayer) win.toggleSettings() } }
+    Shortcut { sequence: "Ctrl+F"; onActivated: { win.fullscreenVisualizer = false; win.visualizerOpen = false; win.settingsOpen = false; searchField.forceActiveFocus(); searchField.selectAll() } }
+    Shortcut { sequence: "1"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(0) }
+    Shortcut { sequence: "2"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(1) }
+    Shortcut { sequence: "3"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(2) }
+    Shortcut { sequence: "4"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(3) }
+    Shortcut { sequence: "5"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(4) }
+    Shortcut { sequence: "V"; enabled: !win.typing && !win.miniPlayer && !win.settingsOpen; onActivated: win.toggleVisualizer() }
+    Shortcut { sequence: "C"; enabled: !win.typing && !win.miniPlayer && win.visualizerOpen && !win.fullscreenVisualizer; onActivated: win.visualizerCustomizeOpen = !win.visualizerCustomizeOpen }
     Shortcut { sequence: "U"; enabled: !win.typing && !win.miniPlayer; onActivated: win.toggleQueue() }
     Shortcut { sequence: "L"; enabled: !win.typing && !win.miniPlayer; onActivated: win.toggleLyrics() }
     Shortcut { sequence: "N"; enabled: !win.typing && !win.miniPlayer; onActivated: win.toggleNowPlaying() }
     Shortcut { sequence: "M"; enabled: !win.typing; onActivated: win.toggleMiniPlayer() }
     Shortcut { sequence: "E"; enabled: !win.typing; onActivated: eqPopup.opened ? eqPopup.close() : eqPopup.open() }
     Shortcut { sequence: "I"; enabled: !win.typing && backend.hasCurrentTrack; onActivated: trackInfoDialog.openForTrack(backend.currentTrackId) }
-    Shortcut { sequence: "F"; enabled: !win.typing && !win.miniPlayer && win.currentView === 5; onActivated: win.fullscreenVisualizer = !win.fullscreenVisualizer }
-    Shortcut { sequence: "V"; enabled: !win.typing && !win.miniPlayer && win.currentView === 5; onActivated: win.visualizerCustomizeOpen = !win.visualizerCustomizeOpen }
+    Shortcut {
+        sequence: "F"
+        enabled: !win.typing && !win.miniPlayer && !win.settingsOpen
+        onActivated: {
+            if (win.fullscreenVisualizer) {
+                win.fullscreenVisualizer = false
+            } else {
+                win.visualizerOpen = true
+                win.fullscreenVisualizer = true
+            }
+        }
+    }
     Shortcut {
         sequence: "Escape"
         enabled: !helpPopup.opened && !newPlaylistDialog.opened && !renamePlaylistDialog.opened
@@ -246,8 +273,12 @@ ApplicationWindow {
         onActivated: {
             if (win.miniPlayer) {
                 win.toggleMiniPlayer()
+            } else if (win.settingsOpen) {
+                win.settingsOpen = false
             } else if (win.fullscreenVisualizer) {
                 win.fullscreenVisualizer = false
+            } else if (win.visualizerOpen) {
+                win.visualizerOpen = false
             } else if (searchField.activeFocus || backend.searchActive) {
                 backend.clearSearch()
                 searchField.focus = false
@@ -358,14 +389,12 @@ ApplicationWindow {
                                 { idx: 1, icon: "disc", label: qsTr("Albums") },
                                 { idx: 2, icon: "artist", label: qsTr("Artists") },
                                 { idx: 3, icon: "heart", label: qsTr("Favorites") },
-                                { idx: 4, icon: "playlist", label: qsTr("Playlists") },
-                                { idx: 5, icon: "waveform", label: qsTr("Visualizer") },
-                                { idx: 6, icon: "settings", label: qsTr("Settings") }
+                                { idx: 4, icon: "playlist", label: qsTr("Playlists") }
                             ]
                             delegate: Rectangle {
                                 id: navItem
                                 required property var modelData
-                                readonly property bool active: win.currentView === modelData.idx
+                                readonly property bool active: win.currentView === modelData.idx && !win.visualizerOpen && !win.settingsOpen
 
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 36
@@ -515,24 +544,49 @@ ApplicationWindow {
 
                         Item { Layout.fillHeight: true }
 
-                        SleekButton {
-                            id: addFolderSidebarBtn
+                        RowLayout {
                             Layout.fillWidth: true
-                            variant: "subtle"
-                            iconName: "folder-plus"
-                            iconSize: 14
-                            text: backend.scanning ? qsTr("Scanning…") : qsTr("Add music folder")
-                            implicitHeight: 34
-                            cornerRadius: 8
-                            fontSize: 12
-                            boldText: true
-                            enabled: !backend.scanning
-                            accentColor: win.appAccent
-                            accentForeground: win.appAccentForeground
-                            foregroundColor: win.appForeground
-                            mutedColor: win.mutedColor
-                            reducedMotion: backend.reducedMotion
-                            onClicked: backend.chooseFolder()
+                            spacing: 6
+
+                            SleekButton {
+                                id: addFolderSidebarBtn
+                                Layout.fillWidth: true
+                                variant: "subtle"
+                                iconName: "folder-plus"
+                                iconSize: 14
+                                text: backend.scanning ? qsTr("Scanning…") : qsTr("Add music folder")
+                                implicitHeight: 34
+                                cornerRadius: 8
+                                fontSize: 12
+                                boldText: true
+                                enabled: !backend.scanning
+                                accentColor: win.appAccent
+                                accentForeground: win.appAccentForeground
+                                foregroundColor: win.appForeground
+                                mutedColor: win.mutedColor
+                                reducedMotion: backend.reducedMotion
+                                onClicked: backend.chooseFolder()
+                            }
+
+                            SleekButton {
+                                id: settingsFooterBtn
+                                objectName: "settingsBtn"
+                                variant: "subtle"
+                                active: win.settingsOpen
+                                iconName: "settings"
+                                iconSize: 15
+                                tooltipText: qsTr("Settings") + " (Ctrl+,)"
+                                implicitWidth: 34
+                                implicitHeight: 34
+                                horizontalPadding: 0
+                                cornerRadius: 8
+                                accentColor: win.appAccent
+                                accentForeground: win.appAccentForeground
+                                foregroundColor: win.appForeground
+                                mutedColor: win.mutedColor
+                                reducedMotion: backend.reducedMotion
+                                onClicked: win.toggleSettings()
+                            }
                         }
                     }
                 }
@@ -599,11 +653,7 @@ ApplicationWindow {
                                             return backend.selectedArtistName !== "" ? backend.selectedArtistName : qsTr("Artists")
                                         if (win.currentView === 3)
                                             return qsTr("Favorites")
-                                        if (win.currentView === 4)
-                                            return qsTr("Playlists")
-                                        if (win.currentView === 5)
-                                            return qsTr("Visualizer")
-                                        return qsTr("Settings")
+                                        return qsTr("Playlists")
                                     }
                                     font.pixelSize: 28
                                     font.bold: true
@@ -1962,13 +2012,52 @@ ApplicationWindow {
                                     }
                                 }
                             }
+                        }
+                    }
 
-                            // Page 7: Live Native PCM/FFT & RHI Shader Visualizer
-                            Item {
-                                ColumnLayout {
-                                    anchors.fill: parent
-                                    anchors.margins: win.fullscreenVisualizer ? 0 : (win.compactLayout ? 14 : 20)
-                                    spacing: win.fullscreenVisualizer ? 0 : 12
+                    // Visualizer Stage Overlay (toggled from the bottom player bar or V, keeping library underneath)
+                    Rectangle {
+                        id: visualizerOverlay
+                        objectName: "visualizerOverlay"
+                        anchors.fill: parent
+                        z: 5
+                        visible: win.visualizerOpen || win.fullscreenVisualizer
+                        color: win.appBackground
+
+                        onVisibleChanged: {
+                            if (visible && !backend.reducedMotion)
+                                vizOverlayAnim.restart()
+                        }
+
+                        NumberAnimation {
+                            id: vizOverlayAnim
+                            target: visualizerOverlay
+                            property: "opacity"
+                            from: 0.0
+                            to: 1.0
+                            duration: 180
+                            easing.type: Easing.OutCubic
+                        }
+
+                        // Subtle ambient wash matching the rest of the workspace
+                        Rectangle {
+                            anchors.fill: parent
+                            visible: backend.ambientGlow && !win.fullscreenVisualizer
+                            gradient: Gradient {
+                                GradientStop { position: 0.0; color: Qt.alpha(win.ambientTint, win.appLight ? 0.10 : 0.16) }
+                                GradientStop { position: 0.45; color: "transparent" }
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.AllButtons
+                        }
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: win.fullscreenVisualizer ? 0 : (win.compactLayout ? 14 : 20)
+                            spacing: win.fullscreenVisualizer ? 0 : 12
 
                                     RowLayout {
                                         visible: !win.fullscreenVisualizer
@@ -1978,7 +2067,7 @@ ApplicationWindow {
                                         Flow {
                                             Layout.fillWidth: true
                                             Layout.alignment: Qt.AlignTop
-                                            spacing: 5
+                                            spacing: 4
 
                                             Repeater {
                                                 model: [
@@ -2001,7 +2090,7 @@ ApplicationWindow {
                                                     active: backend.visualizerMode === modelData.id
                                                     implicitHeight: 28
                                                     fontSize: 11
-                                                    horizontalPadding: 10
+                                                    horizontalPadding: 8
                                                     accentColor: win.appAccent
                                                     accentForeground: win.appAccentForeground
                                                     foregroundColor: win.appForeground
@@ -2052,6 +2141,19 @@ ApplicationWindow {
                                                 mutedColor: win.mutedColor
                                                 reducedMotion: backend.reducedMotion
                                                 onClicked: win.fullscreenVisualizer = true
+                                            }
+
+                                            SleekIconButton {
+                                                width: 28
+                                                height: 28
+                                                iconName: "close"
+                                                iconSize: 14
+                                                tooltipText: qsTr("Close") + " (Esc)"
+                                                accentColor: win.appAccent
+                                                foregroundColor: win.appForeground
+                                                mutedColor: win.mutedColor
+                                                reducedMotion: backend.reducedMotion
+                                                onClicked: win.visualizerOpen = false
                                             }
                                         }
                                     }
@@ -2359,7 +2461,7 @@ ApplicationWindow {
                                             trackTitle: backend.hasCurrentTrack ? backend.currentTitle : ""
                                             trackArtist: backend.hasCurrentTrack ? backend.currentArtist : ""
                                             hideCenterBanner: vizStage.lyricsOverlayActive
-                                            active: win.currentView === 5 && win.visible && !win.miniPlayer
+                                            active: (win.visualizerOpen || win.fullscreenVisualizer) && win.visible && !win.miniPlayer
                                             visible: backend.visualizerMode !== 4 && backend.visualizerMode !== 5
                                         }
 
@@ -2367,7 +2469,7 @@ ApplicationWindow {
                                         Loader {
                                             anchors.fill: parent
                                             active: (backend.visualizerMode === 4 || backend.visualizerMode === 5)
-                                                    && win.currentView === 5 && win.visible && !win.miniPlayer
+                                                    && (win.visualizerOpen || win.fullscreenVisualizer) && win.visible && !win.miniPlayer
                                             sourceComponent: ShaderEffect {
                                                 property real uTime: visualizer.shaderTime
                                                 property real uBass: visualizer.bassLevel
@@ -2631,14 +2733,126 @@ ApplicationWindow {
                                         }
                                     }
                                 }
+                    }
+
+                    // Settings Modal Sheet (opened from sidebar footer gear or Ctrl+, without losing library view)
+                    Item {
+                        id: settingsSheet
+                        objectName: "settingsSheet"
+                        parent: win.contentItem
+                        anchors.fill: parent
+                        z: 40
+                        visible: win.settingsOpen
+                        LayoutMirroring.enabled: win.rightToLeft
+                        LayoutMirroring.childrenInherit: true
+
+                        onVisibleChanged: {
+                            if (visible && !backend.reducedMotion)
+                                settingsOpenAnim.restart()
+                        }
+
+                        ParallelAnimation {
+                            id: settingsOpenAnim
+                            NumberAnimation { target: settingsScrim; property: "opacity"; from: 0.0; to: 1.0; duration: 160; easing.type: Easing.OutCubic }
+                            NumberAnimation { target: settingsModalCard; property: "opacity"; from: 0.0; to: 1.0; duration: 180; easing.type: Easing.OutCubic }
+                            NumberAnimation { target: settingsModalCard; property: "scale"; from: 0.96; to: 1.0; duration: 180; easing.type: Easing.OutCubic }
+                        }
+
+                        Rectangle {
+                            id: settingsScrim
+                            anchors.fill: parent
+                            color: Qt.alpha("#000000", win.appLight ? 0.34 : 0.58)
+
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: win.settingsOpen = false
+                            }
+                        }
+
+                        Rectangle {
+                            id: settingsModalCard
+                            anchors.centerIn: parent
+                            width: Math.min(parent.width - 48, 840)
+                            height: Math.min(parent.height - 56, 700)
+                            radius: 14
+                            clip: true
+                            color: win.appBackground
+                            border.color: win.borderColor
+                            border.width: 1
+
+                            MouseArea {
+                                anchors.fill: parent
+                                acceptedButtons: Qt.AllButtons
                             }
 
-                            // Page 8: Settings
-                            Item {
+                            ColumnLayout {
+                                anchors.fill: parent
+                                spacing: 0
+
+                                // Sticky sheet header
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Layout.leftMargin: 22
+                                    Layout.rightMargin: 16
+                                    Layout.topMargin: 16
+                                    Layout.bottomMargin: 14
+                                    spacing: 10
+
+                                    Icon {
+                                        name: "settings"
+                                        size: 18
+                                        color: win.appAccent
+                                    }
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Settings")
+                                        font.pixelSize: 18
+                                        font.bold: true
+                                        color: win.appForeground
+                                    }
+
+                                    Rectangle {
+                                        implicitWidth: shortcutHintLabel.implicitWidth + 14
+                                        implicitHeight: 22
+                                        radius: 11
+                                        color: Qt.alpha(win.appForeground, 0.06)
+                                        border.color: win.borderColor
+
+                                        Label {
+                                            id: shortcutHintLabel
+                                            anchors.centerIn: parent
+                                            text: "Ctrl+,"
+                                            font.pixelSize: 10
+                                            color: win.mutedColor
+                                        }
+                                    }
+
+                                    SleekIconButton {
+                                        Layout.preferredWidth: 30
+                                        Layout.preferredHeight: 30
+                                        iconName: "close"
+                                        iconSize: 15
+                                        tooltipText: qsTr("Close") + " (Esc)"
+                                        accentColor: win.appAccent
+                                        foregroundColor: win.appForeground
+                                        mutedColor: win.mutedColor
+                                        reducedMotion: backend.reducedMotion
+                                        onClicked: win.settingsOpen = false
+                                    }
+                                }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 1
+                                    color: win.borderColor
+                                }
+
                                 Flickable {
                                     id: settingsFlickable
-                                    anchors.fill: parent
-                                    anchors.margins: win.compactLayout ? 16 : 24
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    Layout.margins: win.compactLayout ? 14 : 20
                                     contentWidth: width
                                     contentHeight: settingsCol.implicitHeight
                                     boundsBehavior: Flickable.StopAtBounds
@@ -2654,9 +2868,8 @@ ApplicationWindow {
 
                                     ColumnLayout {
                                         id: settingsCol
-                                        width: Math.min(parent.width, 900)
-                                        x: Math.max(0, Math.round((parent.width - width) / 2))
-                                        spacing: 18
+                                        width: parent.width
+                                        spacing: 16
 
                                         // Appearance & Theme Customizer Card
                                         Rectangle {
@@ -3856,13 +4069,42 @@ ApplicationWindow {
                 }
             }
 
-            // Bottom player bar
+            // Bottom player bar (with subtle live mini-visualizer ribbon when playing)
             Rectangle {
                 id: playerBar
                 visible: !win.fullscreenVisualizer
                 Layout.fillWidth: true
                 Layout.preferredHeight: 92
+                clip: true
                 color: win.panelColor
+
+                VisualizerView {
+                    id: miniBarVisualizer
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 36
+                    miniMode: true
+                    engine: backend.audioEngine
+                    accent: backend.visualizerPalette === "theme"
+                            ? win.appAccent
+                            : (backend.currentArtworkAccent !== "" ? backend.currentArtworkAccent : win.appAccent)
+                    background: "transparent"
+                    colorPalette: backend.visualizerPalette
+                    customColor: backend.visualizerCustomColor
+                    sensitivity: backend.visualizerSensitivity
+                    reducedMotion: backend.reducedMotion
+                    active: backend.playing && !win.visualizerOpen && !win.fullscreenVisualizer && !win.miniPlayer && win.visible
+                    opacity: active ? (win.appLight ? 0.24 : 0.36) : 0.0
+                    visible: opacity > 0.01
+
+                    Behavior on opacity {
+                        NumberAnimation {
+                            duration: backend.reducedMotion ? 0 : 360
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+                }
 
                 Rectangle {
                     anchors.left: parent.left
@@ -4120,6 +4362,22 @@ ApplicationWindow {
                             mutedColor: win.mutedColor
                             reducedMotion: backend.reducedMotion
                             onClicked: win.toggleLyrics()
+                        }
+
+                        SleekIconButton {
+                            id: visualizerBarBtn
+                            objectName: "visualizerBarBtn"
+                            Layout.preferredWidth: 30
+                            Layout.preferredHeight: 30
+                            iconName: "waveform"
+                            iconSize: 15
+                            active: win.visualizerOpen || win.fullscreenVisualizer
+                            tooltipText: qsTr("Visualizer") + " (V)"
+                            accentColor: win.appAccent
+                            foregroundColor: win.appForeground
+                            mutedColor: win.mutedColor
+                            reducedMotion: backend.reducedMotion
+                            onClicked: win.toggleVisualizer()
                         }
 
                         SleekIconButton {
@@ -4460,14 +4718,16 @@ ApplicationWindow {
                     { keys: "Ctrl+← / →", action: qsTr("Previous or next track") },
                     { keys: "Ctrl+M", action: qsTr("Mute or unmute") },
                     { keys: "Ctrl+F", action: qsTr("Search library") },
-                    { keys: "1 – 7", action: qsTr("Switch library views") },
+                    { keys: "1 – 5", action: qsTr("Switch library views") },
+                    { keys: "V", action: qsTr("Toggle visualizer") },
+                    { keys: "F", action: qsTr("Toggle fullscreen visualizer") },
                     { keys: "N", action: qsTr("Show or hide the now playing pane") },
                     { keys: "U", action: qsTr("Show or hide the queue") },
                     { keys: "L", action: qsTr("Show or hide synced lyrics") },
                     { keys: "M", action: qsTr("Toggle compact mini-player") },
                     { keys: "E", action: qsTr("Show or hide the equalizer") },
                     { keys: "I", action: qsTr("Inspect or edit current track tags") },
-                    { keys: "F", action: qsTr("Toggle fullscreen visualizer") },
+                    { keys: "Ctrl+,", action: qsTr("Settings") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Q", action: qsTr("Quit") }
                 ]
@@ -4520,9 +4780,14 @@ ApplicationWindow {
             appAccentForeground: win.appAccentForeground
             mutedColor: win.mutedColor
             selectionColor: win.selectionColor
+            activeWindow: miniWindow.visible
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
             onExpandRequested: win.exitMiniPlayer()
+            onVisualizerRequested: {
+                win.exitMiniPlayer()
+                win.visualizerOpen = true
+            }
 
             Shortcut { sequence: "Space"; enabled: miniWindow.visible; onActivated: backend.togglePlayback() }
             Shortcut { sequence: "Left"; enabled: miniWindow.visible; onActivated: backend.seekRelative(-5) }

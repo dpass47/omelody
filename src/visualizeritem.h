@@ -27,6 +27,7 @@ class VisualizerItem : public QQuickPaintedItem {
     Q_PROPERTY(QString trackTitle READ trackTitle WRITE setTrackTitle NOTIFY trackInfoChanged)
     Q_PROPERTY(QString trackArtist READ trackArtist WRITE setTrackArtist NOTIFY trackInfoChanged)
     Q_PROPERTY(bool hideCenterBanner READ hideCenterBanner WRITE setHideCenterBanner NOTIFY styleChanged)
+    Q_PROPERTY(bool miniMode READ miniMode WRITE setMiniMode NOTIFY styleChanged)
     Q_PROPERTY(QColor primaryColor READ primaryColor NOTIFY primaryColorChanged)
     Q_PROPERTY(bool receivingAudio READ receivingAudio NOTIFY telemetryChanged)
     Q_PROPERTY(int frameCount READ frameCount NOTIFY telemetryChanged)
@@ -86,6 +87,9 @@ public:
     bool hideCenterBanner() const { return m_hideCenterBanner; }
     void setHideCenterBanner(bool hide);
 
+    bool miniMode() const { return m_miniMode; }
+    void setMiniMode(bool mini);
+
     QColor primaryColor() const;
 
     bool receivingAudio() const { return m_receivingAudio; }
@@ -130,6 +134,7 @@ private:
     void paintCliampTubeAmp(QPainter *p, const QRectF &rect);                 // 8: TubeAmp (tubeamp.lua)
     void paintCliampNightrider(QPainter *p, const QRectF &rect);              // 9: Nightrider (nightrider.lua)
     void paintCliampLedBurst(QPainter *p, const QRectF &rect);                // 10: LED Burst (led-burst.lua)
+    void paintMiniRibbon(QPainter *p, const QRectF &rect);                    // Subtle bottom-bar / mini-player ribbon
 
     static constexpr size_t kHistoryFrames = 14;
 
@@ -149,6 +154,8 @@ private:
     QString m_trackTitle;
     QString m_trackArtist;
     bool m_hideCenterBanner = false;
+    bool m_miniMode = false;
+    bool m_analysisAcquired = false;
     bool m_receivingAudio = false;
     int m_frameCount = 0;
     qreal m_shaderTime = 0.0;

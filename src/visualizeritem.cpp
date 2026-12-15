@@ -88,8 +88,10 @@ VisualizerItem::VisualizerItem(QQuickItem *parent) : QQuickPaintedItem(parent) {
 
 VisualizerItem::~VisualizerItem() {
     m_timer.stop();
-    if (m_engine && m_active)
-        m_engine->setAnalysisEnabled(false);
+    if (m_engine && m_analysisAcquired) {
+        m_engine->releaseAnalysis();
+        m_analysisAcquired = false;
+    }
 }
 
 void VisualizerItem::setAccent(const QColor &color) {
@@ -216,12 +218,23 @@ void VisualizerItem::setHideCenterBanner(bool hide) {
     emit styleChanged();
 }
 
+void VisualizerItem::setMiniMode(bool mini) {
+    if (m_miniMode == mini)
+        return;
+    m_miniMode = mini;
+    setOpaquePainting(!m_miniMode);
+    emit styleChanged();
+    update();
+}
+
 void VisualizerItem::setEngine(QObject *engine) {
     auto *audio = qobject_cast<AudioEngine *>(engine);
     if (m_engine == audio)
         return;
-    if (m_engine && m_active)
-        m_engine->setAnalysisEnabled(false);
+    if (m_engine && m_analysisAcquired) {
+        m_engine->releaseAnalysis();
+        m_analysisAcquired = false;
+    }
     m_engine = audio;
     syncActiveState();
     emit engineChanged();
@@ -284,8 +297,15 @@ void VisualizerItem::computeTenBands(std::array<qreal, 10> &outBands) const {
 }
 
 void VisualizerItem::syncActiveState() {
-    if (m_engine)
-        m_engine->setAnalysisEnabled(m_active);
+    const bool wantAnalysis = m_active && m_engine != nullptr;
+    if (wantAnalysis && !m_analysisAcquired) {
+        m_engine->acquireAnalysis();
+        m_analysisAcquired = true;
+    } else if (!wantAnalysis && m_analysisAcquired) {
+        if (m_engine)
+            m_engine->releaseAnalysis();
+        m_analysisAcquired = false;
+    }
     if (m_active && m_engine) {
         if (!m_timer.isActive())
             m_timer.start();
@@ -413,7 +433,7 @@ void VisualizerItem::tick() {
     if (m_palette == QStringLiteral("rainbow") && (m_frameCount % 3 == 0))
         emit primaryColorChanged();
 
-    if (m_mode == 4 || m_mode == 5) {
+    if (!m_miniMode && (m_mode == 4 || m_mode == 5)) {
         emit shaderUniformsChanged();
     } else {
         update();
@@ -426,6 +446,11 @@ void VisualizerItem::paint(QPainter *painter) {
         return;
 
     painter->setRenderHint(QPainter::Antialiasing, true);
+
+    if (m_miniMode) {
+        paintMiniRibbon(painter, bounds);
+        return;
+    }
 
     const QColor stageBg = m_background.lightness() > 140 ? m_background.darker(104) : m_background.darker(150);
     painter->fillRect(bounds, stageBg);
@@ -1193,4 +1218,43 @@ void VisualizerItem::paintOscilloscope(QPainter *p, const QRectF &rect, bool ful
 
     if (m_history.empty())
         drawTrace(m_frame.waveform, 0.5, 1.6, true);
+}
+
+void VisualizerItem::paintMiniRibbon(QPainter *p, const QRectF &rect) {
+    // Whisper-subtle, center-symmetrical live spectrum ribbon for the bottom player bar
+    // and floating mini-player: bass breathes gently behind transport controls while
+    // treble feathers smoothly toward both edges.
+    const int bars = qBound(24, static_cast<int>(rect.width() / 11.0), 64);
+    const qreal slot = rect.width() / static_cast<qreal>(bars);
+    const qreal barW = qMax<qreal>(2.0, slot * 0.52);
+    const qreal half = static_cast<qreal>(bars - 1) * 0.5;
+
+    for (int i = 0; i < bars; ++i) {
+        // Distance from center (0.0 at center bass, 1.0 at outer treble edges)
+        const qreal dist = half > 0.0 ? std::abs(static_cast<qreal>(i) - half) / half : 0.0;
+        const int srcIdx = qBound(0, static_cast<int>(dist * (AudioAnalysisFrame::kSpectrumBands - 1)),
+                                  AudioAnalysisFrame::kSpectrumBands - 1);
+        const qreal raw = qBound<qreal>(0.0, static_cast<qreal>(m_frame.spectrum[static_cast<size_t>(srcIdx)]) * m_sensitivity, 1.0);
+        // Smooth raised-cosine edge fade so outer ends dissolve softly into the bar
+        const qreal edgeFade = 0.25 + 0.75 * std::cos(dist * 1.38);
+        const qreal level = qBound<qreal>(0.04, raw * edgeFade, 1.0);
+        const qreal barH = qMax<qreal>(2.0, level * (rect.height() - 2.0));
+
+        const qreal x = rect.left() + i * slot + (slot - barW) * 0.5;
+        const qreal y = rect.bottom() - barH;
+        const qreal t = static_cast<qreal>(i) / static_cast<qreal>(qMax(1, bars - 1));
+
+        QColor topColor = samplePalette(t, raw);
+        topColor.setAlphaF(qBound<qreal>(0.22, 0.28 + raw * 0.62, 0.92) * edgeFade);
+        QColor botColor = topColor;
+        botColor.setAlphaF(topColor.alphaF() * 0.12);
+
+        QLinearGradient grad(x, y, x, rect.bottom());
+        grad.setColorAt(0.0, topColor);
+        grad.setColorAt(1.0, botColor);
+
+        p->setPen(Qt::NoPen);
+        p->setBrush(grad);
+        p->drawRoundedRect(QRectF(x, y, barW, barH), barW * 0.5, barW * 0.5);
+    }
 }

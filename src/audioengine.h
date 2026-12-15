@@ -64,6 +64,8 @@ public:
     void setVolume(double volume);
     void setMuted(bool muted);
     void setAnalysisEnabled(bool enabled);
+    void acquireAnalysis();
+    void releaseAnalysis();
 
     // Gapless & crossfade
     void setGapless(bool enabled);
@@ -164,6 +166,7 @@ private:
 
     // PCM / FFT tap
     std::atomic<bool> m_analysisEnabled{false};
+    int m_analysisConsumers = 0;
     QMutex m_pcmMutex;
     std::array<float, kFftSize> m_pcmRing{};
     int m_pcmWritePos = 0;
