@@ -47,13 +47,15 @@ Rectangle {
                 color: root.appForeground
             }
 
-            ToolButton {
-                Layout.preferredWidth: 28
-                Layout.preferredHeight: 28
-                focusPolicy: Qt.NoFocus
-                contentItem: Item {
-                    Icon { anchors.centerIn: parent; name: "close"; size: 15; color: root.mutedColor }
-                }
+            SleekIconButton {
+                Layout.preferredWidth: 26
+                Layout.preferredHeight: 26
+                iconName: "close"
+                iconSize: 14
+                accentColor: root.appAccent
+                foregroundColor: root.appForeground
+                mutedColor: root.mutedColor
+                reducedMotion: backend.reducedMotion
                 onClicked: root.closeRequested()
             }
         }
@@ -104,49 +106,62 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             visible: backend.hasCurrentTrack
-            spacing: 8
+            spacing: 6
 
-            Button {
+            SleekButton {
                 id: npInfoBtn
                 Layout.fillWidth: true
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
+                variant: "subtle"
+                iconName: "info"
+                iconSize: 13
+                text: qsTr("Info")
+                implicitHeight: 30
+                cornerRadius: 15
+                fontSize: 11
+                horizontalPadding: 8
+                accentColor: root.appAccent
+                foregroundColor: root.appForeground
+                mutedColor: root.mutedColor
+                reducedMotion: backend.reducedMotion
                 onClicked: root.openInfoRequested(backend.currentTrackId)
-                contentItem: RowLayout {
-                    spacing: 6
-                    Item { Layout.fillWidth: true }
-                    Icon { name: "info"; size: 14; color: root.appForeground }
-                    Label { text: qsTr("Info"); font.pixelSize: 12; color: root.appForeground }
-                    Item { Layout.fillWidth: true }
-                }
             }
 
-            Button {
+            SleekButton {
                 Layout.fillWidth: true
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
+                variant: "subtle"
+                iconName: "lyrics"
+                iconSize: 13
+                useCustomIconColor: backend.lyricsModel.hasLyrics
+                iconColor: root.appAccent
+                text: qsTr("Lyrics")
+                implicitHeight: 30
+                cornerRadius: 15
+                fontSize: 11
+                horizontalPadding: 8
+                accentColor: root.appAccent
+                foregroundColor: root.appForeground
+                mutedColor: root.mutedColor
+                reducedMotion: backend.reducedMotion
                 onClicked: root.openLyricsRequested()
-                contentItem: RowLayout {
-                    spacing: 6
-                    Item { Layout.fillWidth: true }
-                    Icon { name: "lyrics"; size: 14; color: backend.lyricsModel.hasLyrics ? root.appAccent : root.appForeground }
-                    Label { text: qsTr("Lyrics"); font.pixelSize: 12; color: root.appForeground }
-                    Item { Layout.fillWidth: true }
-                }
             }
 
-            Button {
+            SleekButton {
                 Layout.fillWidth: true
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
+                variant: "subtle"
+                iconName: "eq"
+                iconSize: 13
+                useCustomIconColor: backend.eqEnabled
+                iconColor: root.appAccent
+                text: qsTr("EQ")
+                implicitHeight: 30
+                cornerRadius: 15
+                fontSize: 11
+                horizontalPadding: 8
+                accentColor: root.appAccent
+                foregroundColor: root.appForeground
+                mutedColor: root.mutedColor
+                reducedMotion: backend.reducedMotion
                 onClicked: root.openEqRequested()
-                contentItem: RowLayout {
-                    spacing: 6
-                    Item { Layout.fillWidth: true }
-                    Icon { name: "eq"; size: 14; color: backend.eqEnabled ? root.appAccent : root.appForeground }
-                    Label { text: qsTr("EQ"); font.pixelSize: 12; color: root.appForeground }
-                    Item { Layout.fillWidth: true }
-                }
             }
         }
 

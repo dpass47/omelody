@@ -42,11 +42,15 @@ ColumnLayout {
             onActivated: index => backend.applyEqPreset(backend.eqPresetNames[index])
         }
 
-        Button {
+        SleekButton {
+            variant: "ghost"
             text: qsTr("Reset")
-            flat: true
-            focusPolicy: Qt.NoFocus
-            Material.roundedScale: theme.radius
+            implicitHeight: 28
+            cornerRadius: 14
+            fontSize: 12
+            accentColor: root.appAccent
+            mutedColor: root.mutedColor
+            reducedMotion: backend.reducedMotion
             onClicked: backend.resetEqualizer()
         }
     }

@@ -61,33 +61,31 @@ Rectangle {
                 color: backend.lyricsModel.synced ? root.appAccent : root.mutedColor
             }
 
-            ToolButton {
+            SleekIconButton {
                 id: fetchLyricsHeaderBtn
                 visible: backend.hasCurrentTrack
                 enabled: !backend.fetchingLyrics
-                Layout.preferredWidth: 28
-                Layout.preferredHeight: 28
-                focusPolicy: Qt.NoFocus
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Fetch synced lyrics")
-                contentItem: Item {
-                    Icon {
-                        anchors.centerIn: parent
-                        name: "refresh"
-                        size: 14
-                        color: fetchLyricsHeaderBtn.hovered ? root.appAccent : root.mutedColor
-                    }
-                }
+                Layout.preferredWidth: 26
+                Layout.preferredHeight: 26
+                iconName: "refresh"
+                iconSize: 13
+                tooltipText: qsTr("Fetch synced lyrics")
+                accentColor: root.appAccent
+                foregroundColor: root.appAccent
+                mutedColor: root.mutedColor
+                reducedMotion: backend.reducedMotion
                 onClicked: backend.fetchLyricsForCurrentTrack()
             }
 
-            ToolButton {
-                Layout.preferredWidth: 28
-                Layout.preferredHeight: 28
-                focusPolicy: Qt.NoFocus
-                contentItem: Item {
-                    Icon { anchors.centerIn: parent; name: "close"; size: 15; color: root.mutedColor }
-                }
+            SleekIconButton {
+                Layout.preferredWidth: 26
+                Layout.preferredHeight: 26
+                iconName: "close"
+                iconSize: 14
+                accentColor: root.appAccent
+                foregroundColor: root.appForeground
+                mutedColor: root.mutedColor
+                reducedMotion: backend.reducedMotion
                 onClicked: root.closeRequested()
             }
         }
@@ -170,25 +168,24 @@ Rectangle {
                 font.pixelSize: 12
                 color: root.mutedColor
             }
-            Button {
+            SleekButton {
                 id: fetchLyricsEmptyBtn
                 visible: backend.hasCurrentTrack
                 enabled: !backend.fetchingLyrics
                 Layout.alignment: Qt.AlignHCenter
                 Layout.topMargin: 4
+                variant: "primary"
                 text: backend.fetchingLyrics ? qsTr("Fetching…") : qsTr("Fetch synced lyrics")
-                highlighted: true
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
+                implicitHeight: 32
+                cornerRadius: 16
+                fontSize: 12
+                horizontalPadding: 14
+                accentColor: root.appAccent
+                accentForeground: root.appAccentForeground
+                foregroundColor: root.appForeground
+                mutedColor: root.mutedColor
+                reducedMotion: backend.reducedMotion
                 onClicked: backend.fetchLyricsForCurrentTrack()
-                contentItem: Label {
-                    text: fetchLyricsEmptyBtn.text
-                    font.pixelSize: 12
-                    font.bold: true
-                    color: root.appAccentForeground
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
             }
             Item { Layout.fillHeight: true }
         }

@@ -96,6 +96,11 @@ ApplicationWindow {
     Material.foreground: win.appForeground
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
+    readonly property bool compactLayout: win.width < 940
+    readonly property bool mediumLayout: win.width < 1140
+    readonly property int sidebarWidth: win.width < 880 ? 184 : (win.width < 1120 ? 206 : 228)
+    readonly property int rightPaneWidth: win.width < 940 ? 248 : (win.width < 1200 ? 276 : 300)
+    readonly property int uiAnimMs: backend.reducedMotion ? 0 : 180
 
     // 0: All songs, 1: Albums, 2: Artists, 3: Favorites, 4: Playlists, 5: Visualizer, 6: Settings
     property int currentView: 0
@@ -281,9 +286,16 @@ ApplicationWindow {
                 Rectangle {
                     id: sidebar
                     visible: !win.fullscreenVisualizer
-                    Layout.preferredWidth: 242
+                    Layout.preferredWidth: win.sidebarWidth
                     Layout.fillHeight: true
                     color: win.panelColor
+
+                    Behavior on Layout.preferredWidth {
+                        NumberAnimation {
+                            duration: win.uiAnimMs
+                            easing.type: Easing.OutCubic
+                        }
+                    }
 
                     Rectangle {
                         anchors.top: parent.top
@@ -356,21 +368,41 @@ ApplicationWindow {
                                 readonly property bool active: win.currentView === modelData.idx
 
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 38
+                                Layout.preferredHeight: 36
                                 radius: 8
                                 color: active ? Qt.alpha(win.appAccent, win.appLight ? 0.14 : 0.16)
                                               : (navHover.hovered ? Qt.alpha(win.selectionColor, 0.55) : "transparent")
 
+                                Behavior on color {
+                                    ColorAnimation {
+                                        duration: backend.reducedMotion ? 0 : 130
+                                        easing.type: Easing.OutCubic
+                                    }
+                                }
+
                                 HoverHandler { id: navHover }
 
                                 Rectangle {
-                                    visible: navItem.active
                                     anchors.left: parent.left
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: 3
-                                    height: 18
+                                    height: navItem.active ? 18 : 0
+                                    opacity: navItem.active ? 1.0 : 0.0
                                     radius: 1.5
                                     color: win.appAccent
+
+                                    Behavior on height {
+                                        NumberAnimation {
+                                            duration: backend.reducedMotion ? 0 : 160
+                                            easing.type: Easing.OutCubic
+                                        }
+                                    }
+                                    Behavior on opacity {
+                                        NumberAnimation {
+                                            duration: backend.reducedMotion ? 0 : 140
+                                            easing.type: Easing.OutCubic
+                                        }
+                                    }
                                 }
 
                                 MouseArea {
@@ -456,22 +488,17 @@ ApplicationWindow {
                                     }
                                 }
 
-                                ToolButton {
+                                SleekIconButton {
                                     id: srcRescanBtn
-                                    Layout.preferredWidth: 28
-                                    Layout.preferredHeight: 28
-                                    focusPolicy: Qt.NoFocus
-                                    Material.roundedScale: theme.radius
-                                    ToolTip.visible: hovered
-                                    ToolTip.text: qsTr("Rescan folder")
-                                    contentItem: Item {
-                                        Icon {
-                                            anchors.centerIn: parent
-                                            name: "refresh"
-                                            size: 14
-                                            color: srcRescanBtn.hovered ? win.appAccent : win.mutedColor
-                                        }
-                                    }
+                                    Layout.preferredWidth: 26
+                                    Layout.preferredHeight: 26
+                                    iconName: "refresh"
+                                    iconSize: 13
+                                    tooltipText: qsTr("Rescan folder")
+                                    accentColor: win.appAccent
+                                    foregroundColor: win.appAccent
+                                    mutedColor: win.mutedColor
+                                    reducedMotion: backend.reducedMotion
                                     onClicked: backend.rescanSource(srcRow.sourceId)
                                 }
                             }
@@ -479,29 +506,24 @@ ApplicationWindow {
 
                         Item { Layout.fillHeight: true }
 
-                        Button {
+                        SleekButton {
                             id: addFolderSidebarBtn
                             Layout.fillWidth: true
+                            variant: "subtle"
+                            iconName: "folder-plus"
+                            iconSize: 14
+                            text: backend.scanning ? qsTr("Scanning…") : qsTr("Add music folder")
+                            implicitHeight: 34
+                            cornerRadius: 8
+                            fontSize: 12
+                            boldText: true
                             enabled: !backend.scanning
-                            focusPolicy: Qt.NoFocus
-                            Material.roundedScale: theme.radius
+                            accentColor: win.appAccent
+                            accentForeground: win.appAccentForeground
+                            foregroundColor: win.appForeground
+                            mutedColor: win.mutedColor
+                            reducedMotion: backend.reducedMotion
                             onClicked: backend.chooseFolder()
-                            contentItem: RowLayout {
-                                spacing: 8
-                                Item { Layout.fillWidth: true }
-                                Icon {
-                                    name: "folder-plus"
-                                    size: 15
-                                    color: win.appForeground
-                                }
-                                Label {
-                                    text: backend.scanning ? qsTr("Scanning…") : qsTr("Add music folder")
-                                    font.pixelSize: 12
-                                    font.bold: true
-                                    color: win.appForeground
-                                }
-                                Item { Layout.fillWidth: true }
-                            }
                         }
                     }
                 }
@@ -538,9 +560,9 @@ ApplicationWindow {
                         RowLayout {
                             visible: !win.fullscreenVisualizer
                             Layout.fillWidth: true
-                            Layout.leftMargin: 24
-                            Layout.rightMargin: 24
-                            Layout.topMargin: 18
+                            Layout.leftMargin: win.compactLayout ? 16 : 24
+                            Layout.rightMargin: win.compactLayout ? 16 : 24
+                            Layout.topMargin: win.compactLayout ? 14 : 18
                             Layout.bottomMargin: 12
                             spacing: 14
 
@@ -584,12 +606,16 @@ ApplicationWindow {
 
                             // Pill search box
                             Rectangle {
-                                Layout.preferredWidth: Math.min(340, win.width * 0.32)
-                                Layout.preferredHeight: 38
-                                radius: 19
+                                Layout.preferredWidth: Math.max(190, Math.min(340, win.width * 0.30))
+                                Layout.preferredHeight: 36
+                                radius: 18
                                 color: win.surfaceColor
                                 border.color: searchField.activeFocus ? win.appAccent : win.borderColor
                                 border.width: 1
+
+                                Behavior on border.color {
+                                    ColorAnimation { duration: backend.reducedMotion ? 0 : 140 }
+                                }
 
                                 RowLayout {
                                     anchors.fill: parent
@@ -622,16 +648,17 @@ ApplicationWindow {
                                         onTextEdited: backend.setSearchQuery(text)
                                     }
 
-                                    ToolButton {
+                                    SleekIconButton {
                                         visible: backend.searchActive
                                         Layout.preferredWidth: 26
                                         Layout.preferredHeight: 26
-                                        focusPolicy: Qt.NoFocus
-                                        ToolTip.visible: hovered
-                                        ToolTip.text: qsTr("Clear search")
-                                        contentItem: Item {
-                                            Icon { anchors.centerIn: parent; name: "close"; size: 13; color: win.mutedColor }
-                                        }
+                                        iconName: "close"
+                                        iconSize: 13
+                                        tooltipText: qsTr("Clear search")
+                                        accentColor: win.appAccent
+                                        foregroundColor: win.appForeground
+                                        mutedColor: win.mutedColor
+                                        reducedMotion: backend.reducedMotion
                                         onClicked: {
                                             backend.clearSearch()
                                             searchField.focus = false
@@ -666,13 +693,15 @@ ApplicationWindow {
                                     font.pixelSize: 12
                                     elide: Text.ElideRight
                                 }
-                                ToolButton {
-                                    Layout.preferredWidth: 28
-                                    Layout.preferredHeight: 28
-                                    focusPolicy: Qt.NoFocus
-                                    contentItem: Item {
-                                        Icon { anchors.centerIn: parent; name: "close"; size: 14; color: win.mutedColor }
-                                    }
+                                SleekIconButton {
+                                    Layout.preferredWidth: 26
+                                    Layout.preferredHeight: 26
+                                    iconName: "close"
+                                    iconSize: 13
+                                    accentColor: win.appAccent
+                                    foregroundColor: win.appForeground
+                                    mutedColor: win.mutedColor
+                                    reducedMotion: backend.reducedMotion
                                     onClicked: backend.dismissMessages()
                                 }
                             }
@@ -681,8 +710,8 @@ ApplicationWindow {
                         Rectangle {
                             visible: !win.fullscreenVisualizer && backend.statusMessage !== "" && backend.errorMessage === ""
                             Layout.fillWidth: true
-                            Layout.leftMargin: 24
-                            Layout.rightMargin: 24
+                            Layout.leftMargin: win.compactLayout ? 16 : 24
+                            Layout.rightMargin: win.compactLayout ? 16 : 24
                             Layout.bottomMargin: 8
                             Layout.preferredHeight: 38
                             radius: 8
@@ -702,13 +731,15 @@ ApplicationWindow {
                                     font.pixelSize: 12
                                     elide: Text.ElideRight
                                 }
-                                ToolButton {
-                                    Layout.preferredWidth: 28
-                                    Layout.preferredHeight: 28
-                                    focusPolicy: Qt.NoFocus
-                                    contentItem: Item {
-                                        Icon { anchors.centerIn: parent; name: "close"; size: 14; color: win.mutedColor }
-                                    }
+                                SleekIconButton {
+                                    Layout.preferredWidth: 26
+                                    Layout.preferredHeight: 26
+                                    iconName: "close"
+                                    iconSize: 13
+                                    accentColor: win.appAccent
+                                    foregroundColor: win.appForeground
+                                    mutedColor: win.mutedColor
+                                    reducedMotion: backend.reducedMotion
                                     onClicked: backend.dismissMessages()
                                 }
                             }
@@ -721,11 +752,27 @@ ApplicationWindow {
                             color: win.borderColor
                         }
 
-                        // Page stack
+                        // Page stack with gentle crossfade on view switch
                         StackLayout {
+                            id: pageStack
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             currentIndex: win.effectivePage
+
+                            onCurrentIndexChanged: {
+                                if (!backend.reducedMotion)
+                                    pageFadeAnim.restart()
+                            }
+
+                            NumberAnimation {
+                                id: pageFadeAnim
+                                target: pageStack
+                                property: "opacity"
+                                from: 0.72
+                                to: 1.0
+                                duration: 150
+                                easing.type: Easing.OutCubic
+                            }
 
                             // Page 0: Empty welcome state
                             Item {
@@ -768,23 +815,25 @@ ApplicationWindow {
                                         font.pixelSize: 13
                                     }
 
-                                    Button {
+                                    SleekButton {
                                         id: emptyChooseBtn
                                         objectName: "emptyChooseBtn"
                                         Layout.alignment: Qt.AlignHCenter
                                         Layout.topMargin: 8
+                                        variant: "primary"
+                                        iconName: "folder-plus"
+                                        iconSize: 15
                                         text: qsTr("Choose music folder")
-                                        highlighted: true
-                                        focusPolicy: Qt.NoFocus
-                                        Material.roundedScale: theme.radius
+                                        implicitHeight: 36
+                                        cornerRadius: 18
+                                        fontSize: 13
+                                        horizontalPadding: 18
+                                        accentColor: win.appAccent
+                                        accentForeground: win.appAccentForeground
+                                        foregroundColor: win.appForeground
+                                        mutedColor: win.mutedColor
+                                        reducedMotion: backend.reducedMotion
                                         onClicked: backend.chooseFolder()
-                                        contentItem: Label {
-                                            text: emptyChooseBtn.text
-                                            font: emptyChooseBtn.font
-                                            color: win.appAccentForeground
-                                            horizontalAlignment: Text.AlignHCenter
-                                            verticalAlignment: Text.AlignVCenter
-                                        }
                                     }
                                 }
                             }
@@ -899,12 +948,18 @@ ApplicationWindow {
                                                 spacing: 8
                                                 clip: true
                                                 model: backend.searchArtistsModel
-                                                delegate: Button {
+                                                delegate: SleekButton {
                                                     id: srArtist
                                                     required property string name
+                                                    variant: "pill"
                                                     text: srArtist.name
-                                                    focusPolicy: Qt.NoFocus
-                                                    Material.roundedScale: theme.radius
+                                                    implicitHeight: 30
+                                                    fontSize: 12
+                                                    accentColor: win.appAccent
+                                                    accentForeground: win.appAccentForeground
+                                                    foregroundColor: win.appForeground
+                                                    mutedColor: win.mutedColor
+                                                    reducedMotion: backend.reducedMotion
                                                     onClicked: {
                                                         backend.clearSearch()
                                                         win.currentView = 2
@@ -959,7 +1014,8 @@ ApplicationWindow {
 
                                         Flow {
                                             Layout.fillWidth: true
-                                            spacing: 6
+                                            Layout.alignment: Qt.AlignVCenter
+                                            spacing: 5
 
                                             Repeater {
                                                 model: [
@@ -969,41 +1025,35 @@ ApplicationWindow {
                                                     { id: "added", label: qsTr("Recently added") },
                                                     { id: "duplicates", label: qsTr("Duplicates") }
                                                 ]
-                                                delegate: Button {
-                                                    id: filterChip
+                                                delegate: SleekButton {
                                                     required property var modelData
+                                                    variant: "pill"
                                                     text: modelData.label
-                                                    highlighted: backend.smartFilter === modelData.id
-                                                    focusPolicy: Qt.NoFocus
-                                                    implicitHeight: 34
-                                                    topInset: 0
-                                                    bottomInset: 0
-                                                    leftPadding: 10
-                                                    rightPadding: 10
-                                                    Material.roundedScale: theme.radius
+                                                    active: backend.smartFilter === modelData.id
+                                                    implicitHeight: 28
+                                                    fontSize: 11
+                                                    horizontalPadding: 11
+                                                    accentColor: win.appAccent
+                                                    accentForeground: win.appAccentForeground
+                                                    foregroundColor: win.appForeground
+                                                    mutedColor: win.mutedColor
+                                                    reducedMotion: backend.reducedMotion
                                                     onClicked: backend.setSmartFilter(modelData.id)
-                                                    contentItem: Label {
-                                                        text: filterChip.text
-                                                        font.pixelSize: 12
-                                                        font.bold: filterChip.highlighted
-                                                        color: filterChip.highlighted ? win.appAccentForeground : win.appForeground
-                                                        horizontalAlignment: Text.AlignHCenter
-                                                        verticalAlignment: Text.AlignVCenter
-                                                    }
                                                 }
                                             }
                                         }
 
                                         Label {
                                             text: qsTr("%Ln tracks", "", backend.tracksModel.count)
-                                            font.pixelSize: 12
+                                            font.pixelSize: 11
                                             color: win.mutedColor
                                         }
 
                                         ComboBox {
                                             id: sortCombo
                                             visible: backend.smartFilter === "all"
-                                            Layout.preferredWidth: 148
+                                            Layout.preferredWidth: win.compactLayout ? 124 : 144
+                                            implicitHeight: 30
                                             readonly property var keys: ["title", "artist", "album", "year", "duration", "added", "plays"]
                                             model: [
                                                 qsTr("Sort: Title"),
@@ -1016,26 +1066,22 @@ ApplicationWindow {
                                             ]
                                             currentIndex: Math.max(0, keys.indexOf(backend.trackSortBy))
                                             focusPolicy: Qt.NoFocus
-                                            Material.roundedScale: theme.radius
+                                            Material.roundedScale: Material.SmallScale
                                             onActivated: index => backend.setTrackSort(keys[index], backend.trackSortAscending)
                                         }
 
-                                        ToolButton {
+                                        SleekIconButton {
                                             id: sortDirBtn
                                             visible: backend.smartFilter === "all"
-                                            Layout.preferredWidth: 32
-                                            Layout.preferredHeight: 32
-                                            focusPolicy: Qt.NoFocus
-                                            ToolTip.visible: hovered
-                                            ToolTip.text: qsTr("Toggle sort direction")
-                                            contentItem: Item {
-                                                Icon {
-                                                    anchors.centerIn: parent
-                                                    name: backend.trackSortAscending ? "arrow-up" : "arrow-down"
-                                                    size: 15
-                                                    color: sortDirBtn.hovered ? win.appAccent : win.mutedColor
-                                                }
-                                            }
+                                            Layout.preferredWidth: 28
+                                            Layout.preferredHeight: 28
+                                            iconName: backend.trackSortAscending ? "arrow-up" : "arrow-down"
+                                            iconSize: 14
+                                            tooltipText: qsTr("Toggle sort direction")
+                                            accentColor: win.appAccent
+                                            foregroundColor: win.appAccent
+                                            mutedColor: win.mutedColor
+                                            reducedMotion: backend.reducedMotion
                                             onClicked: backend.setTrackSort(backend.trackSortBy, !backend.trackSortAscending)
                                         }
                                     }
@@ -1224,8 +1270,8 @@ ApplicationWindow {
                                                     spacing: 18
 
                                                     CoverArt {
-                                                        Layout.preferredWidth: 142
-                                                        Layout.preferredHeight: 142
+                                                        Layout.preferredWidth: win.compactLayout ? 112 : 142
+                                                        Layout.preferredHeight: win.compactLayout ? 112 : 142
                                                         artworkUrl: backend.selectedAlbumArtworkUrl
                                                         accentColor: backend.selectedAlbumAccent
                                                         fallbackAccent: win.appAccent
@@ -1238,16 +1284,20 @@ ApplicationWindow {
                                                         Layout.fillWidth: true
                                                         spacing: 5
 
-                                                        Button {
-                                                            flat: true
-                                                            focusPolicy: Qt.NoFocus
-                                                            Material.roundedScale: theme.radius
+                                                        SleekButton {
+                                                            variant: "ghost"
+                                                            iconName: "back"
+                                                            iconSize: 13
+                                                            text: qsTr("All albums")
+                                                            implicitHeight: 26
+                                                            horizontalPadding: 6
+                                                            fontSize: 12
+                                                            accentColor: win.appAccent
+                                                            accentForeground: win.appAccentForeground
+                                                            foregroundColor: win.appForeground
+                                                            mutedColor: win.mutedColor
+                                                            reducedMotion: backend.reducedMotion
                                                             onClicked: backend.closeAlbum()
-                                                            contentItem: RowLayout {
-                                                                spacing: 6
-                                                                Icon { name: "back"; size: 14; color: win.mutedColor }
-                                                                Label { text: qsTr("All albums"); font.pixelSize: 12; color: win.mutedColor }
-                                                            }
                                                         }
 
                                                         Label {
@@ -1261,7 +1311,7 @@ ApplicationWindow {
                                                         Label {
                                                             Layout.fillWidth: true
                                                             text: backend.selectedAlbumTitle
-                                                            font.pixelSize: 26
+                                                            font.pixelSize: win.compactLayout ? 20 : 26
                                                             font.bold: true
                                                             color: win.appForeground
                                                             elide: Text.ElideRight
@@ -1278,31 +1328,38 @@ ApplicationWindow {
 
                                                     ColumnLayout {
                                                         Layout.alignment: Qt.AlignBottom
-                                                        spacing: 8
+                                                        spacing: 6
 
-                                                        Button {
+                                                        SleekButton {
                                                             id: playAlbumBtn
-                                                            highlighted: true
-                                                            focusPolicy: Qt.NoFocus
-                                                            Material.roundedScale: theme.radius
+                                                            variant: "primary"
+                                                            iconName: "play"
+                                                            iconSize: 13
+                                                            text: qsTr("Play album")
+                                                            implicitHeight: 34
+                                                            cornerRadius: 17
+                                                            fontSize: 12
+                                                            horizontalPadding: 14
+                                                            accentColor: win.appAccent
+                                                            accentForeground: win.appAccentForeground
+                                                            foregroundColor: win.appForeground
+                                                            mutedColor: win.mutedColor
+                                                            reducedMotion: backend.reducedMotion
                                                             onClicked: backend.playAlbum(backend.selectedAlbumTitle, backend.selectedAlbumArtist)
-                                                            contentItem: RowLayout {
-                                                                spacing: 8
-                                                                Icon { name: "play"; size: 14; color: win.appAccentForeground }
-                                                                Label {
-                                                                    text: qsTr("Play album")
-                                                                    font.pixelSize: 13
-                                                                    font.bold: true
-                                                                    color: win.appAccentForeground
-                                                                }
-                                                            }
                                                         }
 
-                                                        Button {
+                                                        SleekButton {
                                                             Layout.fillWidth: true
+                                                            variant: "subtle"
                                                             text: qsTr("Set cover")
-                                                            focusPolicy: Qt.NoFocus
-                                                            Material.roundedScale: theme.radius
+                                                            implicitHeight: 28
+                                                            cornerRadius: 14
+                                                            fontSize: 11
+                                                            accentColor: win.appAccent
+                                                            accentForeground: win.appAccentForeground
+                                                            foregroundColor: win.appForeground
+                                                            mutedColor: win.mutedColor
+                                                            reducedMotion: backend.reducedMotion
                                                             onClicked: backend.chooseAlbumCover(backend.selectedAlbumTitle, backend.selectedAlbumArtist)
                                                         }
                                                     }
@@ -1462,22 +1519,26 @@ ApplicationWindow {
                                                         Layout.fillWidth: true
                                                         spacing: 4
 
-                                                        Button {
-                                                            flat: true
-                                                            focusPolicy: Qt.NoFocus
-                                                            Material.roundedScale: theme.radius
+                                                        SleekButton {
+                                                            variant: "ghost"
+                                                            iconName: "back"
+                                                            iconSize: 13
+                                                            text: qsTr("All artists")
+                                                            implicitHeight: 26
+                                                            horizontalPadding: 6
+                                                            fontSize: 12
+                                                            accentColor: win.appAccent
+                                                            accentForeground: win.appAccentForeground
+                                                            foregroundColor: win.appForeground
+                                                            mutedColor: win.mutedColor
+                                                            reducedMotion: backend.reducedMotion
                                                             onClicked: backend.closeArtist()
-                                                            contentItem: RowLayout {
-                                                                spacing: 6
-                                                                Icon { name: "back"; size: 14; color: win.mutedColor }
-                                                                Label { text: qsTr("All artists"); font.pixelSize: 12; color: win.mutedColor }
-                                                            }
                                                         }
 
                                                         Label {
                                                             Layout.fillWidth: true
                                                             text: backend.selectedArtistName
-                                                            font.pixelSize: 26
+                                                            font.pixelSize: win.compactLayout ? 20 : 26
                                                             font.bold: true
                                                             color: win.appForeground
                                                             elide: Text.ElideRight
@@ -1490,23 +1551,23 @@ ApplicationWindow {
                                                         }
                                                     }
 
-                                                    Button {
+                                                    SleekButton {
                                                         id: playArtistBtn
                                                         Layout.alignment: Qt.AlignBottom
-                                                        highlighted: true
-                                                        focusPolicy: Qt.NoFocus
-                                                        Material.roundedScale: theme.radius
+                                                        variant: "primary"
+                                                        iconName: "play"
+                                                        iconSize: 13
+                                                        text: qsTr("Play artist")
+                                                        implicitHeight: 34
+                                                        cornerRadius: 17
+                                                        fontSize: 12
+                                                        horizontalPadding: 14
+                                                        accentColor: win.appAccent
+                                                        accentForeground: win.appAccentForeground
+                                                        foregroundColor: win.appForeground
+                                                        mutedColor: win.mutedColor
+                                                        reducedMotion: backend.reducedMotion
                                                         onClicked: backend.playArtist(backend.selectedArtistName)
-                                                        contentItem: RowLayout {
-                                                            spacing: 8
-                                                            Icon { name: "play"; size: 14; color: win.appAccentForeground }
-                                                            Label {
-                                                                text: qsTr("Play artist")
-                                                                font.pixelSize: 13
-                                                                font.bold: true
-                                                                color: win.appAccentForeground
-                                                            }
-                                                        }
                                                     }
                                                 }
                                             }
@@ -1566,11 +1627,11 @@ ApplicationWindow {
                                     anchors.margins: 20
                                     spacing: 20
 
-                                    // Left playlist list
+                                    // Left playlist list (responsive width)
                                     ColumnLayout {
                                         Layout.fillWidth: false
-                                        Layout.minimumWidth: 264
-                                        Layout.preferredWidth: 264
+                                        Layout.minimumWidth: 190
+                                        Layout.preferredWidth: Math.max(196, Math.min(256, Math.round(parent.width * 0.28)))
                                         Layout.maximumWidth: 264
                                         Layout.fillHeight: true
                                         spacing: 10
@@ -1579,29 +1640,32 @@ ApplicationWindow {
                                             Layout.fillWidth: true
                                             spacing: 6
 
-                                            Button {
+                                            SleekButton {
                                                 id: newPlaylistBtn
                                                 Layout.fillWidth: true
+                                                variant: "primary"
                                                 text: qsTr("+ New playlist")
-                                                highlighted: true
-                                                focusPolicy: Qt.NoFocus
-                                                Material.roundedScale: theme.radius
+                                                implicitHeight: 32
+                                                fontSize: 12
+                                                accentColor: win.appAccent
+                                                accentForeground: win.appAccentForeground
+                                                foregroundColor: win.appForeground
+                                                mutedColor: win.mutedColor
+                                                reducedMotion: backend.reducedMotion
                                                 onClicked: newPlaylistDialog.open()
-                                                contentItem: Label {
-                                                    text: newPlaylistBtn.text
-                                                    font: newPlaylistBtn.font
-                                                    color: win.appAccentForeground
-                                                    horizontalAlignment: Text.AlignHCenter
-                                                    verticalAlignment: Text.AlignVCenter
-                                                }
                                             }
 
-                                            Button {
+                                            SleekButton {
+                                                variant: "subtle"
                                                 text: qsTr("Import")
-                                                focusPolicy: Qt.NoFocus
-                                                Material.roundedScale: theme.radius
-                                                ToolTip.visible: hovered
-                                                ToolTip.text: qsTr("Import M3U/M3U8 playlist")
+                                                tooltipText: qsTr("Import M3U/M3U8 playlist")
+                                                implicitHeight: 32
+                                                fontSize: 12
+                                                accentColor: win.appAccent
+                                                accentForeground: win.appAccentForeground
+                                                foregroundColor: win.appForeground
+                                                mutedColor: win.mutedColor
+                                                reducedMotion: backend.reducedMotion
                                                 onClicked: backend.chooseImportPlaylist()
                                             }
                                         }
@@ -1676,15 +1740,16 @@ ApplicationWindow {
                                                         }
                                                     }
 
-                                                    ToolButton {
+                                                    SleekIconButton {
                                                         Layout.preferredWidth: 26
                                                         Layout.preferredHeight: 26
-                                                        focusPolicy: Qt.NoFocus
-                                                        ToolTip.visible: hovered
-                                                        ToolTip.text: qsTr("Rename playlist")
-                                                        contentItem: Item {
-                                                            Icon { anchors.centerIn: parent; name: "edit"; size: 13; color: win.mutedColor }
-                                                        }
+                                                        iconName: "edit"
+                                                        iconSize: 13
+                                                        tooltipText: qsTr("Rename playlist")
+                                                        accentColor: win.appAccent
+                                                        foregroundColor: win.appForeground
+                                                        mutedColor: win.mutedColor
+                                                        reducedMotion: backend.reducedMotion
                                                         onClicked: {
                                                             win.renamePlaylistId = plItem.playlistId
                                                             win.renamePlaylistInitial = plItem.name
@@ -1692,15 +1757,16 @@ ApplicationWindow {
                                                         }
                                                     }
 
-                                                    ToolButton {
+                                                    SleekIconButton {
                                                         Layout.preferredWidth: 26
                                                         Layout.preferredHeight: 26
-                                                        focusPolicy: Qt.NoFocus
-                                                        ToolTip.visible: hovered
-                                                        ToolTip.text: qsTr("Delete playlist")
-                                                        contentItem: Item {
-                                                            Icon { anchors.centerIn: parent; name: "close"; size: 13; color: win.mutedColor }
-                                                        }
+                                                        iconName: "close"
+                                                        iconSize: 13
+                                                        tooltipText: qsTr("Delete playlist")
+                                                        accentColor: win.appAccent
+                                                        foregroundColor: win.appForeground
+                                                        mutedColor: win.mutedColor
+                                                        reducedMotion: backend.reducedMotion
                                                         onClicked: backend.deletePlaylist(plItem.playlistId)
                                                     }
                                                 }
@@ -1765,33 +1831,40 @@ ApplicationWindow {
                                                     }
                                                 }
 
-                                                Button {
+                                                SleekButton {
                                                     Layout.alignment: Qt.AlignBottom
+                                                    variant: "subtle"
                                                     text: qsTr("Export M3U8")
                                                     enabled: backend.playlistTracksModel.count > 0
-                                                    focusPolicy: Qt.NoFocus
-                                                    Material.roundedScale: theme.radius
+                                                    implicitHeight: 32
+                                                    cornerRadius: 16
+                                                    fontSize: 12
+                                                    accentColor: win.appAccent
+                                                    accentForeground: win.appAccentForeground
+                                                    foregroundColor: win.appForeground
+                                                    mutedColor: win.mutedColor
+                                                    reducedMotion: backend.reducedMotion
                                                     onClicked: backend.chooseExportPlaylist(backend.selectedPlaylistId)
                                                 }
 
-                                                Button {
+                                                SleekButton {
                                                     id: playPlaylistBtn
                                                     Layout.alignment: Qt.AlignBottom
+                                                    variant: "primary"
+                                                    iconName: "play"
+                                                    iconSize: 13
+                                                    text: qsTr("Play playlist")
                                                     enabled: backend.playlistTracksModel.count > 0
-                                                    highlighted: true
-                                                    focusPolicy: Qt.NoFocus
-                                                    Material.roundedScale: theme.radius
+                                                    implicitHeight: 34
+                                                    cornerRadius: 17
+                                                    fontSize: 12
+                                                    horizontalPadding: 14
+                                                    accentColor: win.appAccent
+                                                    accentForeground: win.appAccentForeground
+                                                    foregroundColor: win.appForeground
+                                                    mutedColor: win.mutedColor
+                                                    reducedMotion: backend.reducedMotion
                                                     onClicked: backend.playPlaylist(backend.selectedPlaylistId)
-                                                    contentItem: RowLayout {
-                                                        spacing: 8
-                                                        Icon { name: "play"; size: 14; color: win.appAccentForeground }
-                                                        Label {
-                                                            text: qsTr("Play playlist")
-                                                            font.pixelSize: 13
-                                                            font.bold: true
-                                                            color: win.appAccentForeground
-                                                        }
-                                                    }
                                                 }
                                             }
                                         }
@@ -1832,17 +1905,18 @@ ApplicationWindow {
                             Item {
                                 ColumnLayout {
                                     anchors.fill: parent
-                                    anchors.margins: win.fullscreenVisualizer ? 0 : 20
+                                    anchors.margins: win.fullscreenVisualizer ? 0 : (win.compactLayout ? 14 : 20)
                                     spacing: win.fullscreenVisualizer ? 0 : 12
 
                                     RowLayout {
                                         visible: !win.fullscreenVisualizer
                                         Layout.fillWidth: true
-                                        spacing: 8
+                                        spacing: 10
 
                                         Flow {
                                             Layout.fillWidth: true
-                                            spacing: 6
+                                            Layout.alignment: Qt.AlignTop
+                                            spacing: 5
 
                                             Repeater {
                                                 model: [
@@ -1858,87 +1932,109 @@ ApplicationWindow {
                                                     { id: 9, label: qsTr("Nightrider") },
                                                     { id: 10, label: qsTr("LED Burst") }
                                                 ]
-                                                delegate: Button {
-                                                    id: modeBtn
+                                                delegate: SleekButton {
                                                     required property var modelData
+                                                    variant: "pill"
                                                     text: modelData.label
-                                                    highlighted: backend.visualizerMode === modelData.id
-                                                    focusPolicy: Qt.NoFocus
-                                                    implicitHeight: 34
-                                                    topInset: 0
-                                                    bottomInset: 0
-                                                    leftPadding: 10
-                                                    rightPadding: 10
-                                                    Material.roundedScale: theme.radius
+                                                    active: backend.visualizerMode === modelData.id
+                                                    implicitHeight: 28
+                                                    fontSize: 11
+                                                    horizontalPadding: 10
+                                                    accentColor: win.appAccent
+                                                    accentForeground: win.appAccentForeground
+                                                    foregroundColor: win.appForeground
+                                                    mutedColor: win.mutedColor
+                                                    reducedMotion: backend.reducedMotion
                                                     onClicked: backend.setVisualizerMode(modelData.id)
-                                                    contentItem: Label {
-                                                        text: modeBtn.text
-                                                        font.pixelSize: 12
-                                                        font.bold: modeBtn.highlighted
-                                                        color: modeBtn.highlighted ? win.appAccentForeground : win.appForeground
-                                                        horizontalAlignment: Text.AlignHCenter
-                                                        verticalAlignment: Text.AlignVCenter
-                                                    }
                                                 }
                                             }
                                         }
 
-                                        Button {
-                                            id: vizCustomizeBtn
-                                            highlighted: win.visualizerCustomizeOpen
-                                            focusPolicy: Qt.NoFocus
-                                            implicitHeight: 34
-                                            topInset: 0
-                                            bottomInset: 0
-                                            leftPadding: 12
-                                            rightPadding: 12
-                                            Material.roundedScale: theme.radius
-                                            onClicked: win.visualizerCustomizeOpen = !win.visualizerCustomizeOpen
-                                            contentItem: RowLayout {
-                                                spacing: 6
-                                                Icon {
-                                                    name: "palette"
-                                                    size: 14
-                                                    color: vizCustomizeBtn.highlighted ? win.appAccentForeground : win.appForeground
-                                                }
-                                                Label {
-                                                    text: qsTr("Customize")
-                                                    font.pixelSize: 12
-                                                    font.bold: vizCustomizeBtn.highlighted
-                                                    color: vizCustomizeBtn.highlighted ? win.appAccentForeground : win.appForeground
-                                                }
-                                            }
-                                        }
+                                        Row {
+                                            Layout.alignment: Qt.AlignTop | Qt.AlignRight
+                                            spacing: 6
 
-                                        Button {
-                                            text: qsTr("Fullscreen")
-                                            focusPolicy: Qt.NoFocus
-                                            implicitHeight: 34
-                                            topInset: 0
-                                            bottomInset: 0
-                                            leftPadding: 12
-                                            rightPadding: 12
-                                            Material.roundedScale: theme.radius
-                                            onClicked: win.fullscreenVisualizer = true
+                                            SleekButton {
+                                                id: vizCustomizeBtn
+                                                variant: "subtle"
+                                                active: win.visualizerCustomizeOpen
+                                                iconName: "palette"
+                                                iconSize: 13
+                                                text: win.compactLayout ? "" : qsTr("Customize")
+                                                tooltipText: qsTr("Customize")
+                                                implicitHeight: 28
+                                                cornerRadius: 14
+                                                fontSize: 11
+                                                horizontalPadding: win.compactLayout ? 8 : 11
+                                                accentColor: win.appAccent
+                                                accentForeground: win.appAccentForeground
+                                                foregroundColor: win.appForeground
+                                                mutedColor: win.mutedColor
+                                                reducedMotion: backend.reducedMotion
+                                                onClicked: win.visualizerCustomizeOpen = !win.visualizerCustomizeOpen
+                                            }
+
+                                            SleekButton {
+                                                variant: "subtle"
+                                                iconName: "expand"
+                                                iconSize: 13
+                                                text: win.compactLayout ? "" : qsTr("Fullscreen")
+                                                tooltipText: qsTr("Fullscreen")
+                                                implicitHeight: 28
+                                                cornerRadius: 14
+                                                fontSize: 11
+                                                horizontalPadding: win.compactLayout ? 8 : 11
+                                                accentColor: win.appAccent
+                                                accentForeground: win.appAccentForeground
+                                                foregroundColor: win.appForeground
+                                                mutedColor: win.mutedColor
+                                                reducedMotion: backend.reducedMotion
+                                                onClicked: win.fullscreenVisualizer = true
+                                            }
                                         }
                                     }
 
-                                    // Collapsible Visualizer Studio customization bar
+                                    // Smoothly animated collapsible Visualizer Studio customization bar
                                     Rectangle {
                                         id: vizStudioPanel
                                         objectName: "vizStudioPanel"
-                                        visible: win.visualizerCustomizeOpen && !win.fullscreenVisualizer
+                                        readonly property bool expanded: win.visualizerCustomizeOpen && !win.fullscreenVisualizer
+                                        visible: opacity > 0.01 && !win.fullscreenVisualizer
                                         Layout.fillWidth: true
-                                        Layout.preferredHeight: vizStudioCol.implicitHeight + 24
+                                        Layout.preferredHeight: expanded ? vizStudioCol.implicitHeight + 22 : 0
+                                        Layout.topMargin: expanded ? 0 : -12
+                                        opacity: expanded ? 1.0 : 0.0
+                                        clip: true
                                         radius: 10
                                         color: win.panelColor
                                         border.color: win.borderColor
 
+                                        Behavior on Layout.preferredHeight {
+                                            NumberAnimation {
+                                                duration: backend.reducedMotion ? 0 : 210
+                                                easing.type: Easing.OutCubic
+                                            }
+                                        }
+                                        Behavior on Layout.topMargin {
+                                            NumberAnimation {
+                                                duration: backend.reducedMotion ? 0 : 210
+                                                easing.type: Easing.OutCubic
+                                            }
+                                        }
+                                        Behavior on opacity {
+                                            NumberAnimation {
+                                                duration: backend.reducedMotion ? 0 : 160
+                                                easing.type: Easing.OutCubic
+                                            }
+                                        }
+
                                         ColumnLayout {
                                             id: vizStudioCol
-                                            anchors.fill: parent
-                                            anchors.margins: 12
-                                            spacing: 10
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.top: parent.top
+                                            anchors.margins: 11
+                                            spacing: 8
 
                                             // Row 1: Color palettes + custom hex
                                             RowLayout {
@@ -1946,16 +2042,18 @@ ApplicationWindow {
                                                 spacing: 10
 
                                                 Label {
-                                                    Layout.preferredWidth: 74
+                                                    Layout.preferredWidth: 56
+                                                    Layout.alignment: Qt.AlignTop
+                                                    Layout.topMargin: 5
                                                     text: qsTr("Colors")
-                                                    font.pixelSize: 12
+                                                    font.pixelSize: 11
                                                     font.bold: true
                                                     color: win.mutedColor
                                                 }
 
                                                 Flow {
                                                     Layout.fillWidth: true
-                                                    spacing: 6
+                                                    spacing: 5
 
                                                     Repeater {
                                                         model: [
@@ -1969,85 +2067,76 @@ ApplicationWindow {
                                                             { id: "rainbow", label: qsTr("Prism"), c0: "#ec4899", c1: "#38bdf8" },
                                                             { id: "custom", label: qsTr("Custom"), c0: backend.visualizerCustomColor, c1: backend.visualizerCustomColor }
                                                         ]
-                                                        delegate: Button {
-                                                            id: palChip
+                                                        delegate: SleekButton {
                                                             required property var modelData
-                                                            highlighted: backend.visualizerPalette === modelData.id
-                                                            focusPolicy: Qt.NoFocus
-                                                            implicitHeight: 30
-                                                            topInset: 0
-                                                            bottomInset: 0
-                                                            leftPadding: 10
-                                                            rightPadding: 10
-                                                            Material.roundedScale: theme.radius
+                                                            variant: "pill"
+                                                            text: modelData.label
+                                                            active: backend.visualizerPalette === modelData.id
+                                                            showSwatch: true
+                                                            swatchStart: modelData.c0
+                                                            swatchEnd: modelData.c1
+                                                            implicitHeight: 26
+                                                            fontSize: 11
+                                                            horizontalPadding: 9
+                                                            accentColor: win.appAccent
+                                                            accentForeground: win.appAccentForeground
+                                                            foregroundColor: win.appForeground
+                                                            mutedColor: win.mutedColor
+                                                            reducedMotion: backend.reducedMotion
                                                             onClicked: backend.setVisualizerPalette(modelData.id)
-                                                            contentItem: RowLayout {
-                                                                spacing: 6
-                                                                Rectangle {
-                                                                    Layout.preferredWidth: 12
-                                                                    Layout.preferredHeight: 12
-                                                                    radius: 6
-                                                                    border.color: palChip.highlighted ? win.appAccentForeground : Qt.alpha(win.appForeground, 0.25)
-                                                                    border.width: 1
-                                                                    gradient: Gradient {
-                                                                        orientation: Gradient.Horizontal
-                                                                        GradientStop { position: 0.0; color: palChip.modelData.c0 }
-                                                                        GradientStop { position: 1.0; color: palChip.modelData.c1 }
-                                                                    }
-                                                                }
-                                                                Label {
-                                                                    text: palChip.modelData.label
-                                                                    font.pixelSize: 11
-                                                                    font.bold: palChip.highlighted
-                                                                    color: palChip.highlighted ? win.appAccentForeground : win.appForeground
-                                                                }
-                                                            }
                                                         }
                                                     }
 
                                                     TextField {
                                                         id: vizCustomHexField
                                                         visible: backend.visualizerPalette === "custom"
-                                                        width: 96
-                                                        implicitHeight: 30
+                                                        width: 92
+                                                        implicitHeight: 26
                                                         placeholderText: "#00f5d4"
                                                         text: backend.visualizerCustomColor
                                                         font.pixelSize: 11
-                                                        topPadding: 4
-                                                        bottomPadding: 4
-                                                        Material.roundedScale: theme.radius
+                                                        topPadding: 3
+                                                        bottomPadding: 3
+                                                        Material.roundedScale: Material.SmallScale
                                                         onAccepted: backend.setVisualizerCustomColor(text)
                                                     }
 
-                                                    Button {
+                                                    SleekButton {
                                                         visible: backend.visualizerPalette === "custom"
+                                                        variant: "primary"
                                                         text: qsTr("Apply")
-                                                        focusPolicy: Qt.NoFocus
-                                                        implicitHeight: 30
-                                                        topInset: 0
-                                                        bottomInset: 0
-                                                        Material.roundedScale: theme.radius
+                                                        implicitHeight: 26
+                                                        cornerRadius: 13
+                                                        fontSize: 11
+                                                        horizontalPadding: 10
+                                                        accentColor: win.appAccent
+                                                        accentForeground: win.appAccentForeground
+                                                        foregroundColor: win.appForeground
+                                                        mutedColor: win.mutedColor
+                                                        reducedMotion: backend.reducedMotion
                                                         onClicked: backend.setVisualizerCustomColor(vizCustomHexField.text)
                                                     }
                                                 }
                                             }
 
-                                            // Row 2: Style + Sensitivity + Feature toggles (wraps cleanly at any width)
+                                            // Row 2: Style + Sensitivity + Feature toggle pills (wraps cleanly at any width)
                                             RowLayout {
                                                 Layout.fillWidth: true
                                                 spacing: 10
 
                                                 Label {
-                                                    Layout.preferredWidth: 74
+                                                    Layout.preferredWidth: 56
+                                                    Layout.alignment: Qt.AlignTop
+                                                    Layout.topMargin: 5
                                                     text: qsTr("Style")
-                                                    font.pixelSize: 12
+                                                    font.pixelSize: 11
                                                     font.bold: true
                                                     color: win.mutedColor
                                                 }
 
                                                 Flow {
                                                     Layout.fillWidth: true
-                                                    spacing: 8
+                                                    spacing: 6
 
                                                     Repeater {
                                                         model: [
@@ -2056,33 +2145,26 @@ ApplicationWindow {
                                                             { id: "led", label: qsTr("LED") },
                                                             { id: "glow", label: qsTr("Neon glow") }
                                                         ]
-                                                        delegate: Button {
-                                                            id: styleChip
+                                                        delegate: SleekButton {
                                                             required property var modelData
+                                                            variant: "pill"
                                                             text: modelData.label
-                                                            highlighted: backend.visualizerBarStyle === modelData.id
-                                                            focusPolicy: Qt.NoFocus
-                                                            implicitHeight: 28
-                                                            topInset: 0
-                                                            bottomInset: 0
-                                                            leftPadding: 10
-                                                            rightPadding: 10
-                                                            Material.roundedScale: theme.radius
+                                                            active: backend.visualizerBarStyle === modelData.id
+                                                            implicitHeight: 26
+                                                            fontSize: 11
+                                                            horizontalPadding: 9
+                                                            accentColor: win.appAccent
+                                                            accentForeground: win.appAccentForeground
+                                                            foregroundColor: win.appForeground
+                                                            mutedColor: win.mutedColor
+                                                            reducedMotion: backend.reducedMotion
                                                             onClicked: backend.setVisualizerBarStyle(modelData.id)
-                                                            contentItem: Label {
-                                                                text: styleChip.text
-                                                                font.pixelSize: 11
-                                                                font.bold: styleChip.highlighted
-                                                                color: styleChip.highlighted ? win.appAccentForeground : win.appForeground
-                                                                horizontalAlignment: Text.AlignHCenter
-                                                                verticalAlignment: Text.AlignVCenter
-                                                            }
                                                         }
                                                     }
 
                                                     Row {
                                                         spacing: 6
-                                                        height: 28
+                                                        height: 26
 
                                                         Label {
                                                             anchors.verticalCenter: parent.verticalCenter
@@ -2094,7 +2176,7 @@ ApplicationWindow {
                                                         SleekSlider {
                                                             id: vizSensSlider
                                                             anchors.verticalCenter: parent.verticalCenter
-                                                            width: 96
+                                                            width: 90
                                                             accentColor: win.appAccent
                                                             trackColor: Qt.alpha(win.appForeground, 0.16)
                                                             from: 0.4
@@ -2107,51 +2189,73 @@ ApplicationWindow {
 
                                                         Label {
                                                             anchors.verticalCenter: parent.verticalCenter
-                                                            width: 30
+                                                            width: 28
                                                             text: backend.visualizerSensitivity.toFixed(1) + "×"
                                                             font.pixelSize: 11
                                                             color: win.appAccent
                                                         }
                                                     }
 
-                                                    CheckBox {
-                                                        height: 28
-                                                        padding: 2
+                                                    SleekButton {
+                                                        variant: "pill"
                                                         text: qsTr("Peaks")
-                                                        checked: backend.visualizerPeakCaps
-                                                        focusPolicy: Qt.NoFocus
-                                                        font.pixelSize: 11
-                                                        onToggled: backend.setVisualizerPeakCaps(checked)
+                                                        active: backend.visualizerPeakCaps
+                                                        implicitHeight: 26
+                                                        fontSize: 11
+                                                        horizontalPadding: 9
+                                                        accentColor: win.appAccent
+                                                        accentForeground: win.appAccentForeground
+                                                        foregroundColor: win.appForeground
+                                                        mutedColor: win.mutedColor
+                                                        reducedMotion: backend.reducedMotion
+                                                        onClicked: backend.setVisualizerPeakCaps(!backend.visualizerPeakCaps)
                                                     }
 
-                                                    CheckBox {
-                                                        height: 28
-                                                        padding: 2
+                                                    SleekButton {
+                                                        variant: "pill"
                                                         text: qsTr("Spin")
-                                                        checked: backend.visualizerBloomSpin
-                                                        focusPolicy: Qt.NoFocus
-                                                        font.pixelSize: 11
-                                                        onToggled: backend.setVisualizerBloomSpin(checked)
+                                                        active: backend.visualizerBloomSpin
+                                                        implicitHeight: 26
+                                                        fontSize: 11
+                                                        horizontalPadding: 9
+                                                        accentColor: win.appAccent
+                                                        accentForeground: win.appAccentForeground
+                                                        foregroundColor: win.appForeground
+                                                        mutedColor: win.mutedColor
+                                                        reducedMotion: backend.reducedMotion
+                                                        onClicked: backend.setVisualizerBloomSpin(!backend.visualizerBloomSpin)
                                                     }
 
-                                                    CheckBox {
-                                                        height: 28
-                                                        padding: 2
+                                                    SleekButton {
+                                                        variant: "pill"
                                                         text: qsTr("Stage glow")
-                                                        checked: backend.visualizerShowGrid
-                                                        focusPolicy: Qt.NoFocus
-                                                        font.pixelSize: 11
-                                                        onToggled: backend.setVisualizerShowGrid(checked)
+                                                        active: backend.visualizerShowGrid
+                                                        implicitHeight: 26
+                                                        fontSize: 11
+                                                        horizontalPadding: 9
+                                                        accentColor: win.appAccent
+                                                        accentForeground: win.appAccentForeground
+                                                        foregroundColor: win.appForeground
+                                                        mutedColor: win.mutedColor
+                                                        reducedMotion: backend.reducedMotion
+                                                        onClicked: backend.setVisualizerShowGrid(!backend.visualizerShowGrid)
                                                     }
 
-                                                    CheckBox {
-                                                        height: 28
-                                                        padding: 2
+                                                    SleekButton {
+                                                        variant: "pill"
+                                                        iconName: "lyrics"
+                                                        iconSize: 12
                                                         text: qsTr("Lyrics")
-                                                        checked: backend.visualizerLyricsOverlay
-                                                        focusPolicy: Qt.NoFocus
-                                                        font.pixelSize: 11
-                                                        onToggled: backend.setVisualizerLyricsOverlay(checked)
+                                                        active: backend.visualizerLyricsOverlay
+                                                        implicitHeight: 26
+                                                        fontSize: 11
+                                                        horizontalPadding: 9
+                                                        accentColor: win.appAccent
+                                                        accentForeground: win.appAccentForeground
+                                                        foregroundColor: win.appForeground
+                                                        mutedColor: win.mutedColor
+                                                        reducedMotion: backend.reducedMotion
+                                                        onClicked: backend.setVisualizerLyricsOverlay(!backend.visualizerLyricsOverlay)
                                                     }
                                                 }
                                             }
@@ -2375,56 +2479,53 @@ ApplicationWindow {
                                                     }
                                                 }
 
-                                                ToolButton {
-                                                    Layout.preferredWidth: 34
-                                                    Layout.preferredHeight: 34
-                                                    focusPolicy: Qt.NoFocus
-                                                    ToolTip.visible: hovered
-                                                    ToolTip.text: qsTr("Lyrics")
-                                                    contentItem: Item {
-                                                        Icon {
-                                                            anchors.centerIn: parent
-                                                            name: "lyrics"
-                                                            size: 16
-                                                            color: backend.visualizerLyricsOverlay ? win.appAccent : win.mutedColor
-                                                        }
-                                                    }
+                                                SleekIconButton {
+                                                    Layout.preferredWidth: 32
+                                                    Layout.preferredHeight: 32
+                                                    iconName: "lyrics"
+                                                    iconSize: 15
+                                                    active: backend.visualizerLyricsOverlay
+                                                    tooltipText: qsTr("Lyrics")
+                                                    accentColor: win.appAccent
+                                                    foregroundColor: win.appForeground
+                                                    mutedColor: win.mutedColor
+                                                    reducedMotion: backend.reducedMotion
                                                     onClicked: backend.setVisualizerLyricsOverlay(!backend.visualizerLyricsOverlay)
                                                 }
 
-                                                ToolButton {
-                                                    Layout.preferredWidth: 34
-                                                    Layout.preferredHeight: 34
+                                                SleekIconButton {
+                                                    Layout.preferredWidth: 32
+                                                    Layout.preferredHeight: 32
                                                     enabled: backend.hasCurrentTrack
-                                                    focusPolicy: Qt.NoFocus
-                                                    contentItem: Item {
-                                                        Icon { anchors.centerIn: parent; name: "prev"; size: 15; color: win.appForeground }
-                                                    }
+                                                    iconName: "prev"
+                                                    iconSize: 15
+                                                    accentColor: win.appAccent
+                                                    foregroundColor: win.appForeground
+                                                    mutedColor: win.appForeground
+                                                    reducedMotion: backend.reducedMotion
                                                     onClicked: backend.previousTrack()
                                                 }
 
-                                                Button {
+                                                AbstractButton {
                                                     id: fsPlayBtn
                                                     implicitWidth: 38
                                                     implicitHeight: 38
-                                                    Layout.minimumWidth: 38
                                                     Layout.preferredWidth: 38
-                                                    Layout.maximumWidth: 38
                                                     Layout.preferredHeight: 38
-                                                    topInset: 0
-                                                    bottomInset: 0
-                                                    leftInset: 0
-                                                    rightInset: 0
-                                                    padding: 0
-                                                    leftPadding: 0
-                                                    rightPadding: 0
-                                                    topPadding: 0
-                                                    bottomPadding: 0
-                                                    highlighted: true
                                                     focusPolicy: Qt.NoFocus
+                                                    hoverEnabled: true
+                                                    scale: down ? 0.92 : (hovered ? 1.05 : 1.0)
+                                                    Behavior on scale {
+                                                        NumberAnimation {
+                                                            duration: backend.reducedMotion ? 0 : 120
+                                                            easing.type: Easing.OutCubic
+                                                        }
+                                                    }
+                                                    HoverHandler { cursorShape: Qt.PointingHandCursor }
                                                     background: Rectangle {
                                                         radius: 19
-                                                        color: win.appAccent
+                                                        color: fsPlayBtn.hovered ? Qt.lighter(win.appAccent, 1.08) : win.appAccent
+                                                        Behavior on color { ColorAnimation { duration: backend.reducedMotion ? 0 : 130 } }
                                                     }
                                                     contentItem: Item {
                                                         Icon {
@@ -2438,38 +2539,30 @@ ApplicationWindow {
                                                     onClicked: backend.togglePlayback()
                                                 }
 
-                                                ToolButton {
-                                                    Layout.preferredWidth: 34
-                                                    Layout.preferredHeight: 34
-                                                    focusPolicy: Qt.NoFocus
-                                                    ToolTip.visible: hovered
-                                                    ToolTip.text: qsTr("Lyrics")
-                                                    contentItem: Item {
-                                                        Icon {
-                                                            anchors.centerIn: parent
-                                                            name: "lyrics"
-                                                            size: 16
-                                                            color: backend.visualizerLyricsOverlay ? win.appAccent : win.mutedColor
-                                                        }
-                                                    }
-                                                    onClicked: backend.setVisualizerLyricsOverlay(!backend.visualizerLyricsOverlay)
-                                                }
-
-                                                ToolButton {
-                                                    Layout.preferredWidth: 34
-                                                    Layout.preferredHeight: 34
+                                                SleekIconButton {
+                                                    Layout.preferredWidth: 32
+                                                    Layout.preferredHeight: 32
                                                     enabled: backend.hasCurrentTrack
-                                                    focusPolicy: Qt.NoFocus
-                                                    contentItem: Item {
-                                                        Icon { anchors.centerIn: parent; name: "next"; size: 15; color: win.appForeground }
-                                                    }
+                                                    iconName: "next"
+                                                    iconSize: 15
+                                                    accentColor: win.appAccent
+                                                    foregroundColor: win.appForeground
+                                                    mutedColor: win.appForeground
+                                                    reducedMotion: backend.reducedMotion
                                                     onClicked: backend.nextTrack()
                                                 }
 
-                                                Button {
+                                                SleekButton {
+                                                    variant: "subtle"
                                                     text: qsTr("Exit fullscreen (Esc)")
-                                                    focusPolicy: Qt.NoFocus
-                                                    Material.roundedScale: theme.radius
+                                                    implicitHeight: 30
+                                                    cornerRadius: 15
+                                                    fontSize: 11
+                                                    accentColor: win.appAccent
+                                                    accentForeground: win.appAccentForeground
+                                                    foregroundColor: win.appForeground
+                                                    mutedColor: win.mutedColor
+                                                    reducedMotion: backend.reducedMotion
                                                     onClicked: win.fullscreenVisualizer = false
                                                 }
                                             }
@@ -2482,15 +2575,16 @@ ApplicationWindow {
                             Item {
                                 Flickable {
                                     anchors.fill: parent
-                                    anchors.margins: 24
+                                    anchors.margins: win.compactLayout ? 16 : 24
                                     contentWidth: width
                                     contentHeight: settingsCol.implicitHeight
                                     clip: true
 
                                     ColumnLayout {
                                         id: settingsCol
-                                        width: parent.width
-                                        spacing: 20
+                                        width: Math.min(parent.width, 900)
+                                        x: Math.max(0, Math.round((parent.width - width) / 2))
+                                        spacing: 18
 
                                         // Appearance & Theme Customizer Card
                                         Rectangle {
@@ -2558,7 +2652,8 @@ ApplicationWindow {
                                                         color: win.appForeground
                                                     }
 
-                                                    RowLayout {
+                                                    Flow {
+                                                        Layout.fillWidth: true
                                                         spacing: 6
                                                         Repeater {
                                                             model: [
@@ -2567,26 +2662,23 @@ ApplicationWindow {
                                                                 { id: "amoled", label: qsTr("AMOLED") },
                                                                 { id: "light", label: qsTr("Light") }
                                                             ]
-                                                            delegate: Button {
-                                                                id: themeModeBtn
+                                                            delegate: SleekButton {
                                                                 required property var modelData
+                                                                variant: "pill"
                                                                 text: modelData.label
-                                                                highlighted: backend.themeMode === modelData.id
-                                                                focusPolicy: Qt.NoFocus
-                                                                Material.roundedScale: theme.radius
+                                                                active: backend.themeMode === modelData.id
+                                                                implicitHeight: 30
+                                                                fontSize: 12
+                                                                horizontalPadding: 12
+                                                                accentColor: win.appAccent
+                                                                accentForeground: win.appAccentForeground
+                                                                foregroundColor: win.appForeground
+                                                                mutedColor: win.mutedColor
+                                                                reducedMotion: backend.reducedMotion
                                                                 onClicked: backend.setThemeMode(modelData.id)
-                                                                contentItem: Label {
-                                                                    text: themeModeBtn.text
-                                                                    font.pixelSize: 12
-                                                                    font.bold: themeModeBtn.highlighted
-                                                                    color: themeModeBtn.highlighted ? win.appAccentForeground : win.appForeground
-                                                                    horizontalAlignment: Text.AlignHCenter
-                                                                    verticalAlignment: Text.AlignVCenter
-                                                                }
                                                             }
                                                         }
                                                     }
-                                                    Item { Layout.fillWidth: true }
                                                 }
 
                                                 // Accent color swatches + custom hex input
@@ -2596,6 +2688,8 @@ ApplicationWindow {
 
                                                     Label {
                                                         Layout.preferredWidth: 112
+                                                        Layout.alignment: Qt.AlignTop
+                                                        Layout.topMargin: 8
                                                         text: qsTr("Accent color")
                                                         font.pixelSize: 13
                                                         font.bold: true
@@ -2607,33 +2701,25 @@ ApplicationWindow {
                                                         spacing: 8
 
                                                         // Follow desktop accent reset pill
-                                                        Button {
+                                                        SleekButton {
                                                             id: desktopAccentBtn
-                                                            highlighted: backend.customAccent === ""
-                                                            focusPolicy: Qt.NoFocus
-                                                            Material.roundedScale: theme.radius
+                                                            variant: "pill"
+                                                            text: qsTr("Desktop")
+                                                            active: backend.customAccent === ""
+                                                            showSwatch: true
+                                                            swatchStart: theme.accent
+                                                            swatchEnd: theme.accent
+                                                            implicitHeight: 30
+                                                            fontSize: 12
+                                                            horizontalPadding: 12
+                                                            accentColor: win.appAccent
+                                                            accentForeground: win.appAccentForeground
+                                                            foregroundColor: win.appForeground
+                                                            mutedColor: win.mutedColor
+                                                            reducedMotion: backend.reducedMotion
                                                             onClicked: {
                                                                 backend.setCustomAccent("")
                                                                 customHexField.text = ""
-                                                            }
-                                                            contentItem: RowLayout {
-                                                                spacing: 6
-                                                                Item { Layout.fillWidth: true }
-                                                                Rectangle {
-                                                                    Layout.preferredWidth: 10
-                                                                    Layout.preferredHeight: 10
-                                                                    radius: 5
-                                                                    color: theme.accent
-                                                                    border.color: desktopAccentBtn.highlighted ? win.appAccentForeground : "transparent"
-                                                                    border.width: 1
-                                                                }
-                                                                Label {
-                                                                    text: qsTr("Desktop")
-                                                                    font.pixelSize: 12
-                                                                    font.bold: desktopAccentBtn.highlighted
-                                                                    color: desktopAccentBtn.highlighted ? win.appAccentForeground : win.appForeground
-                                                                }
-                                                                Item { Layout.fillWidth: true }
                                                             }
                                                         }
 
@@ -2653,17 +2739,20 @@ ApplicationWindow {
                                                                 required property string modelData
                                                                 readonly property bool selected: backend.customAccent.toLowerCase() === modelData.toLowerCase()
 
-                                                                width: 32
-                                                                height: 44
+                                                                width: 30
+                                                                height: 30
 
                                                                 Rectangle {
                                                                     anchors.centerIn: parent
-                                                                    width: swatchItem.selected ? 30 : 24
-                                                                    height: swatchItem.selected ? 30 : 24
+                                                                    width: swatchItem.selected ? 28 : 22
+                                                                    height: swatchItem.selected ? 28 : 22
                                                                     radius: width / 2
                                                                     color: swatchItem.modelData
                                                                     border.color: swatchItem.selected ? win.appForeground : Qt.alpha(win.appForeground, 0.25)
                                                                     border.width: swatchItem.selected ? 2.5 : 1
+
+                                                                    Behavior on width { NumberAnimation { duration: backend.reducedMotion ? 0 : 120; easing.type: Easing.OutCubic } }
+                                                                    Behavior on height { NumberAnimation { duration: backend.reducedMotion ? 0 : 120; easing.type: Easing.OutCubic } }
 
                                                                     MouseArea {
                                                                         anchors.fill: parent
@@ -2679,18 +2768,28 @@ ApplicationWindow {
 
                                                         TextField {
                                                             id: customHexField
-                                                            width: 102
+                                                            width: 98
+                                                            implicitHeight: 30
+                                                            topPadding: 4
+                                                            bottomPadding: 4
                                                             placeholderText: "#1db954"
                                                             text: backend.customAccent
                                                             font.pixelSize: 12
-                                                            Material.roundedScale: theme.radius
+                                                            Material.roundedScale: Material.SmallScale
                                                             onAccepted: backend.setCustomAccent(text)
                                                         }
 
-                                                        Button {
+                                                        SleekButton {
+                                                            variant: "subtle"
                                                             text: qsTr("Apply")
-                                                            focusPolicy: Qt.NoFocus
-                                                            Material.roundedScale: theme.radius
+                                                            implicitHeight: 30
+                                                            cornerRadius: 15
+                                                            fontSize: 12
+                                                            accentColor: win.appAccent
+                                                            accentForeground: win.appAccentForeground
+                                                            foregroundColor: win.appForeground
+                                                            mutedColor: win.mutedColor
+                                                            reducedMotion: backend.reducedMotion
                                                             onClicked: backend.setCustomAccent(customHexField.text)
                                                         }
                                                     }
@@ -2761,20 +2860,21 @@ ApplicationWindow {
                                                             color: win.mutedColor
                                                         }
                                                     }
-                                                    Button {
+                                                    SleekButton {
                                                         id: settingsAddFolderBtn
+                                                        variant: "primary"
+                                                        iconName: "folder-plus"
+                                                        iconSize: 14
                                                         text: qsTr("Add folder")
-                                                        highlighted: true
-                                                        focusPolicy: Qt.NoFocus
-                                                        Material.roundedScale: theme.radius
+                                                        implicitHeight: 32
+                                                        cornerRadius: 16
+                                                        fontSize: 12
+                                                        accentColor: win.appAccent
+                                                        accentForeground: win.appAccentForeground
+                                                        foregroundColor: win.appForeground
+                                                        mutedColor: win.mutedColor
+                                                        reducedMotion: backend.reducedMotion
                                                         onClicked: backend.chooseFolder()
-                                                        contentItem: Label {
-                                                            text: settingsAddFolderBtn.text
-                                                            font: settingsAddFolderBtn.font
-                                                            color: win.appAccentForeground
-                                                            horizontalAlignment: Text.AlignHCenter
-                                                            verticalAlignment: Text.AlignVCenter
-                                                        }
                                                     }
                                                 }
 
@@ -2788,7 +2888,7 @@ ApplicationWindow {
                                                         required property int trackCount
 
                                                         Layout.fillWidth: true
-                                                        spacing: 10
+                                                        spacing: 8
 
                                                         ColumnLayout {
                                                             Layout.fillWidth: true
@@ -2807,16 +2907,30 @@ ApplicationWindow {
                                                             }
                                                         }
 
-                                                        Button {
+                                                        SleekButton {
+                                                            variant: "subtle"
                                                             text: qsTr("Rescan")
-                                                            focusPolicy: Qt.NoFocus
-                                                            Material.roundedScale: theme.radius
+                                                            implicitHeight: 28
+                                                            cornerRadius: 14
+                                                            fontSize: 11
+                                                            accentColor: win.appAccent
+                                                            accentForeground: win.appAccentForeground
+                                                            foregroundColor: win.appForeground
+                                                            mutedColor: win.mutedColor
+                                                            reducedMotion: backend.reducedMotion
                                                             onClicked: backend.rescanSource(settingSrcRow.sourceId)
                                                         }
-                                                        Button {
+                                                        SleekButton {
+                                                            variant: "ghost"
                                                             text: qsTr("Remove")
-                                                            focusPolicy: Qt.NoFocus
-                                                            Material.roundedScale: theme.radius
+                                                            implicitHeight: 28
+                                                            cornerRadius: 14
+                                                            fontSize: 11
+                                                            accentColor: win.appAccent
+                                                            accentForeground: win.appAccentForeground
+                                                            foregroundColor: win.appForeground
+                                                            mutedColor: win.mutedColor
+                                                            reducedMotion: backend.reducedMotion
                                                             onClicked: backend.removeSource(settingSrcRow.sourceId)
                                                         }
                                                     }
@@ -2899,42 +3013,55 @@ ApplicationWindow {
                                                         font.pixelSize: 11
                                                         color: win.mutedColor
                                                     }
-                                                    RowLayout {
+                                                    Flow {
                                                         Layout.fillWidth: true
-                                                        spacing: 10
+                                                        spacing: 8
 
-                                                        Button {
+                                                        SleekButton {
                                                             id: fetchArtBtn
+                                                            variant: "primary"
                                                             text: backend.fetchingArtwork
                                                                   ? qsTr("Fetching %1 / %2…").arg(backend.artworkProgressCurrent).arg(backend.artworkProgressTotal)
                                                                   : qsTr("Fetch missing artwork")
                                                             enabled: !backend.fetchingArtwork && backend.totalTrackCount > 0
-                                                            highlighted: true
-                                                            focusPolicy: Qt.NoFocus
-                                                            Material.roundedScale: theme.radius
+                                                            implicitHeight: 32
+                                                            cornerRadius: 16
+                                                            fontSize: 12
+                                                            accentColor: win.appAccent
+                                                            accentForeground: win.appAccentForeground
+                                                            foregroundColor: win.appForeground
+                                                            mutedColor: win.mutedColor
+                                                            reducedMotion: backend.reducedMotion
                                                             onClicked: backend.fetchMissingArtwork()
-                                                            contentItem: Label {
-                                                                text: fetchArtBtn.text
-                                                                font: fetchArtBtn.font
-                                                                color: win.appAccentForeground
-                                                                horizontalAlignment: Text.AlignHCenter
-                                                                verticalAlignment: Text.AlignVCenter
-                                                            }
                                                         }
 
-                                                        Button {
+                                                        SleekButton {
                                                             visible: backend.fetchingArtwork
+                                                            variant: "ghost"
                                                             text: qsTr("Cancel")
-                                                            focusPolicy: Qt.NoFocus
-                                                            Material.roundedScale: theme.radius
+                                                            implicitHeight: 32
+                                                            cornerRadius: 16
+                                                            fontSize: 12
+                                                            accentColor: win.appAccent
+                                                            accentForeground: win.appAccentForeground
+                                                            foregroundColor: win.appForeground
+                                                            mutedColor: win.mutedColor
+                                                            reducedMotion: backend.reducedMotion
                                                             onClicked: backend.cancelArtworkFetch()
                                                         }
 
-                                                        Button {
+                                                        SleekButton {
+                                                            variant: "subtle"
                                                             text: qsTr("Clean artwork cache")
                                                             enabled: !backend.fetchingArtwork
-                                                            focusPolicy: Qt.NoFocus
-                                                            Material.roundedScale: theme.radius
+                                                            implicitHeight: 32
+                                                            cornerRadius: 16
+                                                            fontSize: 12
+                                                            accentColor: win.appAccent
+                                                            accentForeground: win.appAccentForeground
+                                                            foregroundColor: win.appForeground
+                                                            mutedColor: win.mutedColor
+                                                            reducedMotion: backend.reducedMotion
                                                             onClicked: backend.pruneArtworkCache()
                                                         }
                                                     }
@@ -2971,26 +3098,40 @@ ApplicationWindow {
                                                         font.pixelSize: 11
                                                         color: win.mutedColor
                                                     }
-                                                    RowLayout {
+                                                    Flow {
                                                         Layout.fillWidth: true
-                                                        spacing: 10
+                                                        spacing: 8
 
-                                                        Button {
+                                                        SleekButton {
                                                             id: matchMetaBtn
+                                                            variant: "subtle"
                                                             text: backend.matchingMetadata
                                                                   ? qsTr("Matching %1 / %2…").arg(backend.metadataProgressCurrent).arg(backend.metadataProgressTotal)
                                                                   : qsTr("Match unknown albums")
                                                             enabled: !backend.matchingMetadata && backend.totalTrackCount > 0
-                                                            focusPolicy: Qt.NoFocus
-                                                            Material.roundedScale: theme.radius
+                                                            implicitHeight: 32
+                                                            cornerRadius: 16
+                                                            fontSize: 12
+                                                            accentColor: win.appAccent
+                                                            accentForeground: win.appAccentForeground
+                                                            foregroundColor: win.appForeground
+                                                            mutedColor: win.mutedColor
+                                                            reducedMotion: backend.reducedMotion
                                                             onClicked: backend.matchUnknownAlbums()
                                                         }
 
-                                                        Button {
+                                                        SleekButton {
                                                             visible: backend.matchingMetadata
+                                                            variant: "ghost"
                                                             text: qsTr("Cancel")
-                                                            focusPolicy: Qt.NoFocus
-                                                            Material.roundedScale: theme.radius
+                                                            implicitHeight: 32
+                                                            cornerRadius: 16
+                                                            fontSize: 12
+                                                            accentColor: win.appAccent
+                                                            accentForeground: win.appAccentForeground
+                                                            foregroundColor: win.appForeground
+                                                            mutedColor: win.mutedColor
+                                                            reducedMotion: backend.reducedMotion
                                                             onClicked: backend.cancelMetadataMatch()
                                                         }
                                                     }
@@ -3043,26 +3184,40 @@ ApplicationWindow {
                                                         }
                                                     }
 
-                                                    RowLayout {
+                                                    Flow {
                                                         Layout.fillWidth: true
-                                                        spacing: 10
+                                                        spacing: 8
 
-                                                        Button {
+                                                        SleekButton {
                                                             id: fetchLyricsBatchBtn
+                                                            variant: "subtle"
                                                             text: backend.fetchingLyricsBatch
                                                                   ? qsTr("Fetching lyrics %1 / %2…").arg(backend.lyricsProgressCurrent).arg(backend.lyricsProgressTotal)
                                                                   : qsTr("Fetch missing lyrics")
                                                             enabled: !backend.fetchingLyricsBatch && backend.totalTrackCount > 0
-                                                            focusPolicy: Qt.NoFocus
-                                                            Material.roundedScale: theme.radius
+                                                            implicitHeight: 32
+                                                            cornerRadius: 16
+                                                            fontSize: 12
+                                                            accentColor: win.appAccent
+                                                            accentForeground: win.appAccentForeground
+                                                            foregroundColor: win.appForeground
+                                                            mutedColor: win.mutedColor
+                                                            reducedMotion: backend.reducedMotion
                                                             onClicked: backend.fetchMissingLyrics()
                                                         }
 
-                                                        Button {
+                                                        SleekButton {
                                                             visible: backend.fetchingLyricsBatch
+                                                            variant: "ghost"
                                                             text: qsTr("Cancel")
-                                                            focusPolicy: Qt.NoFocus
-                                                            Material.roundedScale: theme.radius
+                                                            implicitHeight: 32
+                                                            cornerRadius: 16
+                                                            fontSize: 12
+                                                            accentColor: win.appAccent
+                                                            accentForeground: win.appAccentForeground
+                                                            foregroundColor: win.appForeground
+                                                            mutedColor: win.mutedColor
+                                                            reducedMotion: backend.reducedMotion
                                                             onClicked: backend.cancelLyricsFetch()
                                                         }
                                                     }
@@ -3121,30 +3276,26 @@ ApplicationWindow {
 
                                                     ComboBox {
                                                         id: outputDeviceBox
-                                                        Layout.preferredWidth: 260
+                                                        Layout.preferredWidth: Math.min(260, Math.max(170, settingsCol.width * 0.34))
                                                         model: backend.outputDevices
                                                         textRole: "name"
                                                         currentIndex: backend.outputDeviceIndex
                                                         focusPolicy: Qt.NoFocus
-                                                        Material.roundedScale: theme.radius
+                                                        Material.roundedScale: Material.SmallScale
                                                         onActivated: index => backend.setOutputDeviceByIndex(index)
                                                     }
 
-                                                    ToolButton {
+                                                    SleekIconButton {
                                                         id: refreshOutBtn
-                                                        Layout.preferredWidth: 34
-                                                        Layout.preferredHeight: 34
-                                                        focusPolicy: Qt.NoFocus
-                                                        ToolTip.visible: hovered
-                                                        ToolTip.text: qsTr("Refresh output devices")
-                                                        contentItem: Item {
-                                                            Icon {
-                                                                anchors.centerIn: parent
-                                                                name: "refresh"
-                                                                size: 15
-                                                                color: refreshOutBtn.hovered ? win.appAccent : win.mutedColor
-                                                            }
-                                                        }
+                                                        Layout.preferredWidth: 30
+                                                        Layout.preferredHeight: 30
+                                                        iconName: "refresh"
+                                                        iconSize: 14
+                                                        tooltipText: qsTr("Refresh output devices")
+                                                        accentColor: win.appAccent
+                                                        foregroundColor: win.appAccent
+                                                        mutedColor: win.mutedColor
+                                                        reducedMotion: backend.reducedMotion
                                                         onClicked: backend.refreshOutputDevices()
                                                     }
                                                 }
@@ -3248,26 +3399,28 @@ ApplicationWindow {
                                                         }
                                                     }
 
-                                                    Repeater {
-                                                        model: [
-                                                            { id: "off", label: qsTr("Off") },
-                                                            { id: "track", label: qsTr("Track") },
-                                                            { id: "album", label: qsTr("Album") }
-                                                        ]
-                                                        delegate: Button {
-                                                            id: rgBtn
-                                                            required property var modelData
-                                                            text: modelData.label
-                                                            highlighted: backend.replayGainMode === modelData.id
-                                                            focusPolicy: Qt.NoFocus
-                                                            Material.roundedScale: theme.radius
-                                                            onClicked: backend.setReplayGainMode(modelData.id)
-                                                            contentItem: Label {
-                                                                text: rgBtn.text
-                                                                font: rgBtn.font
-                                                                color: rgBtn.highlighted ? win.appAccentForeground : win.appForeground
-                                                                horizontalAlignment: Text.AlignHCenter
-                                                                verticalAlignment: Text.AlignVCenter
+                                                    Row {
+                                                        spacing: 5
+                                                        Repeater {
+                                                            model: [
+                                                                { id: "off", label: qsTr("Off") },
+                                                                { id: "track", label: qsTr("Track") },
+                                                                { id: "album", label: qsTr("Album") }
+                                                            ]
+                                                            delegate: SleekButton {
+                                                                required property var modelData
+                                                                variant: "pill"
+                                                                text: modelData.label
+                                                                active: backend.replayGainMode === modelData.id
+                                                                implicitHeight: 28
+                                                                fontSize: 11
+                                                                horizontalPadding: 11
+                                                                accentColor: win.appAccent
+                                                                accentForeground: win.appAccentForeground
+                                                                foregroundColor: win.appForeground
+                                                                mutedColor: win.mutedColor
+                                                                reducedMotion: backend.reducedMotion
+                                                                onClicked: backend.setReplayGainMode(modelData.id)
                                                             }
                                                         }
                                                     }
@@ -3411,8 +3564,9 @@ ApplicationWindow {
 
                 // Now Playing Detail Pane (Spotify-style right panel)
                 NowPlayingPane {
+                    id: nowPlayingPaneItem
                     visible: win.nowPlayingOpen && !win.fullscreenVisualizer
-                    Layout.preferredWidth: 300
+                    Layout.preferredWidth: win.rightPaneWidth
                     Layout.fillHeight: true
                     panelColor: win.panelColor
                     surfaceColor: win.surfaceColor
@@ -3420,6 +3574,9 @@ ApplicationWindow {
                     appAccent: win.appAccent
                     appForeground: win.appForeground
                     mutedColor: win.mutedColor
+                    onVisibleChanged: if (visible && !backend.reducedMotion) npFadeAnim.restart()
+                    NumberAnimation { id: npFadeAnim; target: nowPlayingPaneItem; property: "opacity"; from: 0.0; to: 1.0; duration: 160; easing.type: Easing.OutCubic }
+                    Behavior on Layout.preferredWidth { NumberAnimation { duration: win.uiAnimMs; easing.type: Easing.OutCubic } }
                     onCloseRequested: win.nowPlayingOpen = false
                     onOpenLyricsRequested: win.toggleLyrics()
                     onOpenEqRequested: eqPopup.open()
@@ -3428,8 +3585,9 @@ ApplicationWindow {
 
                 // Lyrics side pane
                 LyricsPane {
+                    id: lyricsPaneItem
                     visible: win.lyricsOpen && !win.fullscreenVisualizer
-                    Layout.preferredWidth: 296
+                    Layout.preferredWidth: win.rightPaneWidth
                     Layout.fillHeight: true
                     panelColor: win.panelColor
                     borderColor: win.borderColor
@@ -3438,6 +3596,9 @@ ApplicationWindow {
                     appForeground: win.appForeground
                     mutedColor: win.mutedColor
                     selectionColor: win.selectionColor
+                    onVisibleChanged: if (visible && !backend.reducedMotion) lyricsFadeAnim.restart()
+                    NumberAnimation { id: lyricsFadeAnim; target: lyricsPaneItem; property: "opacity"; from: 0.0; to: 1.0; duration: 160; easing.type: Easing.OutCubic }
+                    Behavior on Layout.preferredWidth { NumberAnimation { duration: win.uiAnimMs; easing.type: Easing.OutCubic } }
                     onCloseRequested: win.lyricsOpen = false
                 }
 
@@ -3446,9 +3607,12 @@ ApplicationWindow {
                     id: queuePane
                     objectName: "queuePane"
                     visible: win.queueOpen && !win.fullscreenVisualizer
-                    Layout.preferredWidth: 296
+                    Layout.preferredWidth: win.rightPaneWidth
                     Layout.fillHeight: true
                     color: win.panelColor
+                    onVisibleChanged: if (visible && !backend.reducedMotion) queueFadeAnim.restart()
+                    NumberAnimation { id: queueFadeAnim; target: queuePane; property: "opacity"; from: 0.0; to: 1.0; duration: 160; easing.type: Easing.OutCubic }
+                    Behavior on Layout.preferredWidth { NumberAnimation { duration: win.uiAnimMs; easing.type: Easing.OutCubic } }
 
                     Rectangle {
                         anchors.top: parent.top
@@ -3472,21 +3636,28 @@ ApplicationWindow {
                                 font.bold: true
                                 color: win.appForeground
                             }
-                            Button {
+                            SleekButton {
+                                variant: "ghost"
                                 text: qsTr("Clear")
-                                flat: true
                                 enabled: backend.queueModel.count > 0
-                                focusPolicy: Qt.NoFocus
-                                Material.roundedScale: theme.radius
+                                implicitHeight: 26
+                                fontSize: 11
+                                accentColor: win.appAccent
+                                accentForeground: win.appAccentForeground
+                                foregroundColor: win.appForeground
+                                mutedColor: win.mutedColor
+                                reducedMotion: backend.reducedMotion
                                 onClicked: backend.clearQueue()
                             }
-                            ToolButton {
-                                Layout.preferredWidth: 28
-                                Layout.preferredHeight: 28
-                                focusPolicy: Qt.NoFocus
-                                contentItem: Item {
-                                    Icon { anchors.centerIn: parent; name: "close"; size: 15; color: win.mutedColor }
-                                }
+                            SleekIconButton {
+                                Layout.preferredWidth: 26
+                                Layout.preferredHeight: 26
+                                iconName: "close"
+                                iconSize: 14
+                                accentColor: win.appAccent
+                                foregroundColor: win.appForeground
+                                mutedColor: win.mutedColor
+                                reducedMotion: backend.reducedMotion
                                 onClicked: win.queueOpen = false
                             }
                         }
@@ -3554,33 +3725,39 @@ ApplicationWindow {
                                         }
                                     }
 
-                                    ToolButton {
+                                    SleekIconButton {
                                         Layout.preferredWidth: 24
                                         Layout.preferredHeight: 24
                                         enabled: qRow.index > 0
-                                        focusPolicy: Qt.NoFocus
-                                        contentItem: Item {
-                                            Icon { anchors.centerIn: parent; name: "arrow-up"; size: 12; color: qRow.index > 0 ? win.mutedColor : Qt.alpha(win.mutedColor, 0.3) }
-                                        }
+                                        iconName: "arrow-up"
+                                        iconSize: 12
+                                        accentColor: win.appAccent
+                                        foregroundColor: win.appForeground
+                                        mutedColor: win.mutedColor
+                                        reducedMotion: backend.reducedMotion
                                         onClicked: backend.moveQueueItem(qRow.queueItemId, qRow.index - 1)
                                     }
-                                    ToolButton {
+                                    SleekIconButton {
                                         Layout.preferredWidth: 24
                                         Layout.preferredHeight: 24
                                         enabled: qRow.index + 1 < queueList.count
-                                        focusPolicy: Qt.NoFocus
-                                        contentItem: Item {
-                                            Icon { anchors.centerIn: parent; name: "arrow-down"; size: 12; color: qRow.index + 1 < queueList.count ? win.mutedColor : Qt.alpha(win.mutedColor, 0.3) }
-                                        }
+                                        iconName: "arrow-down"
+                                        iconSize: 12
+                                        accentColor: win.appAccent
+                                        foregroundColor: win.appForeground
+                                        mutedColor: win.mutedColor
+                                        reducedMotion: backend.reducedMotion
                                         onClicked: backend.moveQueueItem(qRow.queueItemId, qRow.index + 1)
                                     }
-                                    ToolButton {
+                                    SleekIconButton {
                                         Layout.preferredWidth: 24
                                         Layout.preferredHeight: 24
-                                        focusPolicy: Qt.NoFocus
-                                        contentItem: Item {
-                                            Icon { anchors.centerIn: parent; name: "close"; size: 12; color: win.mutedColor }
-                                        }
+                                        iconName: "close"
+                                        iconSize: 12
+                                        accentColor: win.appAccent
+                                        foregroundColor: win.appForeground
+                                        mutedColor: win.mutedColor
+                                        reducedMotion: backend.reducedMotion
                                         onClicked: backend.removeQueueItem(qRow.queueItemId)
                                     }
                                 }
@@ -3617,16 +3794,17 @@ ApplicationWindow {
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 18
-                    anchors.rightMargin: 18
-                    spacing: 18
+                    anchors.leftMargin: win.compactLayout ? 12 : 18
+                    anchors.rightMargin: win.compactLayout ? 12 : 18
+                    spacing: win.compactLayout ? 10 : 18
 
                     // Now playing clickable area (toggles Now Playing detail pane)
                     Rectangle {
-                        Layout.preferredWidth: Math.min(286, win.width * 0.27)
+                        Layout.preferredWidth: Math.max(168, Math.min(286, win.width * 0.24))
                         Layout.preferredHeight: 62
                         radius: 8
                         color: npBarHover.hovered ? Qt.alpha(win.selectionColor, 0.4) : "transparent"
+                        Behavior on color { ColorAnimation { duration: backend.reducedMotion ? 0 : 130 } }
 
                         HoverHandler { id: npBarHover }
                         MouseArea {
@@ -3687,69 +3865,64 @@ ApplicationWindow {
 
                         RowLayout {
                             Layout.alignment: Qt.AlignHCenter
-                            spacing: 10
+                            spacing: win.compactLayout ? 6 : 10
 
-                            ToolButton {
+                            SleekIconButton {
                                 id: shuffleBtn
-                                Layout.preferredWidth: 34
-                                Layout.preferredHeight: 34
-                                focusPolicy: Qt.NoFocus
-                                ToolTip.visible: hovered
-                                ToolTip.text: qsTr("Shuffle")
-                                contentItem: Item {
-                                    Icon {
-                                        anchors.centerIn: parent
-                                        name: "shuffle"
-                                        size: 16
-                                        color: backend.shuffle ? win.appAccent : (shuffleBtn.hovered ? win.appForeground : win.mutedColor)
-                                    }
-                                }
+                                Layout.preferredWidth: 32
+                                Layout.preferredHeight: 32
+                                iconName: "shuffle"
+                                iconSize: 15
+                                active: backend.shuffle
+                                tooltipText: qsTr("Shuffle")
+                                accentColor: win.appAccent
+                                foregroundColor: win.appForeground
+                                mutedColor: win.mutedColor
+                                reducedMotion: backend.reducedMotion
                                 onClicked: backend.toggleShuffle()
                             }
 
-                            ToolButton {
+                            SleekIconButton {
                                 id: prevBtn
-                                Layout.preferredWidth: 34
-                                Layout.preferredHeight: 34
+                                Layout.preferredWidth: 32
+                                Layout.preferredHeight: 32
                                 enabled: backend.hasCurrentTrack
-                                focusPolicy: Qt.NoFocus
-                                ToolTip.visible: hovered
-                                ToolTip.text: qsTr("Previous")
-                                contentItem: Item {
-                                    Icon {
-                                        anchors.centerIn: parent
-                                        name: "prev"
-                                        size: 16
-                                        color: prevBtn.enabled ? win.appForeground : Qt.alpha(win.mutedColor, 0.35)
-                                    }
-                                }
+                                iconName: "prev"
+                                iconSize: 15
+                                tooltipText: qsTr("Previous")
+                                accentColor: win.appAccent
+                                foregroundColor: win.appForeground
+                                mutedColor: win.appForeground
+                                reducedMotion: backend.reducedMotion
                                 onClicked: backend.previousTrack()
                             }
 
-                            Button {
+                            AbstractButton {
                                 id: playPauseBtn
                                 objectName: "playPauseBtn"
-                                implicitWidth: 40
-                                implicitHeight: 40
-                                Layout.minimumWidth: 40
-                                Layout.preferredWidth: 40
-                                Layout.maximumWidth: 40
-                                Layout.preferredHeight: 40
-                                topInset: 0
-                                bottomInset: 0
-                                leftInset: 0
-                                rightInset: 0
-                                padding: 0
-                                leftPadding: 0
-                                rightPadding: 0
-                                topPadding: 0
-                                bottomPadding: 0
-                                highlighted: true
+                                implicitWidth: 38
+                                implicitHeight: 38
+                                Layout.minimumWidth: 38
+                                Layout.preferredWidth: 38
+                                Layout.maximumWidth: 38
+                                Layout.preferredHeight: 38
                                 enabled: backend.hasCurrentTrack || backend.totalTrackCount > 0
                                 focusPolicy: Qt.NoFocus
+                                hoverEnabled: true
+                                scale: down && enabled ? 0.92 : (hovered && enabled ? 1.06 : 1.0)
+                                Behavior on scale {
+                                    NumberAnimation {
+                                        duration: backend.reducedMotion ? 0 : 120
+                                        easing.type: Easing.OutCubic
+                                    }
+                                }
+                                HoverHandler { cursorShape: playPauseBtn.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
                                 background: Rectangle {
-                                    radius: 20
-                                    color: playPauseBtn.enabled ? win.appAccent : win.selectionColor
+                                    radius: 19
+                                    color: playPauseBtn.enabled
+                                           ? (playPauseBtn.hovered ? Qt.lighter(win.appAccent, 1.08) : win.appAccent)
+                                           : win.selectionColor
+                                    Behavior on color { ColorAnimation { duration: backend.reducedMotion ? 0 : 130 } }
                                 }
                                 contentItem: Item {
                                     Icon {
@@ -3763,40 +3936,33 @@ ApplicationWindow {
                                 onClicked: backend.togglePlayback()
                             }
 
-                            ToolButton {
+                            SleekIconButton {
                                 id: nextBtn
-                                Layout.preferredWidth: 34
-                                Layout.preferredHeight: 34
+                                Layout.preferredWidth: 32
+                                Layout.preferredHeight: 32
                                 enabled: backend.hasCurrentTrack
-                                focusPolicy: Qt.NoFocus
-                                ToolTip.visible: hovered
-                                ToolTip.text: qsTr("Next")
-                                contentItem: Item {
-                                    Icon {
-                                        anchors.centerIn: parent
-                                        name: "next"
-                                        size: 16
-                                        color: nextBtn.enabled ? win.appForeground : Qt.alpha(win.mutedColor, 0.35)
-                                    }
-                                }
+                                iconName: "next"
+                                iconSize: 15
+                                tooltipText: qsTr("Next")
+                                accentColor: win.appAccent
+                                foregroundColor: win.appForeground
+                                mutedColor: win.appForeground
+                                reducedMotion: backend.reducedMotion
                                 onClicked: backend.nextTrack()
                             }
 
-                            ToolButton {
+                            SleekIconButton {
                                 id: repeatBtn
-                                Layout.preferredWidth: 34
-                                Layout.preferredHeight: 34
-                                focusPolicy: Qt.NoFocus
-                                ToolTip.visible: hovered
-                                ToolTip.text: qsTr("Repeat")
-                                contentItem: Item {
-                                    Icon {
-                                        anchors.centerIn: parent
-                                        name: backend.repeatMode === "one" ? "repeat-one" : "repeat"
-                                        size: 16
-                                        color: backend.repeatMode !== "off" ? win.appAccent : (repeatBtn.hovered ? win.appForeground : win.mutedColor)
-                                    }
-                                }
+                                Layout.preferredWidth: 32
+                                Layout.preferredHeight: 32
+                                iconName: backend.repeatMode === "one" ? "repeat-one" : "repeat"
+                                iconSize: 15
+                                active: backend.repeatMode !== "off"
+                                tooltipText: qsTr("Repeat")
+                                accentColor: win.appAccent
+                                foregroundColor: win.appForeground
+                                mutedColor: win.mutedColor
+                                reducedMotion: backend.reducedMotion
                                 onClicked: backend.cycleRepeat()
                             }
                         }
@@ -3843,104 +4009,87 @@ ApplicationWindow {
 
                     // Right tools: Now Playing, Lyrics, Mini, EQ, Volume, Queue
                     RowLayout {
-                        Layout.preferredWidth: Math.min(316, win.width * 0.27)
-                        spacing: 3
+                        Layout.alignment: Qt.AlignRight
+                        spacing: win.compactLayout ? 2 : 4
 
-                        ToolButton {
+                        SleekIconButton {
                             id: nowPlayingBarBtn
-                            Layout.preferredWidth: 32
-                            Layout.preferredHeight: 32
-                            focusPolicy: Qt.NoFocus
-                            ToolTip.visible: hovered
-                            ToolTip.text: qsTr("Now playing")
+                            Layout.preferredWidth: 30
+                            Layout.preferredHeight: 30
+                            iconName: "nowplaying"
+                            iconSize: 15
+                            active: win.nowPlayingOpen
+                            tooltipText: qsTr("Now playing")
+                            accentColor: win.appAccent
+                            foregroundColor: win.appForeground
+                            mutedColor: win.mutedColor
+                            reducedMotion: backend.reducedMotion
                             onClicked: win.toggleNowPlaying()
-                            contentItem: Item {
-                                Icon {
-                                    anchors.centerIn: parent
-                                    name: "nowplaying"
-                                    size: 16
-                                    color: win.nowPlayingOpen ? win.appAccent : (nowPlayingBarBtn.hovered ? win.appForeground : win.mutedColor)
-                                }
-                            }
                         }
 
-                        ToolButton {
+                        SleekIconButton {
                             id: lyricsBarBtn
-                            Layout.preferredWidth: 32
-                            Layout.preferredHeight: 32
-                            focusPolicy: Qt.NoFocus
-                            ToolTip.visible: hovered
-                            ToolTip.text: qsTr("Lyrics")
+                            Layout.preferredWidth: 30
+                            Layout.preferredHeight: 30
+                            iconName: "lyrics"
+                            iconSize: 15
+                            active: win.lyricsOpen || backend.lyricsModel.hasLyrics
+                            tooltipText: qsTr("Lyrics")
+                            accentColor: win.appAccent
+                            foregroundColor: win.appForeground
+                            mutedColor: win.mutedColor
+                            reducedMotion: backend.reducedMotion
                             onClicked: win.toggleLyrics()
-                            contentItem: Item {
-                                Icon {
-                                    anchors.centerIn: parent
-                                    name: "lyrics"
-                                    size: 16
-                                    color: win.lyricsOpen || backend.lyricsModel.hasLyrics ? win.appAccent : (lyricsBarBtn.hovered ? win.appForeground : win.mutedColor)
-                                }
-                            }
                         }
 
-                        ToolButton {
+                        SleekIconButton {
                             id: miniBarBtn
-                            Layout.preferredWidth: 32
-                            Layout.preferredHeight: 32
-                            focusPolicy: Qt.NoFocus
-                            ToolTip.visible: hovered
-                            ToolTip.text: qsTr("Mini-player")
+                            Layout.preferredWidth: 30
+                            Layout.preferredHeight: 30
+                            iconName: "mini"
+                            iconSize: 15
+                            tooltipText: qsTr("Mini-player")
+                            accentColor: win.appAccent
+                            foregroundColor: win.appAccent
+                            mutedColor: win.mutedColor
+                            reducedMotion: backend.reducedMotion
                             onClicked: win.toggleMiniPlayer()
-                            contentItem: Item {
-                                Icon {
-                                    anchors.centerIn: parent
-                                    name: "mini"
-                                    size: 16
-                                    color: miniBarBtn.hovered ? win.appAccent : win.mutedColor
-                                }
-                            }
                         }
 
-                        ToolButton {
+                        SleekIconButton {
                             id: eqBarBtn
-                            Layout.preferredWidth: 32
-                            Layout.preferredHeight: 32
-                            focusPolicy: Qt.NoFocus
-                            ToolTip.visible: hovered
-                            ToolTip.text: qsTr("Equalizer")
+                            Layout.preferredWidth: 30
+                            Layout.preferredHeight: 30
+                            iconName: "eq"
+                            iconSize: 15
+                            active: backend.eqEnabled
+                            tooltipText: qsTr("Equalizer")
+                            accentColor: win.appAccent
+                            foregroundColor: win.appForeground
+                            mutedColor: win.mutedColor
+                            reducedMotion: backend.reducedMotion
                             onClicked: eqPopup.opened ? eqPopup.close() : eqPopup.open()
-                            contentItem: Item {
-                                Icon {
-                                    anchors.centerIn: parent
-                                    name: "eq"
-                                    size: 16
-                                    color: backend.eqEnabled ? win.appAccent : (eqBarBtn.hovered ? win.appForeground : win.mutedColor)
-                                }
-                            }
                         }
 
-                        ToolButton {
+                        SleekIconButton {
                             id: muteBtn
-                            Layout.preferredWidth: 32
-                            Layout.preferredHeight: 32
-                            focusPolicy: Qt.NoFocus
-                            ToolTip.visible: hovered
-                            ToolTip.text: backend.muted ? qsTr("Unmute") : qsTr("Mute")
+                            Layout.preferredWidth: 30
+                            Layout.preferredHeight: 30
+                            iconName: backend.muted || backend.volume <= 0.001 ? "volume-muted" : "volume"
+                            iconSize: 15
+                            tooltipText: backend.muted ? qsTr("Unmute") : qsTr("Mute")
+                            accentColor: win.appAccent
+                            foregroundColor: win.appForeground
+                            mutedColor: backend.muted ? win.mutedColor : win.appForeground
+                            reducedMotion: backend.reducedMotion
                             onClicked: backend.toggleMute()
-                            contentItem: Item {
-                                Icon {
-                                    anchors.centerIn: parent
-                                    name: backend.muted || backend.volume <= 0.001 ? "volume-muted" : "volume"
-                                    size: 16
-                                    color: backend.muted ? win.mutedColor : win.appForeground
-                                }
-                            }
                         }
 
                         SleekSlider {
                             id: volumeSlider
-                            Layout.preferredWidth: 88
+                            Layout.preferredWidth: win.compactLayout ? 60 : 86
                             Layout.maximumWidth: 96
-                            Layout.minimumWidth: 64
+                            Layout.minimumWidth: 52
                             accentColor: win.appAccent
                             trackColor: Qt.alpha(win.appForeground, 0.16)
                             from: 0
@@ -3950,27 +4099,23 @@ ApplicationWindow {
                             onMoved: backend.setVolume(value)
                         }
 
-                        Button {
+                        SleekButton {
                             id: queueBtn
                             objectName: "queueBtn"
-                            highlighted: win.queueOpen
-                            focusPolicy: Qt.NoFocus
-                            Material.roundedScale: theme.radius
+                            variant: "pill"
+                            active: win.queueOpen
+                            iconName: "queue"
+                            iconSize: 13
+                            text: String(backend.queueModel.count)
+                            implicitHeight: 28
+                            fontSize: 11
+                            horizontalPadding: 10
+                            accentColor: win.appAccent
+                            accentForeground: win.appAccentForeground
+                            foregroundColor: win.appForeground
+                            mutedColor: win.mutedColor
+                            reducedMotion: backend.reducedMotion
                             onClicked: win.toggleQueue()
-                            contentItem: RowLayout {
-                                spacing: 5
-                                Icon {
-                                    name: "queue"
-                                    size: 14
-                                    color: queueBtn.highlighted ? win.appAccentForeground : win.appForeground
-                                }
-                                Label {
-                                    text: String(backend.queueModel.count)
-                                    font.pixelSize: 12
-                                    font.bold: queueBtn.highlighted
-                                    color: queueBtn.highlighted ? win.appAccentForeground : win.appForeground
-                                }
-                            }
                         }
                     }
                 }
@@ -4010,15 +4155,20 @@ ApplicationWindow {
                 Layout.preferredHeight: Math.min(220, Math.max(44, count * 40))
                 clip: true
                 model: backend.playlistsModel
-                delegate: Button {
+                delegate: SleekButton {
                     id: pickPlBtn
                     required property var playlistId
                     required property string name
                     width: ListView.view.width
+                    variant: "ghost"
                     text: pickPlBtn.name
-                    flat: true
-                    focusPolicy: Qt.NoFocus
-                    Material.roundedScale: theme.radius
+                    implicitHeight: 34
+                    fontSize: 12
+                    accentColor: win.appAccent
+                    accentForeground: win.appAccentForeground
+                    foregroundColor: win.appForeground
+                    mutedColor: win.appForeground
+                    reducedMotion: backend.reducedMotion
                     onClicked: {
                         backend.addToPlaylist(pickPlBtn.playlistId, win.pendingPlaylistTrackId)
                         playlistPickerPopup.close()
@@ -4037,20 +4187,34 @@ ApplicationWindow {
 
             RowLayout {
                 Layout.fillWidth: true
-                Button {
+                SleekButton {
+                    variant: "primary"
                     text: qsTr("+ New playlist")
-                    focusPolicy: Qt.NoFocus
-                    Material.roundedScale: theme.radius
+                    implicitHeight: 30
+                    cornerRadius: 15
+                    fontSize: 12
+                    accentColor: win.appAccent
+                    accentForeground: win.appAccentForeground
+                    foregroundColor: win.appForeground
+                    mutedColor: win.mutedColor
+                    reducedMotion: backend.reducedMotion
                     onClicked: {
                         playlistPickerPopup.close()
                         newPlaylistDialog.open()
                     }
                 }
                 Item { Layout.fillWidth: true }
-                Button {
+                SleekButton {
+                    variant: "ghost"
                     text: qsTr("Close")
-                    flat: true
-                    focusPolicy: Qt.NoFocus
+                    implicitHeight: 30
+                    cornerRadius: 15
+                    fontSize: 12
+                    accentColor: win.appAccent
+                    accentForeground: win.appAccentForeground
+                    foregroundColor: win.appForeground
+                    mutedColor: win.mutedColor
+                    reducedMotion: backend.reducedMotion
                     onClicked: playlistPickerPopup.close()
                 }
             }
@@ -4137,6 +4301,7 @@ ApplicationWindow {
     TrackInfoDialog {
         id: trackInfoDialog
         appBackground: win.appBackground
+        appForeground: win.appForeground
         appAccent: win.appAccent
         appAccentForeground: win.appAccentForeground
         mutedColor: win.mutedColor

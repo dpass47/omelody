@@ -64,21 +64,17 @@ Rectangle {
                         elide: Text.ElideRight
                     }
 
-                    ToolButton {
+                    SleekIconButton {
                         id: expandBtn
                         Layout.preferredWidth: 28
                         Layout.preferredHeight: 28
-                        focusPolicy: Qt.NoFocus
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Exit mini-player")
-                        contentItem: Item {
-                            Icon {
-                                anchors.centerIn: parent
-                                name: "expand"
-                                size: 15
-                                color: expandBtn.hovered ? root.appAccent : root.mutedColor
-                            }
-                        }
+                        iconName: "expand"
+                        iconSize: 14
+                        tooltipText: qsTr("Exit mini-player")
+                        accentColor: root.appAccent
+                        foregroundColor: root.appAccent
+                        mutedColor: root.mutedColor
+                        reducedMotion: backend.reducedMotion
                         onClicked: root.expandRequested()
                     }
                 }
@@ -97,40 +93,35 @@ Rectangle {
                     Layout.fillWidth: true
                     spacing: 6
 
-                    ToolButton {
+                    SleekIconButton {
                         id: miniShuffle
                         Layout.preferredWidth: 28
                         Layout.preferredHeight: 28
-                        focusPolicy: Qt.NoFocus
-                        contentItem: Item {
-                            Icon {
-                                anchors.centerIn: parent
-                                name: "shuffle"
-                                size: 14
-                                color: backend.shuffle ? root.appAccent : root.mutedColor
-                            }
-                        }
+                        iconName: "shuffle"
+                        iconSize: 14
+                        active: backend.shuffle
+                        accentColor: root.appAccent
+                        foregroundColor: root.appForeground
+                        mutedColor: root.mutedColor
+                        reducedMotion: backend.reducedMotion
                         onClicked: backend.toggleShuffle()
                     }
 
-                    ToolButton {
+                    SleekIconButton {
                         id: miniPrev
                         Layout.preferredWidth: 28
                         Layout.preferredHeight: 28
                         enabled: backend.hasCurrentTrack
-                        focusPolicy: Qt.NoFocus
-                        contentItem: Item {
-                            Icon {
-                                anchors.centerIn: parent
-                                name: "prev"
-                                size: 14
-                                color: miniPrev.enabled ? root.appForeground : Qt.alpha(root.mutedColor, 0.4)
-                            }
-                        }
+                        iconName: "prev"
+                        iconSize: 14
+                        accentColor: root.appAccent
+                        foregroundColor: root.appForeground
+                        mutedColor: root.appForeground
+                        reducedMotion: backend.reducedMotion
                         onClicked: backend.previousTrack()
                     }
 
-                    Button {
+                    AbstractButton {
                         id: miniPlayBtn
                         implicitWidth: 34
                         implicitHeight: 34
@@ -138,21 +129,18 @@ Rectangle {
                         Layout.preferredWidth: 34
                         Layout.maximumWidth: 34
                         Layout.preferredHeight: 34
-                        topInset: 0
-                        bottomInset: 0
-                        leftInset: 0
-                        rightInset: 0
-                        padding: 0
-                        leftPadding: 0
-                        rightPadding: 0
-                        topPadding: 0
-                        bottomPadding: 0
-                        highlighted: true
                         enabled: backend.hasCurrentTrack || backend.totalTrackCount > 0
                         focusPolicy: Qt.NoFocus
+                        hoverEnabled: true
+                        scale: down && enabled ? 0.92 : (hovered && enabled ? 1.06 : 1.0)
+                        Behavior on scale { NumberAnimation { duration: backend.reducedMotion ? 0 : 120; easing.type: Easing.OutCubic } }
+                        HoverHandler { cursorShape: miniPlayBtn.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
                         background: Rectangle {
                             radius: 17
-                            color: miniPlayBtn.enabled ? root.appAccent : root.selectionColor
+                            color: miniPlayBtn.enabled
+                                   ? (miniPlayBtn.hovered ? Qt.lighter(root.appAccent, 1.08) : root.appAccent)
+                                   : root.selectionColor
+                            Behavior on color { ColorAnimation { duration: backend.reducedMotion ? 0 : 130 } }
                         }
                         contentItem: Item {
                             Icon {
@@ -166,36 +154,31 @@ Rectangle {
                         onClicked: backend.togglePlayback()
                     }
 
-                    ToolButton {
+                    SleekIconButton {
                         id: miniNext
                         Layout.preferredWidth: 28
                         Layout.preferredHeight: 28
                         enabled: backend.hasCurrentTrack
-                        focusPolicy: Qt.NoFocus
-                        contentItem: Item {
-                            Icon {
-                                anchors.centerIn: parent
-                                name: "next"
-                                size: 14
-                                color: miniNext.enabled ? root.appForeground : Qt.alpha(root.mutedColor, 0.4)
-                            }
-                        }
+                        iconName: "next"
+                        iconSize: 14
+                        accentColor: root.appAccent
+                        foregroundColor: root.appForeground
+                        mutedColor: root.appForeground
+                        reducedMotion: backend.reducedMotion
                         onClicked: backend.nextTrack()
                     }
 
-                    ToolButton {
+                    SleekIconButton {
                         id: miniRepeat
                         Layout.preferredWidth: 28
                         Layout.preferredHeight: 28
-                        focusPolicy: Qt.NoFocus
-                        contentItem: Item {
-                            Icon {
-                                anchors.centerIn: parent
-                                name: backend.repeatMode === "one" ? "repeat-one" : "repeat"
-                                size: 14
-                                color: backend.repeatMode !== "off" ? root.appAccent : root.mutedColor
-                            }
-                        }
+                        iconName: backend.repeatMode === "one" ? "repeat-one" : "repeat"
+                        iconSize: 14
+                        active: backend.repeatMode !== "off"
+                        accentColor: root.appAccent
+                        foregroundColor: root.appForeground
+                        mutedColor: root.mutedColor
+                        reducedMotion: backend.reducedMotion
                         onClicked: backend.cycleRepeat()
                     }
 

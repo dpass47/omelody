@@ -10,6 +10,7 @@ Dialog {
     modal: true
     title: qsTr("Track info")
     property color appBackground: theme.background
+    property color appForeground: theme.foreground
     property color appAccent: theme.accent
     property color appAccentForeground: theme.accentForeground
     property color mutedColor: theme.colors.muted
@@ -232,30 +233,50 @@ Dialog {
                 Layout.topMargin: 6
                 spacing: 8
 
-                Button {
+                SleekButton {
+                    variant: "subtle"
                     text: backend.matchingMetadata ? qsTr("Matching…") : qsTr("Match album online")
                     enabled: !backend.matchingMetadata && (backend.inspectedTrack.id || 0) > 0
-                    focusPolicy: Qt.NoFocus
-                    Material.roundedScale: theme.radius
+                    implicitHeight: 30
+                    cornerRadius: 15
+                    fontSize: 12
+                    accentColor: dlg.appAccent
+                    accentForeground: dlg.appAccentForeground
+                    foregroundColor: dlg.appForeground
+                    mutedColor: dlg.mutedColor
+                    reducedMotion: backend.reducedMotion
                     onClicked: backend.matchTrackMetadata(backend.inspectedTrack.id)
                 }
 
                 Item { Layout.fillWidth: true }
 
-                Button {
+                SleekButton {
+                    variant: "ghost"
                     text: qsTr("Close")
-                    flat: true
-                    focusPolicy: Qt.NoFocus
+                    implicitHeight: 30
+                    cornerRadius: 15
+                    fontSize: 12
+                    accentColor: dlg.appAccent
+                    accentForeground: dlg.appAccentForeground
+                    foregroundColor: dlg.appForeground
+                    mutedColor: dlg.mutedColor
+                    reducedMotion: backend.reducedMotion
                     onClicked: dlg.close()
                 }
 
-                Button {
+                SleekButton {
                     id: saveTagsBtn
                     visible: dlg.editMode
+                    variant: "primary"
                     text: qsTr("Save tags")
-                    highlighted: true
-                    focusPolicy: Qt.NoFocus
-                    Material.roundedScale: theme.radius
+                    implicitHeight: 30
+                    cornerRadius: 15
+                    fontSize: 12
+                    accentColor: dlg.appAccent
+                    accentForeground: dlg.appAccentForeground
+                    foregroundColor: dlg.appForeground
+                    mutedColor: dlg.mutedColor
+                    reducedMotion: backend.reducedMotion
                     onClicked: {
                         const ok = backend.saveTrackTags(
                             backend.inspectedTrack.id,
