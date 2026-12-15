@@ -2471,11 +2471,11 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         spacing: 8
 
-                                        // Mode cycle + dropdown pill
+                                        // Mode cycle + dropdown pill (fixed width so < / > buttons never shift while cycling)
                                         Rectangle {
                                             id: modePickerAnchor
                                             implicitHeight: 34
-                                            implicitWidth: modePickerRow.implicitWidth + 8
+                                            Layout.preferredWidth: win.compactLayout ? 182 : 216
                                             radius: 17
                                             color: win.panelColor
                                             border.color: vizModePopup.opened ? Qt.alpha(win.appAccent, 0.55) : win.borderColor
@@ -2483,12 +2483,14 @@ ApplicationWindow {
 
                                             RowLayout {
                                                 id: modePickerRow
-                                                anchors.centerIn: parent
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 4
+                                                anchors.rightMargin: 4
                                                 spacing: 2
 
                                                 SleekIconButton {
-                                                    width: 26
-                                                    height: 26
+                                                    Layout.preferredWidth: 26
+                                                    Layout.preferredHeight: 26
                                                     iconName: "chevron-left"
                                                     iconSize: 13
                                                     tooltipText: qsTr("Previous visualizer") + " ([)"
@@ -2500,8 +2502,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
-                                                    implicitHeight: 26
-                                                    implicitWidth: modeBtnRow.implicitWidth + 16
+                                                    Layout.fillWidth: true
+                                                    Layout.preferredHeight: 26
                                                     radius: 13
                                                     color: modeBtnArea.containsMouse || vizModePopup.opened
                                                            ? Qt.alpha(win.appAccent, 0.14)
@@ -2546,8 +2548,8 @@ ApplicationWindow {
                                                 }
 
                                                 SleekIconButton {
-                                                    width: 26
-                                                    height: 26
+                                                    Layout.preferredWidth: 26
+                                                    Layout.preferredHeight: 26
                                                     iconName: "chevron-right"
                                                     iconSize: 13
                                                     tooltipText: qsTr("Next visualizer") + " (])"
@@ -2618,11 +2620,11 @@ ApplicationWindow {
                                             }
                                         }
 
-                                        // Color palette cycle + dropdown pill
+                                        // Color palette cycle + dropdown pill (fixed width so < / > buttons stay stationary)
                                         Rectangle {
                                             id: palettePickerAnchor
                                             implicitHeight: 34
-                                            implicitWidth: palettePickerRow.implicitWidth + 8
+                                            Layout.preferredWidth: win.compactLayout ? 148 : 168
                                             radius: 17
                                             color: win.panelColor
                                             border.color: vizPalettePopup.opened ? Qt.alpha(win.appAccent, 0.55) : win.borderColor
@@ -2630,12 +2632,14 @@ ApplicationWindow {
 
                                             RowLayout {
                                                 id: palettePickerRow
-                                                anchors.centerIn: parent
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 4
+                                                anchors.rightMargin: 4
                                                 spacing: 2
 
                                                 SleekIconButton {
-                                                    width: 24
-                                                    height: 24
+                                                    Layout.preferredWidth: 24
+                                                    Layout.preferredHeight: 24
                                                     iconName: "chevron-left"
                                                     iconSize: 12
                                                     tooltipText: qsTr("Previous palette")
@@ -2647,8 +2651,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
-                                                    implicitHeight: 26
-                                                    implicitWidth: palBtnRow.implicitWidth + 14
+                                                    Layout.fillWidth: true
+                                                    Layout.preferredHeight: 26
                                                     radius: 13
                                                     color: palBtnArea.containsMouse || vizPalettePopup.opened
                                                            ? Qt.alpha(win.appAccent, 0.14)
@@ -2694,8 +2698,8 @@ ApplicationWindow {
                                                 }
 
                                                 SleekIconButton {
-                                                    width: 24
-                                                    height: 24
+                                                    Layout.preferredWidth: 24
+                                                    Layout.preferredHeight: 24
                                                     iconName: "chevron-right"
                                                     iconSize: 12
                                                     tooltipText: qsTr("Next palette")
