@@ -2,15 +2,25 @@
 
 #include <QColor>
 #include <QPointer>
-#include <QQuickPaintedItem>
+#include <QQuickItem>
+#include <QSGGeometry>
 #include <QTimer>
 
 #include <array>
+#include <atomic>
 #include <deque>
+#include <vector>
 
 #include "audioengine.h"
 
-class VisualizerItem : public QQuickPaintedItem {
+class QQuickWindow;
+class QSGNode;
+
+// Hardware-accelerated Qt Quick SceneGraph visualizer (zero per-frame QPainter
+// rasterization or texture uploads). Supports all 11 studio modes + subtle
+// bottom-bar / mini-player ribbon, with Wayland frame-swap backpressure and
+// automatic idle sleep when paused or unexposed.
+class VisualizerItem : public QQuickItem {
     Q_OBJECT
     Q_PROPERTY(QColor accent READ accent WRITE setAccent NOTIFY accentChanged)
     Q_PROPERTY(QColor background READ background WRITE setBackground NOTIFY backgroundChanged)
@@ -103,8 +113,6 @@ public:
     QObject *engine() const { return m_engine.data(); }
     void setEngine(QObject *engine);
 
-    void paint(QPainter *painter) override;
-
 signals:
     void accentChanged();
     void backgroundChanged();
@@ -118,27 +126,47 @@ signals:
     void shaderUniformsChanged();
     void engineChanged();
 
+protected:
+    void itemChange(ItemChange change, const ItemChangeData &value) override;
+    QSGNode *updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *data) override;
+
 private:
+    struct PaletteCache {
+        QColor c0;
+        QColor c1;
+        QColor c2;
+        bool rainbow = false;
+    };
+
+    void updateTimerInterval();
     void syncActiveState();
+    void attachWindow(QQuickWindow *win);
+    void rebuildPaletteCache();
+    void requestRedraw();
     void tick();
+    bool hasIdleAnimation() const;
     void computeTenBands(std::array<qreal, 10> &outBands) const;
     QColor samplePalette(qreal t, qreal energy = 0.0) const;
 
-    // 11 Visualizer modes: original 6 (Hybrid, Spectrum, Scope, Bloom, Nebula, Tunnel)
-    // + 5 exact cliamp ports (Bricks, Nova, TubeAmp, Nightrider, LED Burst)
-    void paintSpectrumBars(QPainter *p, const QRectF &rect, bool withScope); // 0: Hybrid, 1: Spectrum
-    void paintOscilloscope(QPainter *p, const QRectF &rect, bool fullHeight); // 2: Scope
-    void paintRadialBloom(QPainter *p, const QRectF &rect);                   // 3: Bloom
-    void paintCliampBricks(QPainter *p, const QRectF &rect);                  // 6: Bricks (cliamp)
-    void paintCliampNova(QPainter *p, const QRectF &rect);                    // 7: Nova (nova.lua)
-    void paintCliampTubeAmp(QPainter *p, const QRectF &rect);                 // 8: TubeAmp (tubeamp.lua)
-    void paintCliampNightrider(QPainter *p, const QRectF &rect);              // 9: Nightrider (nightrider.lua)
-    void paintCliampLedBurst(QPainter *p, const QRectF &rect);                // 10: LED Burst (led-burst.lua)
-    void paintMiniRibbon(QPainter *p, const QRectF &rect);                    // Subtle bottom-bar / mini-player ribbon
+    // GPU geometry builders (100% batched QSGGeometry::ColoredPoint2D triangles)
+    void buildMiniRibbonGeometry(const QRectF &rect);
+    void buildSpectrumBarsGeometry(const QRectF &rect, bool withScope); // 0: Hybrid, 1: Spectrum
+    void buildOscilloscopeGeometry(const QRectF &rect, bool fullHeight); // 2: Scope
+    void buildRadialBloomGeometry(const QRectF &rect);                   // 3: Bloom
+    void buildCliampBricksGeometry(const QRectF &rect);                  // 6: Bricks
+    void buildCliampNovaGeometry(const QRectF &rect);                    // 7: Nova (GPU Braille dots)
+    void buildCliampTubeAmpGeometry(const QRectF &rect);                 // 8: TubeAmp
+    void buildCliampNightriderGeometry(const QRectF &rect);              // 9: Nightrider
+    void buildCliampLedBurstGeometry(const QRectF &rect);                // 10: LED Burst
 
     static constexpr size_t kHistoryFrames = 14;
 
     QPointer<AudioEngine> m_engine;
+    QPointer<QQuickWindow> m_connectedWindow;
+    QMetaObject::Connection m_frameSwappedConn;
+    QMetaObject::Connection m_visibilityConn;
+    QMetaObject::Connection m_engineStatusConn;
+
     QColor m_accent = QColor("#FFD60A");
     QColor m_background = QColor("#101010");
     bool m_active = false;
@@ -158,8 +186,15 @@ private:
     bool m_analysisAcquired = false;
     bool m_receivingAudio = false;
     int m_frameCount = 0;
+    int m_idleSettledFrames = 0;
     qreal m_shaderTime = 0.0;
     qreal m_bloomAngle = 0.0;
+
+    PaletteCache m_paletteCache;
+
+    // Frame-swap backpressure: avoids queuing CPU ticks when Wayland/Hyprland
+    // stops presenting an occluded or inactive-workspace window.
+    std::atomic<bool> m_framePending{false};
 
     // Nova (nova.lua) per-band phosphor & transient kick flare state
     std::array<qreal, 10> m_novaSmoothed{};
@@ -181,4 +216,7 @@ private:
     QTimer m_timer;
     AudioAnalysisFrame m_frame;
     std::deque<std::array<float, AudioAnalysisFrame::kWaveformPoints>> m_history;
+
+    // Reusable scratch vertex buffer (zero per-frame heap allocations)
+    std::vector<QSGGeometry::ColoredPoint2D> m_verts;
 };
