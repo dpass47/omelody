@@ -130,6 +130,13 @@ Item {
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
+            SmoothWheelScroll {
+                flickable: list
+                stepSize: 120
+                duration: 250
+                reducedMotion: backend.reducedMotion
+            }
+
             delegate: Rectangle {
                 id: rowItem
                 required property int index

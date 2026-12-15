@@ -187,11 +187,20 @@ Rectangle {
                 }
 
                 ListView {
+                    id: npQueueList
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
                     spacing: 4
+                    boundsBehavior: Flickable.StopAtBounds
                     model: backend.queueModel
+
+                    SmoothWheelScroll {
+                        flickable: npQueueList
+                        stepSize: 104
+                        duration: 240
+                        reducedMotion: backend.reducedMotion
+                    }
                     delegate: Rectangle {
                         id: npQRow
                         required property var queueItemId

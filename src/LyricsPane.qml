@@ -31,8 +31,16 @@ Rectangle {
         target: backend.lyricsModel
         function onActiveIndexChanged() {
             const idx = backend.lyricsModel.activeIndex
-            if (idx >= 0 && idx < lyricsList.count)
+            if (idx < 0 || idx >= lyricsList.count)
+                return
+            const item = lyricsList.itemAtIndex(idx)
+            if (item && !backend.reducedMotion) {
+                const desiredY = item.y + item.height / 2 - lyricsList.height / 2
+                lyricsScroll.scrollTo(desiredY, 340)
+            } else {
+                lyricsScroll.cancel()
                 lyricsList.positionViewAtIndex(idx, ListView.Center)
+            }
         }
     }
 
@@ -100,6 +108,14 @@ Rectangle {
             model: backend.lyricsModel
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+            SmoothWheelScroll {
+                id: lyricsScroll
+                flickable: lyricsList
+                stepSize: 108
+                duration: 260
+                reducedMotion: backend.reducedMotion
+            }
 
             delegate: Rectangle {
                 id: lyricRow

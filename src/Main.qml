@@ -449,13 +449,22 @@ ApplicationWindow {
                         }
 
                         ListView {
+                            id: sidebarSourcesList
                             visible: backend.sourcesModel.count > 0
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             Layout.maximumHeight: 160
                             clip: true
+                            boundsBehavior: Flickable.StopAtBounds
                             model: backend.sourcesModel
                             spacing: 2
+
+                            SmoothWheelScroll {
+                                flickable: sidebarSourcesList
+                                stepSize: 84
+                                duration: 220
+                                reducedMotion: backend.reducedMotion
+                            }
                             delegate: RowLayout {
                                 id: srcRow
                                 required property var sourceId
@@ -863,12 +872,22 @@ ApplicationWindow {
                                             }
 
                                             ListView {
+                                                id: srAlbumsList
                                                 Layout.fillWidth: true
                                                 Layout.preferredHeight: 62
                                                 orientation: ListView.Horizontal
+                                                boundsBehavior: Flickable.StopAtBounds
                                                 spacing: 10
                                                 clip: true
                                                 model: backend.searchAlbumsModel
+
+                                                SmoothWheelScroll {
+                                                    flickable: srAlbumsList
+                                                    orientation: Qt.Horizontal
+                                                    stepSize: 160
+                                                    duration: 240
+                                                    reducedMotion: backend.reducedMotion
+                                                }
                                                 delegate: Rectangle {
                                                     id: srAlbum
                                                     required property string title
@@ -942,12 +961,22 @@ ApplicationWindow {
                                             }
 
                                             ListView {
+                                                id: srArtistsList
                                                 Layout.fillWidth: true
                                                 Layout.preferredHeight: 62
                                                 orientation: ListView.Horizontal
+                                                boundsBehavior: Flickable.StopAtBounds
                                                 spacing: 8
                                                 clip: true
                                                 model: backend.searchArtistsModel
+
+                                                SmoothWheelScroll {
+                                                    flickable: srArtistsList
+                                                    orientation: Qt.Horizontal
+                                                    stepSize: 140
+                                                    duration: 240
+                                                    reducedMotion: backend.reducedMotion
+                                                }
                                                 delegate: SleekButton {
                                                     id: srArtist
                                                     required property string name
@@ -1124,13 +1153,22 @@ ApplicationWindow {
                                     Item {
                                         GridView {
                                             id: albumGrid
+                                            readonly property int columns: Math.max(2, Math.floor(width / 196))
                                             anchors.fill: parent
-                                            anchors.margins: 20
+                                            anchors.margins: win.compactLayout ? 14 : 20
                                             clip: true
-                                            cellWidth: 202
-                                            cellHeight: 256
+                                            boundsBehavior: Flickable.StopAtBounds
+                                            cellWidth: Math.floor(width / columns)
+                                            cellHeight: Math.round(cellWidth * 1.24)
                                             model: backend.albumsModel
                                             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                            SmoothWheelScroll {
+                                                flickable: albumGrid
+                                                stepSize: 136
+                                                duration: 260
+                                                reducedMotion: backend.reducedMotion
+                                            }
 
                                             delegate: Item {
                                                 id: albumCard
@@ -1152,6 +1190,9 @@ ApplicationWindow {
                                                     border.color: cardHover.hovered ? Qt.alpha(win.appAccent, 0.35) : Qt.alpha(win.borderColor, 0.6)
                                                     border.width: 1
 
+                                                    Behavior on color { ColorAnimation { duration: backend.reducedMotion ? 0 : 140 } }
+                                                    Behavior on border.color { ColorAnimation { duration: backend.reducedMotion ? 0 : 140 } }
+
                                                     HoverHandler { id: cardHover }
 
                                                     MouseArea {
@@ -1167,7 +1208,7 @@ ApplicationWindow {
 
                                                         Item {
                                                             Layout.fillWidth: true
-                                                            Layout.preferredHeight: 168
+                                                            Layout.preferredHeight: Math.max(120, albumGrid.cellWidth - 34)
 
                                                             CoverArt {
                                                                 anchors.fill: parent
@@ -1399,13 +1440,22 @@ ApplicationWindow {
                                     Item {
                                         GridView {
                                             id: artistGrid
+                                            readonly property int columns: Math.max(2, Math.floor(width / 188))
                                             anchors.fill: parent
-                                            anchors.margins: 20
+                                            anchors.margins: win.compactLayout ? 14 : 20
                                             clip: true
-                                            cellWidth: 194
+                                            boundsBehavior: Flickable.StopAtBounds
+                                            cellWidth: Math.floor(width / columns)
                                             cellHeight: 160
                                             model: backend.artistsModel
                                             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                            SmoothWheelScroll {
+                                                flickable: artistGrid
+                                                stepSize: 132
+                                                duration: 260
+                                                reducedMotion: backend.reducedMotion
+                                            }
 
                                             delegate: Item {
                                                 id: artistCard
@@ -1423,6 +1473,9 @@ ApplicationWindow {
                                                     color: artistHover.hovered ? win.surfaceColor : win.cardColor
                                                     border.color: artistHover.hovered ? Qt.alpha(win.appAccent, 0.35) : Qt.alpha(win.borderColor, 0.6)
                                                     border.width: 1
+
+                                                    Behavior on color { ColorAnimation { duration: backend.reducedMotion ? 0 : 140 } }
+                                                    Behavior on border.color { ColorAnimation { duration: backend.reducedMotion ? 0 : 140 } }
 
                                                     HoverHandler { id: artistHover }
 
@@ -1671,11 +1724,20 @@ ApplicationWindow {
                                         }
 
                                         ListView {
+                                            id: playlistsList
                                             Layout.fillWidth: true
                                             Layout.fillHeight: true
                                             clip: true
+                                            boundsBehavior: Flickable.StopAtBounds
                                             spacing: 4
                                             model: backend.playlistsModel
+
+                                            SmoothWheelScroll {
+                                                flickable: playlistsList
+                                                stepSize: 108
+                                                duration: 240
+                                                reducedMotion: backend.reducedMotion
+                                            }
                                             delegate: Rectangle {
                                                 id: plItem
                                                 required property var playlistId
@@ -2574,11 +2636,21 @@ ApplicationWindow {
                             // Page 8: Settings
                             Item {
                                 Flickable {
+                                    id: settingsFlickable
                                     anchors.fill: parent
                                     anchors.margins: win.compactLayout ? 16 : 24
                                     contentWidth: width
                                     contentHeight: settingsCol.implicitHeight
+                                    boundsBehavior: Flickable.StopAtBounds
                                     clip: true
+                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                    SmoothWheelScroll {
+                                        flickable: settingsFlickable
+                                        stepSize: 128
+                                        duration: 260
+                                        reducedMotion: backend.reducedMotion
+                                    }
 
                                     ColumnLayout {
                                         id: settingsCol
@@ -3667,9 +3739,17 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             clip: true
+                            boundsBehavior: Flickable.StopAtBounds
                             model: backend.queueModel
                             spacing: 2
                             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                            SmoothWheelScroll {
+                                flickable: queueList
+                                stepSize: 108
+                                duration: 240
+                                reducedMotion: backend.reducedMotion
+                            }
 
                             delegate: Rectangle {
                                 id: qRow
@@ -4150,11 +4230,20 @@ ApplicationWindow {
             }
 
             ListView {
+                id: pickPlaylistList
                 visible: backend.playlistsModel.count > 0
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.min(220, Math.max(44, count * 40))
                 clip: true
+                boundsBehavior: Flickable.StopAtBounds
                 model: backend.playlistsModel
+
+                SmoothWheelScroll {
+                    flickable: pickPlaylistList
+                    stepSize: 96
+                    duration: 220
+                    reducedMotion: backend.reducedMotion
+                }
                 delegate: SleekButton {
                     id: pickPlBtn
                     required property var playlistId
