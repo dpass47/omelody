@@ -1,10 +1,10 @@
-# Maintainer: Dante
+# Maintainer: Dante Passalacqua <dante@devdante.com>
 pkgname=omelody
 pkgver=1.0.0
 pkgrel=1
 pkgdesc="Offline-first native Linux music player with lossless playback, visualizer studio, karaoke lyrics, and local stats"
 arch=('x86_64' 'aarch64')
-url="https://github.com/omacom/omelody"
+url="https://github.com/dpass47/omelody"
 license=('MIT')
 depends=(
   'qt6-base'

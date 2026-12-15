@@ -2,13 +2,25 @@
 
 **Your music. Your library. Your way.**
 
-Omelody `v1.0.0` is a native, offline-first music player for Linux / Omarchy built with C++17, Qt 6 / Qt Quick, GStreamer, TagLib, and SQLite. It launches in ~200 ms, loads 10,000-track libraries in ~13 ms, searches in ~3 ms, and stays 100% offline by default with zero accounts and zero API keys.
+Omelody `v1.0.0` is a native, offline-first music player for Linux / Omarchy built with C++17, Qt 6 / Qt Quick, GStreamer, TagLib, and SQLite. It launches in ~200 ms, loads 10,000-track libraries in ~13 ms, searches in ~3 ms, and stays **100% offline by default** with zero accounts and zero API keys.
+
+![Omelody Library](docs/library.png)
+
+## Screenshots
+
+| Albums Grid | Karaoke Lyrics Stage |
+| :---: | :---: |
+| ![Albums Grid](docs/albums.png) | ![Karaoke Lyrics](docs/lyrics.png) |
+
+| Private Local Listening Stats |
+| :---: |
+| ![Listening Stats](docs/stats.png) |
 
 ## Highlights
 
 - **100% Offline-First & Privacy-Respecting:** Read-only TagLib indexing, local SQLite library (`0600` permissions inside `0700` data dir), and a 3-step first-run walkthrough where optional online lookups (keyless HTTPS Deezer/iTunes artwork & metadata, LRCLIB synced lyrics) are strictly opt-in.
 - **Audiophile Playback Engine:** GStreamer `playbin` with gapless transitions, optional crossfade, 10-band graphic equalizer with presets, ReplayGain (`rgvolume` + `rglimiter`), PipeWire/PulseAudio live output device switching, lossless audio quality badges (`FLAC · 44.1 kHz`, `OPUS · 160 kbps`), and clean resume-position seeking.
-- **Modern Desktop Library UX:** Smooth inertial scrolling, responsive Albums & Artists grids, multi-select (`Ctrl`/`Shift`-click) with floating bulk bar, right-click context menus, drag-tracks-to-sidebar-playlists, drag-to-reorder queue & playlists, smart views (Recently Played, Most Played, Recently Added, Duplicates), Track Info & opt-in Tag Editor, and M3U/M3U8 import/export.
+- **Modern Desktop Library UX:** Smooth Wayland/X11 inertial wheel & touchpad scrolling, responsive Albums & Artists grids, multi-select (`Ctrl`/`Shift`-click) with floating bulk bar, right-click context menus, drag-tracks-to-sidebar-playlists, drag-to-reorder queue & playlists, smart views (Recently Played, Most Played, Recently Added, Duplicates), Track Info & opt-in Tag Editor, and M3U/M3U8 import/export.
 - **Visualizer Studio (11 Modes) & Dedicated Karaoke Lyrics:** 60 FPS precomputed-FFT spectrum + zero-crossing oscilloscope powering Hybrid, Spectrum, Scope, Bloom, GPU GLSL Shaders (Nebula & Tunnel), Bricks, Nova, TubeAmp, Nightrider, and LED Burst — plus a dedicated full-stage synced Karaoke Lyrics screen (`L`) and compact Hyprland-friendly Mini-Player (`M`).
 - **Private Local Listening Stats ("Your Wrapped, Anytime"):** Press `S` anytime for 100% offline listening time, daily activity charts, listening streaks, and clickable Top Tracks, Artists, and Albums across This Week, This Month, and All Time.
 - **Single-Instance CLI & Native Omarchy Shell Bar Plugin:** Fast headless D-Bus CLI control plus a reactive Quickshell bar widget (`plugin/dante.omelody`) that appears automatically only when Omelody is running.
@@ -54,11 +66,23 @@ omarchy bar put dante.omelody --section centerBegin
 omarchy-shell shell reloadPlugins
 ```
 
-## Build, Test & Package
+## Build, Test & Install
 
-Dependencies on Arch / Omarchy (also defined in [packaging/PKGBUILD](packaging/PKGBUILD)):
+Clone the repository:
 
 ```bash
+git clone https://github.com/dpass47/omelody.git
+cd omelody
+```
+
+Install dependencies on **Arch Linux** (or **Omarchy**):
+
+```bash
+# Arch Linux
+sudo pacman -S --needed base-devel cmake pkgconf qt6-base qt6-declarative qt6-shadertools \
+  qt6-svg qt6-wayland gstreamer gst-plugins-base gst-plugins-good gst-libav taglib sqlite
+
+# Or on Omarchy
 omarchy-pkg-add base-devel cmake pkgconf qt6-base qt6-declarative qt6-shadertools \
   qt6-svg qt6-wayland gstreamer gst-plugins-base gst-plugins-good gst-libav taglib sqlite
 ```
@@ -70,3 +94,5 @@ Build, run the full 27-test suite (including the 10,000-track stress benchmark),
 ./bin/test -V
 cmake --install build --prefix ~/.local
 ```
+
+An Arch Linux packaging recipe is also included in [packaging/PKGBUILD](packaging/PKGBUILD).
