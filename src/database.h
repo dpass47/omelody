@@ -78,6 +78,7 @@ public:
     qint64 insertQueueItem(qint64 trackId, int position, QString *error = nullptr);
     bool removeQueueItem(qint64 queueItemId, QString *error = nullptr);
     bool moveQueueItem(qint64 queueItemId, int toIndex, QString *error = nullptr);
+    bool reorderQueue(const QVector<qint64> &orderedIds, QString *error = nullptr);
     bool clearQueue(const PlaybackSettings &settings, QString *error = nullptr);
 
 private:

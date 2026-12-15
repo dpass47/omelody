@@ -51,11 +51,17 @@ class Backend : public QObject {
     Q_PROPERTY(bool hasCurrentTrack READ hasCurrentTrack NOTIFY playbackChanged)
     Q_PROPERTY(qint64 currentTrackId READ currentTrackId NOTIFY playbackChanged)
     Q_PROPERTY(qint64 currentQueueItemId READ currentQueueItemId NOTIFY playbackChanged)
+    Q_PROPERTY(int currentQueueIndex READ currentQueueIndex NOTIFY playbackChanged)
     Q_PROPERTY(QString currentTitle READ currentTitle NOTIFY playbackChanged)
     Q_PROPERTY(QString currentArtist READ currentArtist NOTIFY playbackChanged)
     Q_PROPERTY(QString currentAlbum READ currentAlbum NOTIFY playbackChanged)
     Q_PROPERTY(QString currentArtworkUrl READ currentArtworkUrl NOTIFY playbackChanged)
     Q_PROPERTY(QString currentArtworkAccent READ currentArtworkAccent NOTIFY playbackChanged)
+    Q_PROPERTY(QString currentCodec READ currentCodec NOTIFY playbackChanged)
+    Q_PROPERTY(int currentBitrate READ currentBitrate NOTIFY playbackChanged)
+    Q_PROPERTY(int currentSampleRate READ currentSampleRate NOTIFY playbackChanged)
+    Q_PROPERTY(bool currentIsLossless READ currentIsLossless NOTIFY playbackChanged)
+    Q_PROPERTY(QString currentAudioBadge READ currentAudioBadge NOTIFY playbackChanged)
     Q_PROPERTY(double positionSeconds READ positionSeconds NOTIFY positionChanged)
     Q_PROPERTY(double durationSeconds READ durationSeconds NOTIFY durationChanged)
     Q_PROPERTY(double volume READ volume NOTIFY settingsChanged)
@@ -97,6 +103,8 @@ class Backend : public QObject {
     Q_PROPERTY(QString trackSortBy READ trackSortBy NOTIFY libraryChanged)
     Q_PROPERTY(bool trackSortAscending READ trackSortAscending NOTIFY libraryChanged)
     Q_PROPERTY(QString smartFilter READ smartFilter NOTIFY libraryChanged)
+    Q_PROPERTY(qint64 activeSourceId READ activeSourceId NOTIFY libraryChanged)
+    Q_PROPERTY(QString activeSourceName READ activeSourceName NOTIFY libraryChanged)
     Q_PROPERTY(bool scanning READ scanning NOTIFY busyChanged)
     Q_PROPERTY(bool fetchingArtwork READ fetchingArtwork NOTIFY busyChanged)
     Q_PROPERTY(int artworkProgressCurrent READ artworkProgressCurrent NOTIFY artworkProgressChanged)
@@ -152,6 +160,7 @@ public:
     bool hasCurrentTrack() const { return m_currentIndex >= 0 && m_currentIndex < m_queue.size(); }
     qint64 currentTrackId() const { return hasCurrentTrack() ? m_queue[m_currentIndex].track.id : 0; }
     qint64 currentQueueItemId() const { return hasCurrentTrack() ? m_queue[m_currentIndex].id : 0; }
+    int currentQueueIndex() const { return m_currentIndex; }
     QString currentTitle() const { return hasCurrentTrack() ? m_queue[m_currentIndex].track.title : QString(); }
     QString currentArtist() const { return hasCurrentTrack() ? m_queue[m_currentIndex].track.artist : QString(); }
     QString currentAlbum() const { return hasCurrentTrack() ? m_queue[m_currentIndex].track.album : QString(); }
@@ -159,6 +168,11 @@ public:
     QString currentArtworkAccent() const {
         return hasCurrentTrack() ? m_queue[m_currentIndex].track.artworkAccent : QString();
     }
+    QString currentCodec() const { return hasCurrentTrack() ? m_queue[m_currentIndex].track.codec : QString(); }
+    int currentBitrate() const { return hasCurrentTrack() ? m_queue[m_currentIndex].track.bitrate : 0; }
+    int currentSampleRate() const { return hasCurrentTrack() ? m_queue[m_currentIndex].track.sampleRate : 0; }
+    bool currentIsLossless() const;
+    QString currentAudioBadge() const;
     double positionSeconds() const;
     double durationSeconds() const;
     double volume() const { return m_settings.volume; }
@@ -198,6 +212,8 @@ public:
     QString trackSortBy() const { return m_trackSortBy; }
     bool trackSortAscending() const { return m_trackSortAscending; }
     QString smartFilter() const { return m_smartFilter; }
+    qint64 activeSourceId() const { return m_activeSourceId; }
+    QString activeSourceName() const { return m_activeSourceName; }
     bool scanning() const { return m_scanning; }
     bool fetchingArtwork() const { return m_artworkFetcher.running(); }
     int artworkProgressCurrent() const { return m_artworkFetcher.progressCurrent(); }
@@ -250,6 +266,9 @@ public:
     Q_INVOKABLE void setTrackSort(const QString &sortBy, bool ascending);
     Q_INVOKABLE void toggleTrackSort(const QString &sortBy);
     Q_INVOKABLE void setSmartFilter(const QString &filter);
+    Q_INVOKABLE void openSourceFolder(qint64 sourceId);
+    Q_INVOKABLE void closeSourceFolder();
+    Q_INVOKABLE void revealTrackInFolder(qint64 trackId);
     Q_INVOKABLE void inspectTrack(qint64 trackId);
     Q_INVOKABLE bool saveTrackTags(qint64 trackId, const QString &title, const QString &artist,
                                    const QString &albumArtist, const QString &album, const QString &genre,
@@ -318,17 +337,20 @@ public:
     Q_INVOKABLE void setVisualizerLyricsOverlay(bool enabled);
 
     Q_INVOKABLE void enqueueTrack(qint64 trackId, bool playNext = false);
+    Q_INVOKABLE void enqueueTracks(const QVariantList &trackIds, bool playNext = false);
     Q_INVOKABLE void removeQueueItem(qint64 queueItemId);
     Q_INVOKABLE void moveQueueItem(qint64 queueItemId, int toIndex);
     Q_INVOKABLE void clearQueue();
 
     // Favorites & playlists
     Q_INVOKABLE void toggleFavorite(qint64 trackId);
+    Q_INVOKABLE void setTracksFavorite(const QVariantList &trackIds, bool favorite);
     Q_INVOKABLE void selectPlaylist(qint64 playlistId);
     Q_INVOKABLE void createPlaylist(const QString &name);
     Q_INVOKABLE void renamePlaylist(qint64 playlistId, const QString &name);
     Q_INVOKABLE void deletePlaylist(qint64 playlistId);
     Q_INVOKABLE void addToPlaylist(qint64 playlistId, qint64 trackId);
+    Q_INVOKABLE void addTracksToPlaylist(qint64 playlistId, const QVariantList &trackIds);
     Q_INVOKABLE void removeFromPlaylist(qint64 playlistId, qint64 trackId);
     Q_INVOKABLE void movePlaylistTrack(qint64 playlistId, qint64 trackId, int toIndex);
     Q_INVOKABLE void chooseImportPlaylist();
@@ -366,7 +388,9 @@ private:
     void advanceTrack(bool fromEos, bool fadeInNext = false);
     void syncGaplessNextTrack();
     void onGaplessTransitioned();
-    int pickShuffledNext(bool recordCurrent = true);
+    void applyShuffleOrder(bool keepCurrentFirst, qint64 avoidFirstId = 0);
+    void restoreUnshuffledOrder();
+    void persistQueueOrder();
     void persistSettings();
     void applyAllAudioSettings();
     void setStatus(const QString &message);
@@ -421,7 +445,7 @@ private:
     int m_gaplessNextIndex = -1;
     double m_resumePositionSeconds = 0.0;
     QVector<qint64> m_history;
-    QSet<qint64> m_shuffleSeen;
+    QVector<qint64> m_unshuffledQueueOrder;
     std::mt19937_64 m_rng;
     PlaybackSettings m_settings;
     int m_consecutiveErrors = 0;
@@ -432,6 +456,9 @@ private:
     QString m_trackSortBy = QStringLiteral("title");
     bool m_trackSortAscending = true;
     QString m_smartFilter = QStringLiteral("all");
+    qint64 m_activeSourceId = 0;
+    QString m_activeSourceName;
+    QString m_activeSourcePath;
     QString m_searchQuery;
     QTimer m_searchTimer;
 

@@ -1,0 +1,231 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+// Unified right-click context menu for single or multi-selected tracks.
+Menu {
+    id: menu
+
+    property var trackIds: []
+    property real primaryTrackId: 0
+    property string primaryTitle: ""
+    property string primaryArtist: ""
+    property string primaryAlbum: ""
+    property bool primaryFavorite: false
+    property bool playlistMode: false
+    property real playlistId: 0
+
+    property color appBackground: theme.background
+    property color panelColor: theme.background
+    property color borderColor: Qt.alpha(theme.colors.selection, 0.72)
+    property color appForeground: theme.foreground
+    property color appAccent: theme.accent
+    property color mutedColor: theme.colors.muted
+    property color selectionColor: theme.colors.selection
+
+    signal playRequested(real trackId)
+    signal goToAlbumRequested(string album, string artist)
+    signal goToArtistRequested(string artist)
+    signal infoRequested(real trackId)
+    signal newPlaylistRequested(var trackIds)
+
+    readonly property bool isBulk: trackIds.length > 1
+    readonly property int trackCount: trackIds.length > 0 ? trackIds.length : (primaryTrackId > 0 ? 1 : 0)
+
+    function openForTracks(ids, trackId, title, artist, album, favorite, inPlaylist, plId) {
+        trackIds = (ids && ids.length > 0) ? ids : (trackId > 0 ? [trackId] : [])
+        primaryTrackId = trackId
+        primaryTitle = title || ""
+        primaryArtist = artist || ""
+        primaryAlbum = album || ""
+        primaryFavorite = favorite
+        playlistMode = inPlaylist
+        playlistId = plId || 0
+        popup()
+    }
+
+    width: 226
+    padding: 6
+    topPadding: 6
+    bottomPadding: 6
+
+    background: Rectangle {
+        implicitWidth: 226
+        radius: 10
+        color: menu.panelColor
+        border.color: menu.borderColor
+        border.width: 1
+    }
+
+    delegate: MenuItem {
+        id: menuItem
+        implicitHeight: visible ? 32 : 0
+        height: visible ? 32 : 0
+        leftPadding: 10
+        rightPadding: 10
+        topPadding: 0
+        bottomPadding: 0
+        font.pixelSize: 12
+
+        background: Rectangle {
+            radius: 6
+            color: menuItem.highlighted ? Qt.alpha(menu.appAccent, 0.16) : "transparent"
+        }
+
+        contentItem: RowLayout {
+            spacing: 8
+            Label {
+                Layout.fillWidth: true
+                text: menuItem.text
+                font.pixelSize: 12
+                color: menuItem.highlighted ? menu.appAccent : menu.appForeground
+                elide: Text.ElideRight
+                verticalAlignment: Text.AlignVCenter
+            }
+            Label {
+                visible: menuItem.subMenu !== null
+                text: "›"
+                font.pixelSize: 14
+                color: menuItem.highlighted ? menu.appAccent : menu.mutedColor
+            }
+        }
+    }
+
+    MenuItem {
+        visible: !menu.isBulk && menu.primaryTrackId > 0
+        text: qsTr("Play now")
+        onTriggered: menu.playRequested(menu.primaryTrackId)
+    }
+
+    MenuItem {
+        text: menu.isBulk ? qsTr("Play %Ln tracks next", "", menu.trackCount) : qsTr("Play next")
+        onTriggered: backend.enqueueTracks(menu.trackIds, true)
+    }
+
+    MenuItem {
+        text: menu.isBulk ? qsTr("Add %Ln tracks to queue", "", menu.trackCount) : qsTr("Add to queue")
+        onTriggered: backend.enqueueTracks(menu.trackIds, false)
+    }
+
+    MenuSeparator {
+        padding: 4
+        contentItem: Rectangle {
+            implicitHeight: 1
+            color: menu.borderColor
+        }
+    }
+
+    Menu {
+        id: playlistSubMenu
+        title: qsTr("Add to playlist")
+        width: 210
+        padding: 6
+
+        background: Rectangle {
+            implicitWidth: 210
+            radius: 10
+            color: menu.panelColor
+            border.color: menu.borderColor
+            border.width: 1
+        }
+
+        delegate: MenuItem {
+            id: subItem
+            implicitHeight: 30
+            leftPadding: 10
+            rightPadding: 10
+            background: Rectangle {
+                radius: 6
+                color: subItem.highlighted ? Qt.alpha(menu.appAccent, 0.16) : "transparent"
+            }
+            contentItem: Label {
+                text: subItem.text
+                font.pixelSize: 12
+                color: subItem.highlighted ? menu.appAccent : menu.appForeground
+                elide: Text.ElideRight
+                verticalAlignment: Text.AlignVCenter
+            }
+        }
+
+        Instantiator {
+            model: backend.playlistsModel
+            delegate: MenuItem {
+                required property var playlistId
+                required property string name
+                text: name
+                onTriggered: backend.addTracksToPlaylist(playlistId, menu.trackIds)
+            }
+            onObjectAdded: (index, object) => playlistSubMenu.insertItem(index, object)
+            onObjectRemoved: (index, object) => playlistSubMenu.removeItem(object)
+        }
+
+        MenuSeparator {
+            visible: backend.playlistsModel.count > 0
+            padding: 4
+            contentItem: Rectangle {
+                implicitHeight: 1
+                color: menu.borderColor
+            }
+        }
+
+        MenuItem {
+            text: qsTr("+ New playlist")
+            onTriggered: menu.newPlaylistRequested(menu.trackIds)
+        }
+    }
+
+    MenuItem {
+        text: menu.isBulk
+              ? qsTr("Add to favorites")
+              : (menu.primaryFavorite ? qsTr("Remove from favorites") : qsTr("Add to favorites"))
+        onTriggered: {
+            if (menu.isBulk)
+                backend.setTracksFavorite(menu.trackIds, true)
+            else
+                backend.toggleFavorite(menu.primaryTrackId)
+        }
+    }
+
+    MenuItem {
+        visible: menu.playlistMode && menu.playlistId > 0
+        text: qsTr("Remove from playlist")
+        onTriggered: {
+            for (let i = 0; i < menu.trackIds.length; ++i)
+                backend.removeFromPlaylist(menu.playlistId, menu.trackIds[i])
+        }
+    }
+
+    MenuSeparator {
+        visible: !menu.isBulk
+        padding: 4
+        contentItem: Rectangle {
+            implicitHeight: 1
+            color: menu.borderColor
+        }
+    }
+
+    MenuItem {
+        visible: !menu.isBulk && menu.primaryAlbum !== ""
+        text: qsTr("Go to album")
+        onTriggered: menu.goToAlbumRequested(menu.primaryAlbum, menu.primaryArtist)
+    }
+
+    MenuItem {
+        visible: !menu.isBulk && menu.primaryArtist !== ""
+        text: qsTr("Go to artist")
+        onTriggered: menu.goToArtistRequested(menu.primaryArtist)
+    }
+
+    MenuItem {
+        visible: !menu.isBulk && menu.primaryTrackId > 0
+        text: qsTr("Track info & tags")
+        onTriggered: menu.infoRequested(menu.primaryTrackId)
+    }
+
+    MenuItem {
+        visible: !menu.isBulk && menu.primaryTrackId > 0
+        text: qsTr("Show in folder")
+        onTriggered: backend.revealTrackInFolder(menu.primaryTrackId)
+    }
+}

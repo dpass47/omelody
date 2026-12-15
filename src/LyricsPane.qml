@@ -288,6 +288,43 @@ Rectangle {
                         color: root.mutedColor
                         elide: Text.ElideRight
                     }
+
+                    Rectangle {
+                        visible: backend.currentAudioBadge !== ""
+                        Layout.topMargin: 6
+                        implicitWidth: lyricsBadgeRow.implicitWidth + 14
+                        implicitHeight: 22
+                        radius: 11
+                        color: backend.currentIsLossless
+                               ? Qt.alpha(root.appAccent, 0.18)
+                               : Qt.alpha(root.appForeground, 0.08)
+                        border.color: backend.currentIsLossless
+                                      ? Qt.alpha(root.appAccent, 0.44)
+                                      : Qt.alpha(root.appForeground, 0.14)
+
+                        Row {
+                            id: lyricsBadgeRow
+                            anchors.centerIn: parent
+                            spacing: 5
+
+                            Rectangle {
+                                visible: backend.currentIsLossless
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 6
+                                height: 6
+                                radius: 3
+                                color: root.appAccent
+                            }
+
+                            Label {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: backend.currentAudioBadge
+                                font.pixelSize: 10
+                                font.bold: true
+                                color: backend.currentIsLossless ? root.appAccent : root.mutedColor
+                            }
+                        }
+                    }
                 }
             }
 

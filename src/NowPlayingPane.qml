@@ -100,6 +100,44 @@ Rectangle {
                 color: Qt.alpha(root.mutedColor, 0.85)
                 elide: Text.ElideRight
             }
+
+            // Lossless / Codec / Bitrate signal badge
+            Rectangle {
+                visible: backend.hasCurrentTrack && backend.currentAudioBadge !== ""
+                Layout.topMargin: 4
+                implicitWidth: npBadgeRow.implicitWidth + 14
+                implicitHeight: 22
+                radius: 11
+                color: backend.currentIsLossless
+                       ? Qt.alpha(root.appAccent, 0.16)
+                       : Qt.alpha(root.appForeground, 0.07)
+                border.color: backend.currentIsLossless
+                              ? Qt.alpha(root.appAccent, 0.42)
+                              : Qt.alpha(root.appForeground, 0.12)
+
+                Row {
+                    id: npBadgeRow
+                    anchors.centerIn: parent
+                    spacing: 5
+
+                    Rectangle {
+                        visible: backend.currentIsLossless
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 6
+                        height: 6
+                        radius: 3
+                        color: root.appAccent
+                    }
+
+                    Label {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: backend.currentAudioBadge
+                        font.pixelSize: 10
+                        font.bold: true
+                        color: backend.currentIsLossless ? root.appAccent : root.mutedColor
+                    }
+                }
+            }
         }
 
         // Quick action pills
@@ -195,6 +233,14 @@ Rectangle {
                     boundsBehavior: Flickable.StopAtBounds
                     model: backend.queueModel
 
+                    Connections {
+                        target: backend
+                        function onPlaybackChanged() {
+                            if (root.visible && backend.currentQueueIndex >= 0 && backend.currentQueueIndex < npQueueList.count)
+                                npQueueList.positionViewAtIndex(backend.currentQueueIndex, ListView.Beginning)
+                        }
+                    }
+
                     SmoothWheelScroll {
                         flickable: npQueueList
                         stepSize: 104
@@ -203,14 +249,17 @@ Rectangle {
                     }
                     delegate: Rectangle {
                         id: npQRow
+                        required property int index
                         required property var queueItemId
                         required property string title
                         required property string artist
                         readonly property bool isCurrent: queueItemId === backend.currentQueueItemId
+                        readonly property bool isPlayed: backend.currentQueueIndex >= 0 && index < backend.currentQueueIndex
 
                         width: ListView.view.width
                         height: 40
                         radius: 6
+                        opacity: isPlayed ? 0.48 : 1.0
                         color: isCurrent ? Qt.alpha(root.appAccent, 0.16)
                                          : (npQHover.hovered ? Qt.alpha(root.appForeground, 0.06) : "transparent")
 

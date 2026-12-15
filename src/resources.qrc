@@ -12,6 +12,7 @@
         <file alias="SleekIconButton.qml">SleekIconButton.qml</file>
         <file alias="SleekSlider.qml">SleekSlider.qml</file>
         <file alias="SmoothWheelScroll.qml">SmoothWheelScroll.qml</file>
+        <file alias="TrackContextMenu.qml">TrackContextMenu.qml</file>
         <file alias="TrackInfoDialog.qml">TrackInfoDialog.qml</file>
         <file alias="TrackListView.qml">TrackListView.qml</file>
         <file alias="omelody.svg">../share/omelody.svg</file>

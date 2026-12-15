@@ -15,6 +15,10 @@
     "one": "%Ln play",
     "other": "%Ln plays"
   },
+  "%Ln selected": {
+    "one": "%Ln selected",
+    "other": "%Ln selected"
+  },
   "%Ln tracks": {
     "one": "%Ln track",
     "other": "%Ln tracks"
@@ -24,11 +28,23 @@
   "ALBUM": "ALBUM",
   "AMOLED": "AMOLED",
   "Accent color": "Accent color",
+  "Add %Ln tracks to queue": {
+    "one": "Add %Ln track to queue",
+    "other": "Add %Ln tracks to queue"
+  },
   "Add folder": "Add folder",
   "Add music folder": "Add music folder",
   "Add to favorites": "Add to favorites",
   "Add to playlist": "Add to playlist",
   "Add to queue": "Add to queue",
+  "Added %Ln tracks to playlist": {
+    "one": "Added %Ln track to playlist",
+    "other": "Added %Ln tracks to playlist"
+  },
+  "Added %Ln tracks to queue": {
+    "one": "Added %Ln track to queue",
+    "other": "Added %Ln tracks to queue"
+  },
   "Added to queue: %1": "Added to queue: %1",
   "Added track to playlist": "Added track to playlist",
   "Album": "Album",
@@ -115,6 +131,8 @@
   "Fullscreen": "Fullscreen",
   "Gapless playback": "Gapless playback",
   "Genre": "Genre",
+  "Go to album": "Go to album",
+  "Go to artist": "Go to artist",
   "Hybrid": "Hybrid",
   "Import": "Import",
   "Import M3U playlist": "Import M3U playlist",
@@ -181,16 +199,29 @@
   "Now playing": "Now playing",
   "Ocean": "Ocean",
   "Off": "Off",
+  "Open album": "Open album",
+  "Open artist": "Open artist",
   "Output device": "Output device",
   "PLAYLIST": "PLAYLIST",
+  "PLAYLISTS": "PLAYLISTS",
   "Peaks": "Peaks",
   "Plain": "Plain",
+  "Play %Ln tracks next": {
+    "one": "Play %Ln track next",
+    "other": "Play %Ln tracks next"
+  },
   "Play album": "Play album",
   "Play artist": "Play artist",
+  "Play next": "Play next",
+  "Play now": "Play now",
   "Play or pause": "Play or pause",
   "Play playlist": "Play playlist",
   "Playback error: %1": "Playback error: %1",
   "Playback stopped: %1": "Playback stopped: %1",
+  "Playing %Ln tracks next": {
+    "one": "Playing %Ln track next",
+    "other": "Playing %Ln tracks next"
+  },
   "Playing next: %1": "Playing next: %1",
   "Playlist name": "Playlist name",
   "Playlists": "Playlists",
@@ -233,6 +264,7 @@
   "Session D-Bus is unavailable for the folder picker.": "Session D-Bus is unavailable for the folder picker.",
   "Set cover": "Set cover",
   "Settings": "Settings",
+  "Show in folder": "Show in folder",
   "Show or hide synced lyrics": "Show or hide synced lyrics",
   "Show or hide the equalizer": "Show or hide the equalizer",
   "Show or hide the now playing pane": "Show or hide the now playing pane",

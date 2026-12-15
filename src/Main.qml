@@ -113,8 +113,78 @@ ApplicationWindow {
     property bool miniPlayer: false
     property bool fullscreenVisualizer: false
     property real pendingPlaylistTrackId: 0
+    property var pendingPlaylistTrackIds: []
     property real renamePlaylistId: 0
     property string renamePlaylistInitial: ""
+
+    function startTrackDrag(ids, label, sceneX, sceneY, playlistReorder) {
+        dragGhost.dragTrackIds = ids
+        dragGhost.primaryTrackId = ids.length > 0 ? ids[0] : 0
+        dragGhost.dragQueueItemId = 0
+        dragGhost.dragLabel = label
+        dragGhost.dragKey = playlistReorder ? "playlist-track" : "tracks"
+        dragGhost.x = sceneX - dragGhost.width * 0.5
+        dragGhost.y = sceneY - dragGhost.height * 0.5
+        dragGhost.activeDrag = true
+    }
+
+    function startQueueDrag(queueItemId, label, sceneX, sceneY) {
+        dragGhost.dragTrackIds = []
+        dragGhost.primaryTrackId = 0
+        dragGhost.dragQueueItemId = queueItemId
+        dragGhost.dragLabel = label
+        dragGhost.dragKey = "queue-item"
+        dragGhost.x = sceneX - dragGhost.width * 0.5
+        dragGhost.y = sceneY - dragGhost.height * 0.5
+        dragGhost.activeDrag = true
+    }
+
+    function moveDrag(sceneX, sceneY) {
+        if (!dragGhost.activeDrag)
+            return
+        dragGhost.x = sceneX - dragGhost.width * 0.5
+        dragGhost.y = sceneY - dragGhost.height * 0.5
+    }
+
+    function endDrag() {
+        if (!dragGhost.activeDrag)
+            return
+        dragGhost.Drag.drop()
+        dragGhost.activeDrag = false
+    }
+
+    function openSidebarPlaylist(playlistId) {
+        fullscreenVisualizer = false
+        visualizerOpen = false
+        lyricsOpen = false
+        settingsOpen = false
+        if (backend.searchActive)
+            backend.clearSearch()
+        currentView = 4
+        backend.selectPlaylist(playlistId)
+    }
+
+    function goToAlbum(albumTitle, albumArtist) {
+        fullscreenVisualizer = false
+        visualizerOpen = false
+        lyricsOpen = false
+        settingsOpen = false
+        if (backend.searchActive)
+            backend.clearSearch()
+        currentView = 1
+        backend.openAlbum(albumTitle, albumArtist)
+    }
+
+    function goToArtist(artistName) {
+        fullscreenVisualizer = false
+        visualizerOpen = false
+        lyricsOpen = false
+        settingsOpen = false
+        if (backend.searchActive)
+            backend.clearSearch()
+        currentView = 2
+        backend.openArtist(artistName)
+    }
 
     function enterMiniPlayer() {
         if (miniPlayer)
@@ -234,6 +304,13 @@ ApplicationWindow {
 
     function openPlaylistPicker(trackId) {
         pendingPlaylistTrackId = trackId
+        pendingPlaylistTrackIds = trackId > 0 ? [trackId] : []
+        playlistPickerPopup.open()
+    }
+
+    function openBulkPlaylistPicker(trackIds) {
+        pendingPlaylistTrackIds = trackIds && trackIds.length > 0 ? trackIds : []
+        pendingPlaylistTrackId = pendingPlaylistTrackIds.length > 0 ? pendingPlaylistTrackIds[0] : 0
         playlistPickerPopup.open()
     }
 
@@ -470,7 +547,105 @@ ApplicationWindow {
                             }
                         }
 
-                        // Music library folders list
+                        // 1-Click Sidebar Playlists (also drag-and-drop targets for tracks!)
+                        Label {
+                            visible: backend.playlistsModel.count > 0
+                            text: qsTr("PLAYLISTS")
+                            font.pixelSize: 10
+                            font.bold: true
+                            font.letterSpacing: 1.2
+                            color: win.mutedColor
+                            Layout.leftMargin: 10
+                            Layout.topMargin: 14
+                            Layout.bottomMargin: 2
+                        }
+
+                        ListView {
+                            id: sidebarPlaylistsList
+                            visible: backend.playlistsModel.count > 0
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.min(168, count * 32)
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            model: backend.playlistsModel
+                            spacing: 2
+
+                            SmoothWheelScroll {
+                                flickable: sidebarPlaylistsList
+                                stepSize: 80
+                                duration: 220
+                                reducedMotion: backend.reducedMotion
+                            }
+
+                            delegate: Rectangle {
+                                id: sidePlRow
+                                required property var playlistId
+                                required property string name
+                                required property int trackCount
+
+                                readonly property bool isActive: win.currentView === 4 && !win.visualizerOpen && !win.lyricsOpen
+                                                                 && !win.settingsOpen && backend.selectedPlaylistId === playlistId
+
+                                width: ListView.view.width
+                                height: 30
+                                radius: 7
+                                color: sidePlDrop.containsDrag
+                                       ? Qt.alpha(win.appAccent, 0.24)
+                                       : (isActive ? Qt.alpha(win.appAccent, 0.14)
+                                                   : (sidePlHover.hovered ? Qt.alpha(win.selectionColor, 0.48) : "transparent"))
+                                border.width: sidePlDrop.containsDrag ? 1 : 0
+                                border.color: sidePlDrop.containsDrag ? win.appAccent : "transparent"
+
+                                Behavior on color { ColorAnimation { duration: backend.reducedMotion ? 0 : 120 } }
+
+                                HoverHandler { id: sidePlHover }
+
+                                DropArea {
+                                    id: sidePlDrop
+                                    anchors.fill: parent
+                                    keys: ["tracks", "playlist-track"]
+                                    onDropped: function(drop) {
+                                        if (drop.source && drop.source.dragTrackIds && drop.source.dragTrackIds.length > 0)
+                                            backend.addTracksToPlaylist(sidePlRow.playlistId, drop.source.dragTrackIds)
+                                        drop.accept()
+                                    }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: win.openSidebarPlaylist(sidePlRow.playlistId)
+                                }
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 8
+                                    spacing: 8
+
+                                    Icon {
+                                        name: "playlist"
+                                        size: 13
+                                        color: sidePlDrop.containsDrag || sidePlRow.isActive ? win.appAccent : win.mutedColor
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: sidePlRow.name
+                                        font.pixelSize: 12
+                                        font.bold: sidePlRow.isActive || sidePlDrop.containsDrag
+                                        color: sidePlRow.isActive || sidePlDrop.containsDrag ? win.appForeground : Qt.alpha(win.appForeground, 0.82)
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        text: String(sidePlRow.trackCount)
+                                        font.pixelSize: 10
+                                        color: win.mutedColor
+                                    }
+                                }
+                            }
+                        }
+
+                        // Music library folders list (1-click filters All songs to that folder)
                         Label {
                             visible: backend.sourcesModel.count > 0
                             text: qsTr("FOLDERS")
@@ -479,7 +654,7 @@ ApplicationWindow {
                             font.letterSpacing: 1.2
                             color: win.mutedColor
                             Layout.leftMargin: 10
-                            Layout.topMargin: 16
+                            Layout.topMargin: 14
                             Layout.bottomMargin: 2
                         }
 
@@ -488,7 +663,7 @@ ApplicationWindow {
                             visible: backend.sourcesModel.count > 0
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            Layout.maximumHeight: 160
+                            Layout.maximumHeight: 140
                             clip: true
                             boundsBehavior: Flickable.StopAtBounds
                             model: backend.sourcesModel
@@ -500,50 +675,78 @@ ApplicationWindow {
                                 duration: 220
                                 reducedMotion: backend.reducedMotion
                             }
-                            delegate: RowLayout {
+                            delegate: Rectangle {
                                 id: srcRow
                                 required property var sourceId
                                 required property string name
                                 required property string path
                                 required property int trackCount
 
+                                readonly property bool folderActive: backend.activeSourceId === sourceId
+
                                 width: ListView.view.width
-                                height: 34
-                                spacing: 4
+                                height: 36
+                                radius: 7
+                                color: folderActive ? Qt.alpha(win.appAccent, 0.14)
+                                                    : (srcHover.hovered ? Qt.alpha(win.selectionColor, 0.45) : "transparent")
+                                Behavior on color { ColorAnimation { duration: backend.reducedMotion ? 0 : 120 } }
 
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    Layout.leftMargin: 10
-                                    spacing: 0
+                                HoverHandler { id: srcHover }
 
-                                    Label {
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 4
+                                    spacing: 4
+
+                                    Item {
                                         Layout.fillWidth: true
-                                        text: srcRow.name
-                                        font.pixelSize: 12
-                                        color: win.appForeground
-                                        elide: Text.ElideRight
-                                    }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        text: qsTr("%Ln tracks", "", srcRow.trackCount)
-                                        font.pixelSize: 10
-                                        color: win.mutedColor
-                                        elide: Text.ElideRight
-                                    }
-                                }
+                                        Layout.fillHeight: true
 
-                                SleekIconButton {
-                                    id: srcRescanBtn
-                                    Layout.preferredWidth: 26
-                                    Layout.preferredHeight: 26
-                                    iconName: "refresh"
-                                    iconSize: 13
-                                    tooltipText: qsTr("Rescan folder")
-                                    accentColor: win.appAccent
-                                    foregroundColor: win.appAccent
-                                    mutedColor: win.mutedColor
-                                    reducedMotion: backend.reducedMotion
-                                    onClicked: backend.rescanSource(srcRow.sourceId)
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                backend.openSourceFolder(srcRow.sourceId)
+                                                win.selectView(0)
+                                            }
+                                        }
+
+                                        ColumnLayout {
+                                            anchors.fill: parent
+                                            spacing: 0
+
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: srcRow.name
+                                                font.pixelSize: 12
+                                                font.bold: srcRow.folderActive
+                                                color: srcRow.folderActive ? win.appAccent : win.appForeground
+                                                elide: Text.ElideRight
+                                            }
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: qsTr("%Ln tracks", "", srcRow.trackCount)
+                                                font.pixelSize: 10
+                                                color: win.mutedColor
+                                                elide: Text.ElideRight
+                                            }
+                                        }
+                                    }
+
+                                    SleekIconButton {
+                                        id: srcRescanBtn
+                                        Layout.preferredWidth: 26
+                                        Layout.preferredHeight: 26
+                                        iconName: "refresh"
+                                        iconSize: 13
+                                        tooltipText: qsTr("Rescan folder")
+                                        accentColor: win.appAccent
+                                        foregroundColor: win.appAccent
+                                        mutedColor: win.mutedColor
+                                        reducedMotion: backend.reducedMotion
+                                        onClicked: backend.rescanSource(srcRow.sourceId)
+                                    }
                                 }
                             }
                         }
@@ -1070,15 +1273,24 @@ ApplicationWindow {
                                         isPlaying: backend.playing
                                         appLight: win.appLight
                                         appAccent: win.appAccent
+                                        appAccentForeground: win.appAccentForeground
                                         appForeground: win.appForeground
+                                        panelColor: win.panelColor
+                                        borderColor: win.borderColor
                                         mutedColor: win.mutedColor
                                         selectionColor: win.selectionColor
                                         emptyText: qsTr("No matching tracks found")
                                         onPlayRequested: trackId => backend.playTrack(trackId)
                                         onFavoriteToggled: trackId => backend.toggleFavorite(trackId)
                                         onPlaylistPickerRequested: trackId => win.openPlaylistPicker(trackId)
+                                        onBulkPlaylistPickerRequested: ids => win.openBulkPlaylistPicker(ids)
                                         onEnqueueRequested: trackId => backend.enqueueTrack(trackId, false)
                                         onInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
+                                        onContextMenuRequested: (ids, tid, t, a, alb, fav, inPl, plId) =>
+                                            trackContextMenu.openForTracks(ids, tid, t, a, alb, fav, inPl, plId)
+                                        onTrackDragStart: (ids, label, sx, sy, plReorder) => win.startTrackDrag(ids, label, sx, sy, plReorder)
+                                        onTrackDragMove: (sx, sy) => win.moveDrag(sx, sy)
+                                        onTrackDragEnd: win.endDrag()
                                     }
                                 }
                             }
@@ -1125,6 +1337,24 @@ ApplicationWindow {
                                                     reducedMotion: backend.reducedMotion
                                                     onClicked: backend.setSmartFilter(modelData.id)
                                                 }
+                                            }
+
+                                            SleekButton {
+                                                visible: backend.activeSourceId > 0
+                                                variant: "pill"
+                                                active: true
+                                                iconName: "close"
+                                                iconSize: 11
+                                                text: backend.activeSourceName
+                                                implicitHeight: 28
+                                                fontSize: 11
+                                                horizontalPadding: 10
+                                                accentColor: win.appAccent
+                                                accentForeground: win.appAccentForeground
+                                                foregroundColor: win.appForeground
+                                                mutedColor: win.mutedColor
+                                                reducedMotion: backend.reducedMotion
+                                                onClicked: backend.closeSourceFolder()
                                             }
                                         }
 
@@ -1183,7 +1413,10 @@ ApplicationWindow {
                                         isPlaying: backend.playing
                                         appLight: win.appLight
                                         appAccent: win.appAccent
+                                        appAccentForeground: win.appAccentForeground
                                         appForeground: win.appForeground
+                                        panelColor: win.panelColor
+                                        borderColor: win.borderColor
                                         mutedColor: win.mutedColor
                                         selectionColor: win.selectionColor
                                         emptyText: backend.smartFilter === "duplicates"
@@ -1192,9 +1425,15 @@ ApplicationWindow {
                                         onPlayRequested: trackId => backend.playLibraryTrack(trackId)
                                         onFavoriteToggled: trackId => backend.toggleFavorite(trackId)
                                         onPlaylistPickerRequested: trackId => win.openPlaylistPicker(trackId)
+                                        onBulkPlaylistPickerRequested: ids => win.openBulkPlaylistPicker(ids)
                                         onEnqueueRequested: trackId => backend.enqueueTrack(trackId, false)
                                         onInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
                                         onSortRequested: col => backend.toggleTrackSort(col)
+                                        onContextMenuRequested: (ids, tid, t, a, alb, fav, inPl, plId) =>
+                                            trackContextMenu.openForTracks(ids, tid, t, a, alb, fav, inPl, plId)
+                                        onTrackDragStart: (ids, label, sx, sy, plReorder) => win.startTrackDrag(ids, label, sx, sy, plReorder)
+                                        onTrackDragMove: (sx, sy) => win.moveDrag(sx, sy)
+                                        onTrackDragEnd: win.endDrag()
                                     }
                                 }
                             }
@@ -1253,8 +1492,17 @@ ApplicationWindow {
 
                                                     MouseArea {
                                                         anchors.fill: parent
+                                                        acceptedButtons: Qt.LeftButton | Qt.RightButton
                                                         cursorShape: Qt.PointingHandCursor
-                                                        onClicked: backend.openAlbum(albumCard.title, albumCard.artist)
+                                                        onClicked: mouse => {
+                                                            if (mouse.button === Qt.RightButton) {
+                                                                albumContextMenu.albumTitle = albumCard.title
+                                                                albumContextMenu.albumArtist = albumCard.artist
+                                                                albumContextMenu.popup()
+                                                            } else {
+                                                                backend.openAlbum(albumCard.title, albumCard.artist)
+                                                            }
+                                                        }
                                                     }
 
                                                     ColumnLayout {
@@ -1472,14 +1720,23 @@ ApplicationWindow {
                                                 isPlaying: backend.playing
                                                 appLight: win.appLight
                                                 appAccent: win.appAccent
+                                                appAccentForeground: win.appAccentForeground
                                                 appForeground: win.appForeground
+                                                panelColor: win.panelColor
+                                                borderColor: win.borderColor
                                                 mutedColor: win.mutedColor
                                                 selectionColor: win.selectionColor
                                                 onPlayRequested: trackId => backend.playDetailTrack(trackId)
                                                 onFavoriteToggled: trackId => backend.toggleFavorite(trackId)
                                                 onPlaylistPickerRequested: trackId => win.openPlaylistPicker(trackId)
+                                                onBulkPlaylistPickerRequested: ids => win.openBulkPlaylistPicker(ids)
                                                 onEnqueueRequested: trackId => backend.enqueueTrack(trackId, false)
                                                 onInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
+                                                onContextMenuRequested: (ids, tid, t, a, alb, fav, inPl, plId) =>
+                                                    trackContextMenu.openForTracks(ids, tid, t, a, alb, fav, inPl, plId)
+                                                onTrackDragStart: (ids, label, sx, sy, plReorder) => win.startTrackDrag(ids, label, sx, sy, plReorder)
+                                                onTrackDragMove: (sx, sy) => win.moveDrag(sx, sy)
+                                                onTrackDragEnd: win.endDrag()
                                             }
                                         }
                                     }
@@ -1537,8 +1794,16 @@ ApplicationWindow {
 
                                                     MouseArea {
                                                         anchors.fill: parent
+                                                        acceptedButtons: Qt.LeftButton | Qt.RightButton
                                                         cursorShape: Qt.PointingHandCursor
-                                                        onClicked: backend.openArtist(artistCard.name)
+                                                        onClicked: mouse => {
+                                                            if (mouse.button === Qt.RightButton) {
+                                                                artistContextMenu.artistName = artistCard.name
+                                                                artistContextMenu.popup()
+                                                            } else {
+                                                                backend.openArtist(artistCard.name)
+                                                            }
+                                                        }
                                                     }
 
                                                     ColumnLayout {
@@ -1689,14 +1954,23 @@ ApplicationWindow {
                                                 isPlaying: backend.playing
                                                 appLight: win.appLight
                                                 appAccent: win.appAccent
+                                                appAccentForeground: win.appAccentForeground
                                                 appForeground: win.appForeground
+                                                panelColor: win.panelColor
+                                                borderColor: win.borderColor
                                                 mutedColor: win.mutedColor
                                                 selectionColor: win.selectionColor
                                                 onPlayRequested: trackId => backend.playDetailTrack(trackId)
                                                 onFavoriteToggled: trackId => backend.toggleFavorite(trackId)
                                                 onPlaylistPickerRequested: trackId => win.openPlaylistPicker(trackId)
+                                                onBulkPlaylistPickerRequested: ids => win.openBulkPlaylistPicker(ids)
                                                 onEnqueueRequested: trackId => backend.enqueueTrack(trackId, false)
                                                 onInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
+                                                onContextMenuRequested: (ids, tid, t, a, alb, fav, inPl, plId) =>
+                                                    trackContextMenu.openForTracks(ids, tid, t, a, alb, fav, inPl, plId)
+                                                onTrackDragStart: (ids, label, sx, sy, plReorder) => win.startTrackDrag(ids, label, sx, sy, plReorder)
+                                                onTrackDragMove: (sx, sy) => win.moveDrag(sx, sy)
+                                                onTrackDragEnd: win.endDrag()
                                             }
                                         }
                                     }
@@ -1716,16 +1990,25 @@ ApplicationWindow {
                                     isPlaying: backend.playing
                                     appLight: win.appLight
                                     appAccent: win.appAccent
+                                    appAccentForeground: win.appAccentForeground
                                     appForeground: win.appForeground
+                                    panelColor: win.panelColor
+                                    borderColor: win.borderColor
                                     mutedColor: win.mutedColor
                                     selectionColor: win.selectionColor
                                     emptyText: qsTr("Click the heart icon on any song to collect your favorites here")
                                     onPlayRequested: trackId => backend.playFavoriteTrack(trackId)
                                     onFavoriteToggled: trackId => backend.toggleFavorite(trackId)
                                     onPlaylistPickerRequested: trackId => win.openPlaylistPicker(trackId)
+                                    onBulkPlaylistPickerRequested: ids => win.openBulkPlaylistPicker(ids)
                                     onEnqueueRequested: trackId => backend.enqueueTrack(trackId, false)
                                     onInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
                                     onSortRequested: col => backend.toggleTrackSort(col)
+                                    onContextMenuRequested: (ids, tid, t, a, alb, fav, inPl, plId) =>
+                                        trackContextMenu.openForTracks(ids, tid, t, a, alb, fav, inPl, plId)
+                                    onTrackDragStart: (ids, label, sx, sy, plReorder) => win.startTrackDrag(ids, label, sx, sy, plReorder)
+                                    onTrackDragMove: (sx, sy) => win.moveDrag(sx, sy)
+                                    onTrackDragEnd: win.endDrag()
                                 }
                             }
 
@@ -1993,17 +2276,31 @@ ApplicationWindow {
                                             Layout.fillHeight: true
                                             model: backend.playlistTracksModel
                                             playlistMode: true
+                                            playlistId: backend.selectedPlaylistId
                                             currentTrackId: backend.currentTrackId
                                             isPlaying: backend.playing
                                             appLight: win.appLight
                                             appAccent: win.appAccent
+                                            appAccentForeground: win.appAccentForeground
                                             appForeground: win.appForeground
+                                            panelColor: win.panelColor
+                                            borderColor: win.borderColor
                                             mutedColor: win.mutedColor
                                             selectionColor: win.selectionColor
                                             emptyText: qsTr("Use the playlist button on any song to add it here")
                                             onPlayRequested: trackId => backend.playPlaylistTrack(backend.selectedPlaylistId, trackId)
+                                            onFavoriteToggled: trackId => backend.toggleFavorite(trackId)
+                                            onPlaylistPickerRequested: trackId => win.openPlaylistPicker(trackId)
+                                            onBulkPlaylistPickerRequested: ids => win.openBulkPlaylistPicker(ids)
+                                            onEnqueueRequested: trackId => backend.enqueueTrack(trackId, false)
+                                            onInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
                                             onMoveRequested: (trackId, toIndex) => backend.movePlaylistTrack(backend.selectedPlaylistId, trackId, toIndex)
                                             onRemoveRequested: trackId => backend.removeFromPlaylist(backend.selectedPlaylistId, trackId)
+                                            onContextMenuRequested: (ids, tid, t, a, alb, fav, inPl, plId) =>
+                                                trackContextMenu.openForTracks(ids, tid, t, a, alb, fav, inPl, plId)
+                                            onTrackDragStart: (ids, label, sx, sy, plReorder) => win.startTrackDrag(ids, label, sx, sy, plReorder)
+                                            onTrackDragMove: (sx, sy) => win.moveDrag(sx, sy)
+                                            onTrackDragEnd: win.endDrag()
                                         }
 
                                         Label {
@@ -3767,7 +4064,14 @@ ApplicationWindow {
                     Layout.preferredWidth: win.rightPaneWidth
                     Layout.fillHeight: true
                     color: win.panelColor
-                    onVisibleChanged: if (visible && !backend.reducedMotion) queueFadeAnim.restart()
+                    onVisibleChanged: {
+                        if (visible) {
+                            if (!backend.reducedMotion)
+                                queueFadeAnim.restart()
+                            if (backend.currentQueueIndex >= 0 && backend.currentQueueIndex < queueList.count)
+                                Qt.callLater(() => queueList.positionViewAtIndex(backend.currentQueueIndex, ListView.Beginning))
+                        }
+                    }
                     NumberAnimation { id: queueFadeAnim; target: queuePane; property: "opacity"; from: 0.0; to: 1.0; duration: 160; easing.type: Easing.OutCubic }
                     Behavior on Layout.preferredWidth { NumberAnimation { duration: win.uiAnimMs; easing.type: Easing.OutCubic } }
 
@@ -3786,13 +4090,30 @@ ApplicationWindow {
 
                         RowLayout {
                             Layout.fillWidth: true
+                            spacing: 6
                             Label {
-                                Layout.fillWidth: true
                                 text: qsTr("Up next")
                                 font.pixelSize: 15
                                 font.bold: true
                                 color: win.appForeground
                             }
+                            Rectangle {
+                                visible: backend.shuffle
+                                implicitWidth: shuffleTagLbl.implicitWidth + 12
+                                implicitHeight: 20
+                                radius: 10
+                                color: Qt.alpha(win.appAccent, 0.16)
+                                border.color: Qt.alpha(win.appAccent, 0.4)
+                                Label {
+                                    id: shuffleTagLbl
+                                    anchors.centerIn: parent
+                                    text: qsTr("Shuffle")
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    color: win.appAccent
+                                }
+                            }
+                            Item { Layout.fillWidth: true }
                             SleekButton {
                                 variant: "ghost"
                                 text: qsTr("Clear")
@@ -3843,14 +4164,39 @@ ApplicationWindow {
                                 required property string title
                                 required property string artist
                                 readonly property bool current: queueItemId === backend.currentQueueItemId
+                                readonly property bool played: backend.currentQueueIndex >= 0 && index < backend.currentQueueIndex
 
                                 width: ListView.view.width
                                 height: 48
                                 radius: 6
+                                opacity: played ? 0.52 : 1.0
                                 color: current ? Qt.alpha(win.appAccent, 0.16)
                                                : (qHover.hovered ? Qt.alpha(win.selectionColor, 0.45) : "transparent")
+                                Behavior on color { ColorAnimation { duration: backend.reducedMotion ? 0 : 120 } }
 
                                 HoverHandler { id: qHover }
+
+                                DropArea {
+                                    id: qDrop
+                                    anchors.fill: parent
+                                    keys: ["queue-item"]
+                                    onDropped: function(drop) {
+                                        const dragId = drop.source ? drop.source.dragQueueItemId : 0
+                                        if (dragId > 0)
+                                            backend.moveQueueItem(dragId, qRow.index)
+                                        drop.accept()
+                                    }
+                                }
+
+                                Rectangle {
+                                    visible: qDrop.containsDrag
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    height: 2
+                                    radius: 1
+                                    color: win.appAccent
+                                }
 
                                 RowLayout {
                                     anchors.fill: parent
@@ -3863,9 +4209,42 @@ ApplicationWindow {
                                         Layout.fillHeight: true
 
                                         MouseArea {
+                                            id: qRowMouse
                                             anchors.fill: parent
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: backend.playQueueItem(qRow.queueItemId)
+                                            cursorShape: dragging ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+                                            property real pressX: 0
+                                            property real pressY: 0
+                                            property bool dragging: false
+                                            onPressed: mouse => { pressX = mouse.x; pressY = mouse.y; dragging = false }
+                                            onPositionChanged: mouse => {
+                                                if (!(mouse.buttons & Qt.LeftButton))
+                                                    return
+                                                const dx = mouse.x - pressX
+                                                const dy = mouse.y - pressY
+                                                if (!dragging && (dx * dx + dy * dy) > 49) {
+                                                    dragging = true
+                                                    const pt = qRowMouse.mapToItem(null, mouse.x, mouse.y)
+                                                    win.startQueueDrag(qRow.queueItemId, qRow.title, pt.x, pt.y)
+                                                }
+                                                if (dragging) {
+                                                    const pt = qRowMouse.mapToItem(null, mouse.x, mouse.y)
+                                                    win.moveDrag(pt.x, pt.y)
+                                                }
+                                            }
+                                            onReleased: {
+                                                if (dragging) {
+                                                    dragging = false
+                                                    win.endDrag()
+                                                } else {
+                                                    backend.playQueueItem(qRow.queueItemId)
+                                                }
+                                            }
+                                            onCanceled: {
+                                                if (dragging) {
+                                                    dragging = false
+                                                    win.endDrag()
+                                                }
+                                            }
                                         }
 
                                         ColumnLayout {
@@ -4037,14 +4416,41 @@ ApplicationWindow {
                                     color: win.appForeground
                                     elide: Text.ElideRight
                                 }
-                                Label {
+                                RowLayout {
                                     Layout.fillWidth: true
-                                    text: backend.hasCurrentTrack
-                                          ? (backend.currentArtist !== "" ? backend.currentArtist : qsTr("Unknown artist"))
-                                          : qsTr("Choose a track from your library")
-                                    font.pixelSize: 11
-                                    color: win.mutedColor
-                                    elide: Text.ElideRight
+                                    spacing: 6
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: backend.hasCurrentTrack
+                                              ? (backend.currentArtist !== "" ? backend.currentArtist : qsTr("Unknown artist"))
+                                              : qsTr("Choose a track from your library")
+                                        font.pixelSize: 11
+                                        color: win.mutedColor
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Rectangle {
+                                        visible: !win.compactLayout && backend.hasCurrentTrack && backend.currentAudioBadge !== ""
+                                        implicitWidth: barAudioLbl.implicitWidth + 10
+                                        implicitHeight: 16
+                                        radius: 8
+                                        color: backend.currentIsLossless
+                                               ? Qt.alpha(win.appAccent, 0.16)
+                                               : Qt.alpha(win.appForeground, 0.08)
+                                        border.color: backend.currentIsLossless
+                                                      ? Qt.alpha(win.appAccent, 0.36)
+                                                      : Qt.alpha(win.appForeground, 0.12)
+
+                                        Label {
+                                            id: barAudioLbl
+                                            anchors.centerIn: parent
+                                            text: backend.currentCodec !== "" ? backend.currentCodec.toUpperCase() : backend.currentAudioBadge
+                                            font.pixelSize: 9
+                                            font.bold: true
+                                            color: backend.currentIsLossless ? win.appAccent : win.mutedColor
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -4389,7 +4795,10 @@ ApplicationWindow {
                     mutedColor: win.appForeground
                     reducedMotion: backend.reducedMotion
                     onClicked: {
-                        backend.addToPlaylist(pickPlBtn.playlistId, win.pendingPlaylistTrackId)
+                        if (win.pendingPlaylistTrackIds && win.pendingPlaylistTrackIds.length > 0)
+                            backend.addTracksToPlaylist(pickPlBtn.playlistId, win.pendingPlaylistTrackIds)
+                        else if (win.pendingPlaylistTrackId > 0)
+                            backend.addToPlaylist(pickPlBtn.playlistId, win.pendingPlaylistTrackId)
                         playlistPickerPopup.close()
                     }
                 }
@@ -4459,8 +4868,13 @@ ApplicationWindow {
             playlistNameField.forceActiveFocus()
         }
         onAccepted: {
-            if (playlistNameField.text.trim() !== "")
+            if (playlistNameField.text.trim() !== "") {
                 backend.createPlaylist(playlistNameField.text)
+                if (win.pendingPlaylistTrackIds && win.pendingPlaylistTrackIds.length > 0 && backend.selectedPlaylistId > 0) {
+                    backend.addTracksToPlaylist(backend.selectedPlaylistId, win.pendingPlaylistTrackIds)
+                    win.pendingPlaylistTrackIds = []
+                }
+            }
         }
 
         Item {
@@ -4512,6 +4926,155 @@ ApplicationWindow {
                 anchors.fill: parent
                 placeholderText: qsTr("Playlist name")
                 onAccepted: renamePlaylistDialog.accept()
+            }
+        }
+    }
+
+    // Unified right-click context menus (tracks, albums, artists)
+    TrackContextMenu {
+        id: trackContextMenu
+        appBackground: win.appBackground
+        panelColor: win.panelColor
+        borderColor: win.borderColor
+        appForeground: win.appForeground
+        appAccent: win.appAccent
+        mutedColor: win.mutedColor
+        selectionColor: win.selectionColor
+        onPlayRequested: trackId => backend.playTrack(trackId)
+        onGoToAlbumRequested: (album, artist) => win.goToAlbum(album, artist)
+        onGoToArtistRequested: artist => win.goToArtist(artist)
+        onInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
+        onNewPlaylistRequested: ids => {
+            win.pendingPlaylistTrackIds = ids
+            newPlaylistDialog.open()
+        }
+    }
+
+    Menu {
+        id: albumContextMenu
+        property string albumTitle: ""
+        property string albumArtist: ""
+        width: 196
+        padding: 6
+        background: Rectangle {
+            implicitWidth: 196
+            radius: 10
+            color: win.panelColor
+            border.color: win.borderColor
+            border.width: 1
+        }
+        delegate: MenuItem {
+            id: albMenuItem
+            implicitHeight: 32
+            leftPadding: 10
+            rightPadding: 10
+            background: Rectangle {
+                radius: 6
+                color: albMenuItem.highlighted ? Qt.alpha(win.appAccent, 0.16) : "transparent"
+            }
+            contentItem: Label {
+                text: albMenuItem.text
+                font.pixelSize: 12
+                color: albMenuItem.highlighted ? win.appAccent : win.appForeground
+                verticalAlignment: Text.AlignVCenter
+            }
+        }
+        MenuItem {
+            text: qsTr("Play album")
+            onTriggered: backend.playAlbum(albumContextMenu.albumTitle, albumContextMenu.albumArtist)
+        }
+        MenuItem {
+            text: qsTr("Open album")
+            onTriggered: backend.openAlbum(albumContextMenu.albumTitle, albumContextMenu.albumArtist)
+        }
+        MenuItem {
+            text: qsTr("Set cover")
+            onTriggered: backend.chooseAlbumCover(albumContextMenu.albumTitle, albumContextMenu.albumArtist)
+        }
+    }
+
+    Menu {
+        id: artistContextMenu
+        property string artistName: ""
+        width: 184
+        padding: 6
+        background: Rectangle {
+            implicitWidth: 184
+            radius: 10
+            color: win.panelColor
+            border.color: win.borderColor
+            border.width: 1
+        }
+        delegate: MenuItem {
+            id: artMenuItem
+            implicitHeight: 32
+            leftPadding: 10
+            rightPadding: 10
+            background: Rectangle {
+                radius: 6
+                color: artMenuItem.highlighted ? Qt.alpha(win.appAccent, 0.16) : "transparent"
+            }
+            contentItem: Label {
+                text: artMenuItem.text
+                font.pixelSize: 12
+                color: artMenuItem.highlighted ? win.appAccent : win.appForeground
+                verticalAlignment: Text.AlignVCenter
+            }
+        }
+        MenuItem {
+            text: qsTr("Play artist")
+            onTriggered: backend.playArtist(artistContextMenu.artistName)
+        }
+        MenuItem {
+            text: qsTr("Open artist")
+            onTriggered: backend.openArtist(artistContextMenu.artistName)
+        }
+    }
+
+    // Floating drag pill (enables track -> sidebar playlist drops & drag-to-reorder across views)
+    Rectangle {
+        id: dragGhost
+        parent: win.contentItem
+        z: 95
+        property bool activeDrag: false
+        property var dragTrackIds: []
+        property real primaryTrackId: 0
+        property real dragQueueItemId: 0
+        property string dragLabel: ""
+        property string dragKey: "tracks"
+
+        visible: activeDrag
+        width: Math.min(240, dragGhostRow.implicitWidth + 24)
+        height: 32
+        radius: 16
+        color: win.panelColor
+        border.color: win.appAccent
+        border.width: 1.5
+        opacity: 0.94
+
+        Drag.active: activeDrag
+        Drag.keys: [dragKey]
+        Drag.hotSpot: Qt.point(width * 0.5, height * 0.5)
+
+        Row {
+            id: dragGhostRow
+            anchors.centerIn: parent
+            spacing: 7
+
+            Icon {
+                anchors.verticalCenter: parent.verticalCenter
+                name: dragGhost.dragKey === "queue-item" ? "queue" : "music"
+                size: 13
+                color: win.appAccent
+            }
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, 190)
+                text: dragGhost.dragLabel
+                font.pixelSize: 12
+                font.bold: true
+                color: win.appForeground
+                elide: Text.ElideRight
             }
         }
     }

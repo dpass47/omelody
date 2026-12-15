@@ -301,10 +301,12 @@ ScanOutcome LibraryScanner::scanFolder(const QString &rootPath, ArtworkCache &ar
         const qint64 fileSize = info.size();
         const qint64 modifiedAt = info.lastModified().toMSecsSinceEpoch();
 
-        // Reuse unchanged tracks directly from the SQLite scan cache.
+        // Reuse unchanged tracks directly from the SQLite scan cache (unless audio
+        // quality metadata has not been populated yet for legacy cached rows).
         auto cachedIt = cached.constFind(canonical);
         if (cachedIt != cached.constEnd() && modifiedAt > 0 && cachedIt->fileSize == fileSize
-            && cachedIt->modifiedAt == modifiedAt) {
+            && cachedIt->modifiedAt == modifiedAt
+            && (!cachedIt->codec.isEmpty() || cachedIt->bitrate > 0 || cachedIt->sampleRate > 0)) {
             Track reused = cachedIt.value();
             // If cached artwork file was pruned, fall back to re-reading.
             if (reused.artworkPath.isEmpty() || QFileInfo::exists(reused.artworkPath)) {

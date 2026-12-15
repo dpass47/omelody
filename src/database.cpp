@@ -1622,6 +1622,28 @@ bool Database::moveQueueItem(qint64 queueItemId, int toIndex, QString *error) {
     return exec("COMMIT;", error);
 }
 
+bool Database::reorderQueue(const QVector<qint64> &orderedIds, QString *error) {
+    QMutexLocker lock(&m_mutex);
+    if (!m_db)
+        return false;
+    if (!exec("BEGIN IMMEDIATE;", error))
+        return false;
+
+    Stmt upd(m_db, "UPDATE queue_items SET position = ?1 WHERE id = ?2");
+    for (int i = 0; i < orderedIds.size(); ++i) {
+        upd.reset();
+        upd.bindInt(1, i);
+        upd.bindInt64(2, orderedIds[i]);
+        if (upd.step() != SQLITE_DONE) {
+            if (error)
+                *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+            exec("ROLLBACK;");
+            return false;
+        }
+    }
+    return exec("COMMIT;", error);
+}
+
 bool Database::clearQueue(const PlaybackSettings &settings, QString *error) {
     QMutexLocker lock(&m_mutex);
     if (!m_db)

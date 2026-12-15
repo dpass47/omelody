@@ -454,16 +454,33 @@ private slots:
         backend.setRepeatMode("off");
         backend.playLibraryTrack(backend.tracksModel()->trackIdAt(0));
         QCOMPARE(backend.playbackStatus(), QString("playing"));
+        QVERIFY(backend.currentIsLossless());
+        QVERIFY(backend.currentAudioBadge().contains("WAV"));
+
+        // Verify Up Next queue order matches the EXACT shuffled playback order!
+        QCOMPARE(backend.currentQueueIndex(), 0);
+        const qint64 expectedSecond = backend.queueModel()->data(
+            backend.queueModel()->index(1, 0), QueueListModel::QueueItemIdRole).toLongLong();
+        const qint64 expectedThird = backend.queueModel()->data(
+            backend.queueModel()->index(2, 0), QueueListModel::QueueItemIdRole).toLongLong();
 
         QSet<qint64> visited;
         visited.insert(backend.currentQueueItemId());
         backend.nextTrack();
+        QCOMPARE(backend.currentQueueItemId(), expectedSecond);
         visited.insert(backend.currentQueueItemId());
         backend.nextTrack();
+        QCOMPARE(backend.currentQueueItemId(), expectedThird);
         visited.insert(backend.currentQueueItemId());
         QCOMPARE(visited.size(), 3);
 
-        // Next after visiting all 3 with repeat=off stops cleanly.
+        // Play Next while Shuffle is ON inserts right after current and plays immediately next!
+        const qint64 firstTrackId = backend.tracksModel()->trackIdAt(0);
+        backend.enqueueTrack(firstTrackId, true);
+        backend.nextTrack();
+        QCOMPARE(backend.currentTrackId(), firstTrackId);
+
+        // Next after visiting all items with repeat=off stops cleanly.
         backend.nextTrack();
         QCOMPARE(backend.playbackStatus(), QString("stopped"));
 

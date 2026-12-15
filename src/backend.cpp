@@ -1,5 +1,6 @@
 #include "backend.h"
 
+#include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
 #include <QStandardPaths>
@@ -327,6 +328,45 @@ double Backend::positionSeconds() const {
     return m_audio.positionSeconds();
 }
 
+bool Backend::currentIsLossless() const {
+    if (!hasCurrentTrack())
+        return false;
+    const QString c = m_queue[m_currentIndex].track.codec.trimmed().toUpper();
+    return c == QStringLiteral("FLAC") || c == QStringLiteral("ALAC") || c == QStringLiteral("WAV")
+           || c == QStringLiteral("AIFF") || c == QStringLiteral("APE");
+}
+
+QString Backend::currentAudioBadge() const {
+    if (!hasCurrentTrack())
+        return {};
+    const Track &t = m_queue[m_currentIndex].track;
+    QString codec = t.codec.trimmed().toUpper();
+    if (codec.isEmpty())
+        codec = QFileInfo(t.path).suffix().toUpper();
+    if (codec.isEmpty())
+        return {};
+
+    QStringList parts;
+    parts << codec;
+    if (currentIsLossless()) {
+        if (t.sampleRate > 0) {
+            const double khz = static_cast<double>(t.sampleRate) / 1000.0;
+            const QString rate = (t.sampleRate % 1000 == 0)
+                                     ? QString::number(t.sampleRate / 1000) + QStringLiteral(" kHz")
+                                     : QString::number(khz, 'f', 1) + QStringLiteral(" kHz");
+            parts << rate;
+        } else if (t.bitrate > 0) {
+            parts << QString::number(t.bitrate) + QStringLiteral(" kbps");
+        }
+    } else if (t.bitrate > 0) {
+        parts << QString::number(t.bitrate) + QStringLiteral(" kbps");
+    } else if (t.sampleRate > 0) {
+        const double khz = static_cast<double>(t.sampleRate) / 1000.0;
+        parts << QString::number(khz, 'f', 1) + QStringLiteral(" kHz");
+    }
+    return parts.join(QStringLiteral(" · "));
+}
+
 double Backend::durationSeconds() const {
     const double d = m_audio.durationSeconds();
     if (d > 0.0)
@@ -450,16 +490,31 @@ void Backend::reloadLibrary() {
 }
 
 void Backend::reloadTracksModel() {
+    QVector<Track> list;
     if (m_smartFilter == QStringLiteral("recent"))
-        m_tracksModel.setTracks(m_database.recentlyPlayedTracks(100));
+        list = m_database.recentlyPlayedTracks(100);
     else if (m_smartFilter == QStringLiteral("most_played"))
-        m_tracksModel.setTracks(m_database.mostPlayedTracks(100));
+        list = m_database.mostPlayedTracks(100);
     else if (m_smartFilter == QStringLiteral("added"))
-        m_tracksModel.setTracks(m_database.recentlyAddedTracks(100));
+        list = m_database.recentlyAddedTracks(100);
     else if (m_smartFilter == QStringLiteral("duplicates"))
-        m_tracksModel.setTracks(m_database.duplicateTracks());
+        list = m_database.duplicateTracks();
     else
-        m_tracksModel.setTracks(m_database.allTracks(m_trackSortBy, m_trackSortAscending));
+        list = m_database.allTracks(m_trackSortBy, m_trackSortAscending);
+
+    if (m_activeSourceId > 0 && !m_activeSourcePath.isEmpty()) {
+        const QString prefix = m_activeSourcePath.endsWith(QLatin1Char('/'))
+                                   ? m_activeSourcePath
+                                   : (m_activeSourcePath + QLatin1Char('/'));
+        QVector<Track> filtered;
+        filtered.reserve(list.size());
+        for (Track &t : list) {
+            if (t.path.startsWith(prefix))
+                filtered.append(std::move(t));
+        }
+        list = std::move(filtered);
+    }
+    m_tracksModel.setTracks(std::move(list));
 }
 
 void Backend::reloadPlaylistsOnly() {
@@ -770,6 +825,46 @@ void Backend::setSmartFilter(const QString &filter) {
     emit libraryChanged();
 }
 
+void Backend::openSourceFolder(qint64 sourceId) {
+    const QVector<LibrarySource> sources = m_database.sources();
+    for (const LibrarySource &s : sources) {
+        if (s.id == sourceId) {
+            if (m_activeSourceId == sourceId) {
+                closeSourceFolder();
+                return;
+            }
+            m_activeSourceId = s.id;
+            m_activeSourcePath = s.path;
+            m_activeSourceName = QFileInfo(s.path).fileName();
+            if (m_activeSourceName.isEmpty())
+                m_activeSourceName = s.path;
+            reloadTracksModel();
+            emit libraryChanged();
+            return;
+        }
+    }
+}
+
+void Backend::closeSourceFolder() {
+    if (m_activeSourceId == 0)
+        return;
+    m_activeSourceId = 0;
+    m_activeSourceName.clear();
+    m_activeSourcePath.clear();
+    reloadTracksModel();
+    emit libraryChanged();
+}
+
+void Backend::revealTrackInFolder(qint64 trackId) {
+    bool found = false;
+    const Track t = m_database.trackById(trackId, &found);
+    if (!found || t.path.isEmpty())
+        return;
+    const QString dir = QFileInfo(t.path).absolutePath();
+    if (!dir.isEmpty())
+        QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+}
+
 void Backend::inspectTrack(qint64 trackId) {
     bool found = false;
     const Track t = m_database.trackById(trackId, &found);
@@ -957,14 +1052,22 @@ void Backend::playCollection(QVector<Track> tracks, qint64 startTrackId) {
         return;
     }
     m_queue = std::move(items);
+    m_unshuffledQueueOrder.clear();
+    m_unshuffledQueueOrder.reserve(m_queue.size());
+    for (const QueueItem &qi : m_queue)
+        m_unshuffledQueueOrder.append(qi.id);
+
     m_currentIndex = 0;
+    if (m_settings.shuffle && m_queue.size() > 1)
+        applyShuffleOrder(startTrackId > 0);
+
     m_resumePositionSeconds = 0.0;
     m_settings.currentQueueItemId = m_queue.first().id;
     m_settings.positionSeconds = 0.0;
     m_history.clear();
-    m_shuffleSeen.clear();
     m_consecutiveErrors = 0;
     m_queueModel.setItems(m_queue);
+    persistSettings();
     startCurrentTrack();
 }
 
@@ -1106,8 +1209,6 @@ void Backend::syncGaplessNextTrack() {
     int nextIdx = -1;
     if (m_settings.repeatMode == QStringLiteral("one")) {
         nextIdx = m_currentIndex;
-    } else if (m_settings.shuffle) {
-        nextIdx = pickShuffledNext(true);
     } else if (m_currentIndex + 1 < m_queue.size()) {
         nextIdx = m_currentIndex + 1;
     } else if (m_settings.repeatMode == QStringLiteral("all")) {
@@ -1243,12 +1344,14 @@ void Backend::advanceTrack(bool fromEos, bool fadeInNext) {
     }
 
     int candidate = -1;
-    if (m_settings.shuffle) {
-        candidate = (m_gaplessNextIndex >= 0 && m_gaplessNextIndex < m_queue.size()) ? m_gaplessNextIndex
-                                                                                      : pickShuffledNext(true);
-    } else if (m_currentIndex + 1 < m_queue.size()) {
+    if (m_currentIndex + 1 < m_queue.size()) {
         candidate = m_currentIndex + 1;
     } else if (m_settings.repeatMode == QStringLiteral("all")) {
+        if (m_settings.shuffle && m_queue.size() > 1) {
+            const qint64 justFinishedId = hasCurrentTrack() ? m_queue[m_currentIndex].id : 0;
+            applyShuffleOrder(false, justFinishedId);
+            m_queueModel.setItems(m_queue);
+        }
         candidate = 0;
     }
 
@@ -1297,35 +1400,67 @@ void Backend::previousTrack() {
     }
 }
 
-int Backend::pickShuffledNext(bool recordCurrent) {
-    if (m_queue.isEmpty())
-        return -1;
-    if (recordCurrent && hasCurrentTrack())
-        m_shuffleSeen.insert(m_queue[m_currentIndex].id);
+void Backend::persistQueueOrder() {
+    QVector<qint64> ids;
+    ids.reserve(m_queue.size());
+    for (const QueueItem &qi : m_queue)
+        ids.append(qi.id);
+    m_database.reorderQueue(ids);
+}
 
-    auto collectUnseen = [&] {
-        QVector<int> unseen;
-        for (int i = 0; i < m_queue.size(); ++i) {
-            if (!m_shuffleSeen.contains(m_queue[i].id))
-                unseen.append(i);
+void Backend::applyShuffleOrder(bool keepCurrentFirst, qint64 avoidFirstId) {
+    if (m_queue.size() <= 1)
+        return;
+
+    if (keepCurrentFirst && hasCurrentTrack()) {
+        if (m_currentIndex > 0)
+            m_queue.move(m_currentIndex, 0);
+        m_currentIndex = 0;
+        std::shuffle(m_queue.begin() + 1, m_queue.end(), m_rng);
+    } else {
+        std::shuffle(m_queue.begin(), m_queue.end(), m_rng);
+        if (avoidFirstId > 0 && m_queue.first().id == avoidFirstId && m_queue.size() > 1)
+            std::swap(m_queue[0], m_queue[m_queue.size() - 1]);
+    }
+    persistQueueOrder();
+}
+
+void Backend::restoreUnshuffledOrder() {
+    if (m_queue.size() <= 1 || m_unshuffledQueueOrder.isEmpty())
+        return;
+
+    const qint64 activeId = currentQueueItemId();
+    QHash<qint64, QueueItem> byId;
+    byId.reserve(m_queue.size());
+    for (const QueueItem &qi : m_queue)
+        byId.insert(qi.id, qi);
+
+    QVector<QueueItem> restored;
+    restored.reserve(m_queue.size());
+    QSet<qint64> placed;
+    for (qint64 id : m_unshuffledQueueOrder) {
+        auto it = byId.constFind(id);
+        if (it != byId.constEnd()) {
+            restored.append(it.value());
+            placed.insert(id);
         }
-        return unseen;
-    };
-
-    QVector<int> candidates = collectUnseen();
-    if (candidates.isEmpty()) {
-        if (m_settings.repeatMode == QStringLiteral("off"))
-            return -1;
-        m_shuffleSeen.clear();
-        if (hasCurrentTrack())
-            m_shuffleSeen.insert(m_queue[m_currentIndex].id);
-        candidates = collectUnseen();
-        if (candidates.isEmpty())
-            return m_queue.size() == 1 ? 0 : -1;
+    }
+    for (const QueueItem &qi : m_queue) {
+        if (!placed.contains(qi.id))
+            restored.append(qi);
     }
 
-    std::uniform_int_distribution<int> dist(0, static_cast<int>(candidates.size()) - 1);
-    return candidates[dist(m_rng)];
+    m_queue = std::move(restored);
+    m_currentIndex = -1;
+    if (activeId > 0) {
+        for (int i = 0; i < m_queue.size(); ++i) {
+            if (m_queue[i].id == activeId) {
+                m_currentIndex = i;
+                break;
+            }
+        }
+    }
+    persistQueueOrder();
 }
 
 void Backend::toggleShuffle() {
@@ -1336,9 +1471,24 @@ void Backend::setShuffle(bool enabled) {
     if (m_settings.shuffle == enabled)
         return;
     m_settings.shuffle = enabled;
-    m_shuffleSeen.clear();
+    if (enabled) {
+        m_unshuffledQueueOrder.clear();
+        m_unshuffledQueueOrder.reserve(m_queue.size());
+        for (const QueueItem &qi : m_queue)
+            m_unshuffledQueueOrder.append(qi.id);
+        if (m_queue.size() > 1) {
+            applyShuffleOrder(hasCurrentTrack());
+            m_queueModel.setItems(m_queue);
+        }
+    } else {
+        if (m_queue.size() > 1 && !m_unshuffledQueueOrder.isEmpty()) {
+            restoreUnshuffledOrder();
+            m_queueModel.setItems(m_queue);
+        }
+    }
     persistSettings();
     syncGaplessNextTrack();
+    emit playbackChanged();
     emit settingsChanged();
     pushMprisSettings();
 }
@@ -1683,11 +1833,52 @@ void Backend::enqueueTrack(qint64 trackId, bool playNext) {
         return;
     }
     m_queue.insert(pos, QueueItem{qid, track});
+    m_unshuffledQueueOrder.append(qid);
     if (m_currentIndex >= 0 && pos <= m_currentIndex)
         ++m_currentIndex;
     m_queueModel.setItems(m_queue);
     syncGaplessNextTrack();
+    emit playbackChanged();
     setStatus(playNext ? tr("Playing next: %1").arg(track.title) : tr("Added to queue: %1").arg(track.title));
+}
+
+void Backend::enqueueTracks(const QVariantList &trackIds, bool playNext) {
+    if (trackIds.isEmpty())
+        return;
+    if (trackIds.size() == 1) {
+        enqueueTrack(trackIds.first().toLongLong(), playNext);
+        return;
+    }
+
+    int insertPos = playNext ? (m_currentIndex >= 0 ? m_currentIndex + 1 : 0) : static_cast<int>(m_queue.size());
+    int added = 0;
+    QString err;
+    for (const QVariant &v : trackIds) {
+        const qint64 trackId = v.toLongLong();
+        if (trackId <= 0)
+            continue;
+        bool found = false;
+        const Track track = m_database.trackById(trackId, &found);
+        if (!found)
+            continue;
+        const qint64 qid = m_database.insertQueueItem(track.id, insertPos, &err);
+        if (qid <= 0) {
+            setError(err);
+            break;
+        }
+        m_queue.insert(insertPos, QueueItem{qid, track});
+        m_unshuffledQueueOrder.append(qid);
+        if (m_currentIndex >= 0 && insertPos <= m_currentIndex)
+            ++m_currentIndex;
+        ++insertPos;
+        ++added;
+    }
+    if (added > 0) {
+        m_queueModel.setItems(m_queue);
+        syncGaplessNextTrack();
+        emit playbackChanged();
+        setStatus(playNext ? tr("Playing %Ln tracks next", "", added) : tr("Added %Ln tracks to queue", "", added));
+    }
 }
 
 void Backend::removeQueueItem(qint64 queueItemId) {
@@ -1709,7 +1900,7 @@ void Backend::removeQueueItem(qint64 queueItemId) {
 
     const bool wasCurrent = (idx == m_currentIndex);
     m_queue.removeAt(idx);
-    m_shuffleSeen.remove(queueItemId);
+    m_unshuffledQueueOrder.removeAll(queueItemId);
 
     if (m_queue.isEmpty()) {
         m_currentIndex = -1;
@@ -1728,12 +1919,15 @@ void Backend::removeQueueItem(qint64 queueItemId) {
     }
     m_queueModel.setItems(m_queue);
     persistSettings();
+    syncGaplessNextTrack();
 
     if (wasCurrent) {
         if (m_audio.status() == AudioEngine::Status::Playing)
             startCurrentTrack();
         else
             emit playbackChanged();
+    } else {
+        emit playbackChanged();
     }
 }
 
@@ -1770,6 +1964,7 @@ void Backend::moveQueueItem(qint64 queueItemId, int toIndex) {
     }
     m_queueModel.setItems(m_queue);
     syncGaplessNextTrack();
+    emit playbackChanged();
 }
 
 void Backend::clearQueue() {
@@ -1777,7 +1972,7 @@ void Backend::clearQueue() {
     m_queue.clear();
     m_currentIndex = -1;
     m_history.clear();
-    m_shuffleSeen.clear();
+    m_unshuffledQueueOrder.clear();
     m_settings.currentQueueItemId = 0;
     m_database.clearQueue(m_settings);
     m_queueModel.setItems(m_queue);
@@ -1805,6 +2000,34 @@ void Backend::toggleFavorite(qint64 trackId) {
     m_searchTracksModel.updateFavorite(trackId, nowFav);
     m_favoritesModel.setFavoriteIds(m_favoriteIds);
     m_favoritesModel.setTracks(m_database.favoriteTracks());
+}
+
+void Backend::setTracksFavorite(const QVariantList &trackIds, bool favorite) {
+    int changed = 0;
+    QString err;
+    for (const QVariant &v : trackIds) {
+        const qint64 trackId = v.toLongLong();
+        if (trackId <= 0 || m_favoriteIds.contains(trackId) == favorite)
+            continue;
+        bool nowFav = false;
+        if (!m_database.toggleFavorite(trackId, &nowFav, &err)) {
+            setError(err);
+            break;
+        }
+        if (nowFav)
+            m_favoriteIds.insert(trackId);
+        else
+            m_favoriteIds.remove(trackId);
+        m_tracksModel.updateFavorite(trackId, nowFav);
+        m_detailTracksModel.updateFavorite(trackId, nowFav);
+        m_playlistTracksModel.updateFavorite(trackId, nowFav);
+        m_searchTracksModel.updateFavorite(trackId, nowFav);
+        ++changed;
+    }
+    if (changed > 0) {
+        m_favoritesModel.setFavoriteIds(m_favoriteIds);
+        m_favoritesModel.setTracks(m_database.favoriteTracks());
+    }
 }
 
 void Backend::selectPlaylist(qint64 playlistId) {
@@ -1867,6 +2090,31 @@ void Backend::addToPlaylist(qint64 playlistId, qint64 trackId) {
     }
     reloadPlaylistsOnly();
     setStatus(tr("Added track to playlist"));
+}
+
+void Backend::addTracksToPlaylist(qint64 playlistId, const QVariantList &trackIds) {
+    if (playlistId <= 0 || trackIds.isEmpty())
+        return;
+    if (trackIds.size() == 1) {
+        addToPlaylist(playlistId, trackIds.first().toLongLong());
+        return;
+    }
+    int added = 0;
+    QString err;
+    for (const QVariant &v : trackIds) {
+        const qint64 trackId = v.toLongLong();
+        if (trackId <= 0)
+            continue;
+        if (!m_database.addToPlaylist(playlistId, trackId, &err)) {
+            setError(err);
+            break;
+        }
+        ++added;
+    }
+    if (added > 0) {
+        reloadPlaylistsOnly();
+        setStatus(tr("Added %Ln tracks to playlist", "", added));
+    }
 }
 
 void Backend::removeFromPlaylist(qint64 playlistId, qint64 trackId) {

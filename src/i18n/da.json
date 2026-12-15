@@ -15,6 +15,10 @@
     "one": "%Ln afspilning",
     "other": "%Ln afspilninger"
   },
+  "%Ln selected": {
+    "one": "%Ln valgt",
+    "other": "%Ln valgt"
+  },
   "%Ln tracks": {
     "one": "%Ln nummer",
     "other": "%Ln numre"
@@ -24,11 +28,23 @@
   "ALBUM": "ALBUM",
   "AMOLED": "AMOLED",
   "Accent color": "Accentfarve",
+  "Add %Ln tracks to queue": {
+    "one": "Tilføj %Ln nummer til køen",
+    "other": "Tilføj %Ln numre til køen"
+  },
   "Add folder": "Tilføj mappe",
   "Add music folder": "Tilføj musikmappe",
   "Add to favorites": "Tilføj til favoritter",
   "Add to playlist": "Tilføj til spilleliste",
   "Add to queue": "Tilføj til kø",
+  "Added %Ln tracks to playlist": {
+    "one": "Tilføjede %Ln nummer til spilleliste",
+    "other": "Tilføjede %Ln numre til spilleliste"
+  },
+  "Added %Ln tracks to queue": {
+    "one": "Tilføjede %Ln nummer til køen",
+    "other": "Tilføjede %Ln numre til køen"
+  },
   "Added to queue: %1": "Tilføjet til kø: %1",
   "Added track to playlist": "Nummer tilføjet til spilleliste",
   "Album": "Album",
@@ -115,6 +131,8 @@
   "Fullscreen": "Fuldskærm",
   "Gapless playback": "Afspilning uden pauser",
   "Genre": "Genre",
+  "Go to album": "Gå til album",
+  "Go to artist": "Gå til kunstner",
   "Hybrid": "Hybrid",
   "Import": "Importér",
   "Import M3U playlist": "Importér M3U-spilleliste",
@@ -181,16 +199,29 @@
   "Now playing": "Afspiller nu",
   "Ocean": "Hav",
   "Off": "Fra",
+  "Open album": "Åbn album",
+  "Open artist": "Åbn kunstner",
   "Output device": "Lydenhed",
   "PLAYLIST": "SPILLELISTE",
+  "PLAYLISTS": "SPILLELISTER",
   "Peaks": "Spidser",
   "Plain": "Ren tekst",
+  "Play %Ln tracks next": {
+    "one": "Afspil %Ln nummer som næste",
+    "other": "Afspil %Ln numre som næste"
+  },
   "Play album": "Afspil album",
   "Play artist": "Afspil kunstner",
+  "Play next": "Afspil næste",
+  "Play now": "Afspil nu",
   "Play or pause": "Afspil eller sæt på pause",
   "Play playlist": "Afspil spilleliste",
   "Playback error: %1": "Afspilningsfejl: %1",
   "Playback stopped: %1": "Afspilning stoppet: %1",
+  "Playing %Ln tracks next": {
+    "one": "Afspiller %Ln nummer som næste",
+    "other": "Afspiller %Ln numre som næste"
+  },
   "Playing next: %1": "Afspiller næste: %1",
   "Playlist name": "Spillelistenavn",
   "Playlists": "Spillelister",
@@ -233,6 +264,7 @@
   "Session D-Bus is unavailable for the folder picker.": "Session D-Bus er ikke tilgængelig for mappevælgeren.",
   "Set cover": "Vælg omslag",
   "Settings": "Indstillinger",
+  "Show in folder": "Vis i mappe",
   "Show or hide synced lyrics": "Vis eller skjul synkroniseret sangtekst",
   "Show or hide the equalizer": "Vis eller skjul equalizeren",
   "Show or hide the now playing pane": "Vis eller skjul panelet Afspiller nu",

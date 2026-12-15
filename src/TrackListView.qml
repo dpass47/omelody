@@ -10,6 +10,7 @@ Item {
     property string emptyText: qsTr("No tracks to show")
     property bool showAlbumColumn: true
     property bool playlistMode: false
+    property real playlistId: 0
     property bool sortEnabled: false
     property string sortBy: "title"
     property bool sortAscending: true
@@ -18,18 +19,83 @@ Item {
 
     property bool appLight: theme.light
     property color appAccent: theme.accent
+    property color appAccentForeground: theme.accentForeground
     property color appForeground: theme.foreground
+    property color panelColor: theme.background
+    property color borderColor: Qt.alpha(theme.colors.selection, 0.72)
     property color mutedColor: theme.colors.muted
     property color selectionColor: theme.colors.selection
+
+    // Multi-selection state (array of numeric track IDs + anchor row for Shift-range)
+    property var selectedIds: []
+    property int anchorIndex: -1
 
     signal playRequested(real trackId)
     signal favoriteToggled(real trackId)
     signal playlistPickerRequested(real trackId)
+    signal bulkPlaylistPickerRequested(var trackIds)
     signal enqueueRequested(real trackId)
     signal infoRequested(real trackId)
     signal sortRequested(string column)
     signal moveRequested(real trackId, int toIndex)
     signal removeRequested(real trackId)
+    signal contextMenuRequested(var trackIds, real trackId, string title, string artist, string album, bool favorite, bool inPlaylist, real plId)
+    signal trackDragStart(var trackIds, string label, real sceneX, real sceneY, bool playlistReorder)
+    signal trackDragMove(real sceneX, real sceneY)
+    signal trackDragEnd()
+
+    function isSelected(trackId) {
+        return selectedIds.indexOf(trackId) >= 0
+    }
+
+    function clearSelection() {
+        if (selectedIds.length === 0)
+            return
+        selectedIds = []
+        anchorIndex = -1
+    }
+
+    function selectAll() {
+        if (!model || !model.trackIdAt || list.count <= 0)
+            return
+        const all = []
+        for (let i = 0; i < list.count; ++i) {
+            const id = model.trackIdAt(i)
+            if (id > 0)
+                all.push(id)
+        }
+        selectedIds = all
+        anchorIndex = 0
+    }
+
+    function handleRowClick(rowIndex, trackId, modifiers) {
+        const hasCtrl = (modifiers & Qt.ControlModifier) !== 0
+        const hasShift = (modifiers & Qt.ShiftModifier) !== 0
+
+        if (hasShift && anchorIndex >= 0 && model && model.trackIdAt) {
+            const lo = Math.min(anchorIndex, rowIndex)
+            const hi = Math.max(anchorIndex, rowIndex)
+            const next = hasCtrl ? selectedIds.slice() : []
+            for (let i = lo; i <= hi; ++i) {
+                const id = model.trackIdAt(i)
+                if (id > 0 && next.indexOf(id) < 0)
+                    next.push(id)
+            }
+            selectedIds = next
+        } else if (hasCtrl) {
+            const next = selectedIds.slice()
+            const pos = next.indexOf(trackId)
+            if (pos >= 0)
+                next.splice(pos, 1)
+            else
+                next.push(trackId)
+            selectedIds = next
+            anchorIndex = rowIndex
+        } else {
+            selectedIds = [trackId]
+            anchorIndex = rowIndex
+        }
+    }
 
     function sortMarker(column) {
         if (!sortEnabled || sortBy !== column)
@@ -45,6 +111,8 @@ Item {
         const secs = total % 60
         return mins + ":" + (secs < 10 ? "0" + secs : "" + secs)
     }
+
+    onModelChanged: clearSelection()
 
     ColumnLayout {
         anchors.fill: parent
@@ -110,7 +178,7 @@ Item {
                     onClicked: root.sortRequested("duration")
                 }
             }
-            Item { Layout.preferredWidth: root.playlistMode ? 104 : 138 }
+            Item { Layout.preferredWidth: root.playlistMode ? 96 : 128 }
         }
 
         Rectangle {
@@ -127,6 +195,7 @@ Item {
             Layout.fillHeight: true
             clip: true
             model: root.model
+            bottomMargin: root.selectedIds.length > 1 ? 64 : 8
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
@@ -151,26 +220,57 @@ Item {
                 required property bool favorite
 
                 readonly property bool isCurrent: trackId === root.currentTrackId
+                readonly property bool selected: root.selectedIds.indexOf(trackId) >= 0
 
                 width: ListView.view.width
                 height: 56
                 radius: 6
                 color: {
+                    if (selected)
+                        return Qt.alpha(root.appAccent, root.appLight ? 0.16 : 0.22)
                     if (isCurrent)
-                        return Qt.alpha(root.appAccent, root.appLight ? 0.14 : 0.17)
+                        return Qt.alpha(root.appAccent, root.appLight ? 0.11 : 0.14)
                     if (rowHover.hovered)
-                        return Qt.alpha(root.selectionColor, 0.45)
+                        return Qt.alpha(root.selectionColor, 0.42)
                     return "transparent"
                 }
+                border.width: selected ? 1 : 0
+                border.color: selected ? Qt.alpha(root.appAccent, 0.45) : "transparent"
+
+                Behavior on color { ColorAnimation { duration: backend.reducedMotion ? 0 : 120 } }
 
                 HoverHandler { id: rowHover }
+
+                // Drop target for drag-to-reorder inside playlists
+                DropArea {
+                    id: playlistDrop
+                    anchors.fill: parent
+                    enabled: root.playlistMode
+                    keys: ["playlist-track"]
+                    onDropped: function(drop) {
+                        const dragId = drop.source ? drop.source.primaryTrackId : 0
+                        if (dragId > 0)
+                            root.moveRequested(dragId, rowItem.index)
+                        drop.accept()
+                    }
+                }
+
+                Rectangle {
+                    visible: root.playlistMode && playlistDrop.containsDrag
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    height: 2
+                    radius: 1
+                    color: root.appAccent
+                }
 
                 Rectangle {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     height: 1
-                    color: Qt.alpha(root.selectionColor, 0.28)
+                    color: Qt.alpha(root.selectionColor, 0.25)
                 }
 
                 RowLayout {
@@ -179,24 +279,102 @@ Item {
                     anchors.rightMargin: 12
                     spacing: 12
 
-                    // Clickable main track area
+                    // Main interactive track area (select, Ctrl/Shift multi-select, double-click play, right-click menu, drag)
                     Item {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
 
                         MouseArea {
+                            id: rowMouse
                             anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.playRequested(rowItem.trackId)
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            cursorShape: dragging ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+
+                            property real pressX: 0
+                            property real pressY: 0
+                            property bool dragging: false
+                            property bool pressHandled: false
+
+                            onPressed: function(mouse) {
+                                pressX = mouse.x
+                                pressY = mouse.y
+                                dragging = false
+                                pressHandled = false
+                                if (mouse.button === Qt.RightButton) {
+                                    if (!rowItem.selected)
+                                        root.handleRowClick(rowItem.index, rowItem.trackId, Qt.NoModifier)
+                                    const ids = root.selectedIds.length > 0 ? root.selectedIds : [rowItem.trackId]
+                                    root.contextMenuRequested(
+                                        ids,
+                                        rowItem.trackId,
+                                        rowItem.title,
+                                        rowItem.artist,
+                                        rowItem.album,
+                                        rowItem.favorite,
+                                        root.playlistMode,
+                                        root.playlistId
+                                    )
+                                    pressHandled = true
+                                }
+                            }
+
+                            onPositionChanged: function(mouse) {
+                                if (!(mouse.buttons & Qt.LeftButton))
+                                    return
+                                const dx = mouse.x - pressX
+                                const dy = mouse.y - pressY
+                                if (!dragging && (dx * dx + dy * dy) > 64) {
+                                    dragging = true
+                                    const ids = rowItem.selected && root.selectedIds.length > 0
+                                                ? root.selectedIds.slice()
+                                                : [rowItem.trackId]
+                                    const label = ids.length > 1
+                                                  ? qsTr("%Ln tracks", "", ids.length)
+                                                  : rowItem.title
+                                    const pt = rowMouse.mapToItem(null, mouse.x, mouse.y)
+                                    root.trackDragStart(ids, label, pt.x, pt.y, root.playlistMode && ids.length === 1)
+                                }
+                                if (dragging) {
+                                    const pt = rowMouse.mapToItem(null, mouse.x, mouse.y)
+                                    root.trackDragMove(pt.x, pt.y)
+                                }
+                            }
+
+                            onReleased: function(mouse) {
+                                if (dragging) {
+                                    dragging = false
+                                    root.trackDragEnd()
+                                    pressHandled = true
+                                }
+                            }
+
+                            onCanceled: {
+                                if (dragging) {
+                                    dragging = false
+                                    root.trackDragEnd()
+                                }
+                            }
+
+                            onClicked: function(mouse) {
+                                if (pressHandled || mouse.button !== Qt.LeftButton)
+                                    return
+                                root.handleRowClick(rowItem.index, rowItem.trackId, mouse.modifiers)
+                            }
+
+                            onDoubleClicked: function(mouse) {
+                                if (mouse.button === Qt.LeftButton)
+                                    root.playRequested(rowItem.trackId)
+                            }
                         }
 
                         RowLayout {
                             anchors.fill: parent
                             spacing: 12
 
+                            // Instant-play # / play badge (single-click plays immediately!)
                             Item {
                                 Layout.preferredWidth: 32
-                                Layout.preferredHeight: 24
+                                Layout.preferredHeight: 32
 
                                 Icon {
                                     anchors.centerIn: parent
@@ -213,6 +391,12 @@ Item {
                                     font.pixelSize: 12
                                     font.bold: rowItem.isCurrent
                                     color: rowItem.isCurrent ? root.appAccent : root.mutedColor
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.playRequested(rowItem.trackId)
                                 }
                             }
 
@@ -267,153 +451,224 @@ Item {
                         }
                     }
 
-                    // Row actions
+                    // Row actions (sleek circular icon buttons)
                     RowLayout {
                         visible: !root.playlistMode
-                        Layout.preferredWidth: 138
-                        spacing: 0
+                        Layout.preferredWidth: 128
+                        spacing: 2
 
-                        ToolButton {
-                            id: infoBtn
-                            Layout.preferredWidth: 34
-                            Layout.preferredHeight: 34
-                            focusPolicy: Qt.NoFocus
-                            Material.roundedScale: theme.radius
-                            ToolTip.visible: hovered
-                            ToolTip.text: qsTr("Track info & tags")
-                            contentItem: Item {
-                                Icon {
-                                    anchors.centerIn: parent
-                                    name: "info"
-                                    size: 15
-                                    color: infoBtn.hovered ? root.appAccent : root.mutedColor
-                                }
-                            }
+                        SleekIconButton {
+                            Layout.preferredWidth: 30
+                            Layout.preferredHeight: 30
+                            iconName: "info"
+                            iconSize: 14
+                            tooltipText: qsTr("Track info & tags")
+                            accentColor: root.appAccent
+                            foregroundColor: root.appAccent
+                            mutedColor: root.mutedColor
+                            reducedMotion: backend.reducedMotion
                             onClicked: root.infoRequested(rowItem.trackId)
                         }
 
-                        ToolButton {
-                            id: favBtn
-                            Layout.preferredWidth: 34
-                            Layout.preferredHeight: 34
-                            focusPolicy: Qt.NoFocus
-                            Material.roundedScale: theme.radius
-                            ToolTip.visible: hovered
-                            ToolTip.text: rowItem.favorite ? qsTr("Remove from favorites") : qsTr("Add to favorites")
-                            contentItem: Item {
-                                Icon {
-                                    anchors.centerIn: parent
-                                    name: rowItem.favorite ? "heart-filled" : "heart"
-                                    size: 15
-                                    color: rowItem.favorite ? root.appAccent : (favBtn.hovered ? root.appForeground : root.mutedColor)
-                                }
-                            }
+                        SleekIconButton {
+                            Layout.preferredWidth: 30
+                            Layout.preferredHeight: 30
+                            iconName: rowItem.favorite ? "heart-filled" : "heart"
+                            iconSize: 14
+                            active: rowItem.favorite
+                            tooltipText: rowItem.favorite ? qsTr("Remove from favorites") : qsTr("Add to favorites")
+                            accentColor: root.appAccent
+                            foregroundColor: root.appForeground
+                            mutedColor: root.mutedColor
+                            reducedMotion: backend.reducedMotion
                             onClicked: root.favoriteToggled(rowItem.trackId)
                         }
 
-                        ToolButton {
-                            id: plBtn
-                            Layout.preferredWidth: 34
-                            Layout.preferredHeight: 34
-                            focusPolicy: Qt.NoFocus
-                            Material.roundedScale: theme.radius
-                            ToolTip.visible: hovered
-                            ToolTip.text: qsTr("Add to playlist")
-                            contentItem: Item {
-                                Icon {
-                                    anchors.centerIn: parent
-                                    name: "playlist"
-                                    size: 15
-                                    color: plBtn.hovered ? root.appAccent : root.mutedColor
-                                }
-                            }
+                        SleekIconButton {
+                            Layout.preferredWidth: 30
+                            Layout.preferredHeight: 30
+                            iconName: "playlist"
+                            iconSize: 14
+                            tooltipText: qsTr("Add to playlist")
+                            accentColor: root.appAccent
+                            foregroundColor: root.appAccent
+                            mutedColor: root.mutedColor
+                            reducedMotion: backend.reducedMotion
                             onClicked: root.playlistPickerRequested(rowItem.trackId)
                         }
 
-                        ToolButton {
-                            id: qBtn
-                            Layout.preferredWidth: 34
-                            Layout.preferredHeight: 34
-                            focusPolicy: Qt.NoFocus
-                            Material.roundedScale: theme.radius
-                            ToolTip.visible: hovered
-                            ToolTip.text: qsTr("Add to queue")
-                            contentItem: Item {
-                                Icon {
-                                    anchors.centerIn: parent
-                                    name: "plus"
-                                    size: 15
-                                    color: qBtn.hovered ? root.appAccent : root.mutedColor
-                                }
-                            }
+                        SleekIconButton {
+                            Layout.preferredWidth: 30
+                            Layout.preferredHeight: 30
+                            iconName: "plus"
+                            iconSize: 14
+                            tooltipText: qsTr("Add to queue")
+                            accentColor: root.appAccent
+                            foregroundColor: root.appAccent
+                            mutedColor: root.mutedColor
+                            reducedMotion: backend.reducedMotion
                             onClicked: root.enqueueRequested(rowItem.trackId)
                         }
                     }
 
                     RowLayout {
                         visible: root.playlistMode
-                        Layout.preferredWidth: 104
+                        Layout.preferredWidth: 96
                         spacing: 2
 
-                        ToolButton {
-                            id: upBtn
-                            Layout.preferredWidth: 32
-                            Layout.preferredHeight: 32
+                        SleekIconButton {
+                            Layout.preferredWidth: 30
+                            Layout.preferredHeight: 30
                             enabled: rowItem.index > 0
-                            focusPolicy: Qt.NoFocus
-                            Material.roundedScale: theme.radius
-                            ToolTip.visible: hovered
-                            ToolTip.text: qsTr("Move up")
-                            contentItem: Item {
-                                Icon {
-                                    anchors.centerIn: parent
-                                    name: "arrow-up"
-                                    size: 14
-                                    color: upBtn.enabled ? root.mutedColor : Qt.alpha(root.mutedColor, 0.35)
-                                }
-                            }
+                            iconName: "arrow-up"
+                            iconSize: 13
+                            tooltipText: qsTr("Move up")
+                            accentColor: root.appAccent
+                            foregroundColor: root.appForeground
+                            mutedColor: root.mutedColor
+                            reducedMotion: backend.reducedMotion
                             onClicked: root.moveRequested(rowItem.trackId, rowItem.index - 1)
                         }
 
-                        ToolButton {
-                            id: downBtn
-                            Layout.preferredWidth: 32
-                            Layout.preferredHeight: 32
+                        SleekIconButton {
+                            Layout.preferredWidth: 30
+                            Layout.preferredHeight: 30
                             enabled: rowItem.index + 1 < list.count
-                            focusPolicy: Qt.NoFocus
-                            Material.roundedScale: theme.radius
-                            ToolTip.visible: hovered
-                            ToolTip.text: qsTr("Move down")
-                            contentItem: Item {
-                                Icon {
-                                    anchors.centerIn: parent
-                                    name: "arrow-down"
-                                    size: 14
-                                    color: downBtn.enabled ? root.mutedColor : Qt.alpha(root.mutedColor, 0.35)
-                                }
-                            }
+                            iconName: "arrow-down"
+                            iconSize: 13
+                            tooltipText: qsTr("Move down")
+                            accentColor: root.appAccent
+                            foregroundColor: root.appForeground
+                            mutedColor: root.mutedColor
+                            reducedMotion: backend.reducedMotion
                             onClicked: root.moveRequested(rowItem.trackId, rowItem.index + 1)
                         }
 
-                        ToolButton {
-                            Layout.preferredWidth: 32
-                            Layout.preferredHeight: 32
-                            focusPolicy: Qt.NoFocus
-                            Material.roundedScale: theme.radius
-                            ToolTip.visible: hovered
-                            ToolTip.text: qsTr("Remove from playlist")
-                            contentItem: Item {
-                                Icon {
-                                    anchors.centerIn: parent
-                                    name: "close"
-                                    size: 14
-                                    color: root.mutedColor
-                                }
-                            }
+                        SleekIconButton {
+                            Layout.preferredWidth: 30
+                            Layout.preferredHeight: 30
+                            iconName: "close"
+                            iconSize: 13
+                            tooltipText: qsTr("Remove from playlist")
+                            accentColor: root.appAccent
+                            foregroundColor: root.appForeground
+                            mutedColor: root.mutedColor
+                            reducedMotion: backend.reducedMotion
                             onClicked: root.removeRequested(rowItem.trackId)
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // Floating bulk action bar when 2+ tracks are selected
+    Rectangle {
+        id: bulkBar
+        visible: opacity > 0.01
+        opacity: root.selectedIds.length > 1 ? 1.0 : 0.0
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: root.selectedIds.length > 1 ? 12 : 2
+        width: Math.min(parent.width - 24, bulkRow.implicitWidth + 24)
+        height: 44
+        radius: 22
+        color: root.panelColor
+        border.color: Qt.alpha(root.appAccent, 0.5)
+        border.width: 1
+
+        Behavior on opacity { NumberAnimation { duration: backend.reducedMotion ? 0 : 160; easing.type: Easing.OutCubic } }
+        Behavior on anchors.bottomMargin { NumberAnimation { duration: backend.reducedMotion ? 0 : 160; easing.type: Easing.OutCubic } }
+
+        RowLayout {
+            id: bulkRow
+            anchors.centerIn: parent
+            spacing: 8
+
+            Label {
+                text: qsTr("%Ln selected", "", root.selectedIds.length)
+                font.pixelSize: 12
+                font.bold: true
+                color: root.appAccent
+                Layout.rightMargin: 4
+            }
+
+            SleekButton {
+                variant: "pill"
+                text: qsTr("Play next")
+                implicitHeight: 28
+                fontSize: 11
+                accentColor: root.appAccent
+                accentForeground: root.appAccentForeground
+                foregroundColor: root.appForeground
+                mutedColor: root.mutedColor
+                reducedMotion: backend.reducedMotion
+                onClicked: {
+                    backend.enqueueTracks(root.selectedIds, true)
+                    root.clearSelection()
+                }
+            }
+
+            SleekButton {
+                variant: "pill"
+                text: qsTr("Add to queue")
+                implicitHeight: 28
+                fontSize: 11
+                accentColor: root.appAccent
+                accentForeground: root.appAccentForeground
+                foregroundColor: root.appForeground
+                mutedColor: root.mutedColor
+                reducedMotion: backend.reducedMotion
+                onClicked: {
+                    backend.enqueueTracks(root.selectedIds, false)
+                    root.clearSelection()
+                }
+            }
+
+            SleekButton {
+                variant: "pill"
+                iconName: "playlist"
+                iconSize: 12
+                text: qsTr("Add to playlist")
+                implicitHeight: 28
+                fontSize: 11
+                accentColor: root.appAccent
+                accentForeground: root.appAccentForeground
+                foregroundColor: root.appForeground
+                mutedColor: root.mutedColor
+                reducedMotion: backend.reducedMotion
+                onClicked: root.bulkPlaylistPickerRequested(root.selectedIds.slice())
+            }
+
+            SleekButton {
+                variant: "pill"
+                iconName: "heart"
+                iconSize: 12
+                text: qsTr("Favorites")
+                implicitHeight: 28
+                fontSize: 11
+                accentColor: root.appAccent
+                accentForeground: root.appAccentForeground
+                foregroundColor: root.appForeground
+                mutedColor: root.mutedColor
+                reducedMotion: backend.reducedMotion
+                onClicked: {
+                    backend.setTracksFavorite(root.selectedIds, true)
+                    root.clearSelection()
+                }
+            }
+
+            SleekIconButton {
+                Layout.preferredWidth: 26
+                Layout.preferredHeight: 26
+                iconName: "close"
+                iconSize: 13
+                tooltipText: qsTr("Clear")
+                accentColor: root.appAccent
+                foregroundColor: root.appForeground
+                mutedColor: root.mutedColor
+                reducedMotion: backend.reducedMotion
+                onClicked: root.clearSelection()
             }
         }
     }
@@ -423,6 +678,5 @@ Item {
         visible: list.count === 0
         text: root.emptyText
         color: root.mutedColor
-        font.pixelSize: 14
     }
 }
