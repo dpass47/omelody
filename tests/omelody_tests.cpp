@@ -1146,11 +1146,14 @@ private slots:
         QTest::keyClick(window, Qt::Key_U);
         QTRY_VERIFY(queuePane->isVisible());
 
-        // Toggle synced lyrics pane with L (closes queue mutually exclusively).
+        // Toggle synced karaoke lyrics stage with L (closes queue & visualizer mutually exclusively).
         auto *lyricsPane = item(window->contentItem(), "lyricsPane");
         QVERIFY(lyricsPane);
+        QTest::keyClick(window, Qt::Key_V);
+        QTRY_VERIFY(vizOverlay->isVisible());
         QTest::keyClick(window, Qt::Key_L);
         QTRY_VERIFY(lyricsPane->isVisible());
+        QVERIFY(!vizOverlay->isVisible());
         QVERIFY(!queuePane->isVisible());
 
         // Toggle Now Playing pane with N (closes lyrics mutually exclusively).

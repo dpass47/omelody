@@ -151,6 +151,7 @@ ApplicationWindow {
             visualizerOpen = false
         } else {
             settingsOpen = false
+            lyricsOpen = false
             visualizerOpen = !visualizerOpen
         }
     }
@@ -171,6 +172,9 @@ ApplicationWindow {
     function toggleLyrics() {
         lyricsOpen = !lyricsOpen
         if (lyricsOpen) {
+            visualizerOpen = false
+            fullscreenVisualizer = false
+            settingsOpen = false
             queueOpen = false
             nowPlayingOpen = false
         }
@@ -217,6 +221,7 @@ ApplicationWindow {
     function selectView(index) {
         fullscreenVisualizer = false
         visualizerOpen = false
+        lyricsOpen = false
         settingsOpen = false
         currentView = index
         if (backend.searchActive)
@@ -240,7 +245,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Right"; onActivated: backend.nextTrack() }
     Shortcut { sequence: "Ctrl+M"; onActivated: backend.toggleMute() }
     Shortcut { sequence: "Ctrl+,"; onActivated: { if (!win.miniPlayer) win.toggleSettings() } }
-    Shortcut { sequence: "Ctrl+F"; onActivated: { win.fullscreenVisualizer = false; win.visualizerOpen = false; win.settingsOpen = false; searchField.forceActiveFocus(); searchField.selectAll() } }
+    Shortcut { sequence: "Ctrl+F"; onActivated: { win.fullscreenVisualizer = false; win.visualizerOpen = false; win.lyricsOpen = false; win.settingsOpen = false; searchField.forceActiveFocus(); searchField.selectAll() } }
     Shortcut { sequence: "1"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(0) }
     Shortcut { sequence: "2"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(1) }
     Shortcut { sequence: "3"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(2) }
@@ -261,6 +266,7 @@ ApplicationWindow {
             if (win.fullscreenVisualizer) {
                 win.fullscreenVisualizer = false
             } else {
+                win.lyricsOpen = false
                 win.visualizerOpen = true
                 win.fullscreenVisualizer = true
             }
@@ -394,7 +400,7 @@ ApplicationWindow {
                             delegate: Rectangle {
                                 id: navItem
                                 required property var modelData
-                                readonly property bool active: win.currentView === modelData.idx && !win.visualizerOpen && !win.settingsOpen
+                                readonly property bool active: win.currentView === modelData.idx && !win.visualizerOpen && !win.lyricsOpen && !win.settingsOpen
 
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 36
@@ -2404,23 +2410,6 @@ ApplicationWindow {
                                                         reducedMotion: backend.reducedMotion
                                                         onClicked: backend.setVisualizerShowGrid(!backend.visualizerShowGrid)
                                                     }
-
-                                                    SleekButton {
-                                                        variant: "pill"
-                                                        iconName: "lyrics"
-                                                        iconSize: 12
-                                                        text: qsTr("Lyrics")
-                                                        active: backend.visualizerLyricsOverlay
-                                                        implicitHeight: 26
-                                                        fontSize: 11
-                                                        horizontalPadding: 9
-                                                        accentColor: win.appAccent
-                                                        accentForeground: win.appAccentForeground
-                                                        foregroundColor: win.appForeground
-                                                        mutedColor: win.mutedColor
-                                                        reducedMotion: backend.reducedMotion
-                                                        onClicked: backend.setVisualizerLyricsOverlay(!backend.visualizerLyricsOverlay)
-                                                    }
                                                 }
                                             }
                                         }
@@ -2428,10 +2417,6 @@ ApplicationWindow {
 
                                     Rectangle {
                                         id: vizStage
-                                        readonly property bool lyricsOverlayActive: backend.visualizerLyricsOverlay
-                                                                                    && backend.lyricsModel.hasLyrics
-                                                                                    && backend.lyricsModel.synced
-                                                                                    && backend.lyricsModel.activeLine !== ""
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
                                         radius: win.fullscreenVisualizer ? 0 : 10
@@ -2460,7 +2445,7 @@ ApplicationWindow {
                                             bloomSpin: backend.visualizerBloomSpin
                                             trackTitle: backend.hasCurrentTrack ? backend.currentTitle : ""
                                             trackArtist: backend.hasCurrentTrack ? backend.currentArtist : ""
-                                            hideCenterBanner: vizStage.lyricsOverlayActive
+                                            hideCenterBanner: false
                                             active: (win.visualizerOpen || win.fullscreenVisualizer) && win.visible && !win.miniPlayer
                                             visible: backend.visualizerMode !== 4 && backend.visualizerMode !== 5
                                         }
@@ -2482,115 +2467,6 @@ ApplicationWindow {
                                                 fragmentShader: backend.visualizerMode === 4
                                                                 ? "qrc:/shaders/nebula.frag.qsb"
                                                                 : "qrc:/shaders/tunnel.frag.qsb"
-                                            }
-                                        }
-
-                                        // Concert-style popping & fading synchronized lyrics overlay
-                                        Item {
-                                            id: vizLyricsOverlay
-                                            objectName: "vizLyricsOverlay"
-                                            anchors.left: parent.left
-                                            anchors.right: parent.right
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            anchors.verticalCenterOffset: win.fullscreenVisualizer ? -36 : 0
-                                            height: vizLyricsCol.implicitHeight + 36
-                                            visible: vizStage.lyricsOverlayActive
-                                            enabled: false
-
-                                            property real popOffset: 0
-
-                                            Connections {
-                                                target: backend.lyricsModel
-                                                function onActiveIndexChanged() {
-                                                    if (!vizStage.lyricsOverlayActive)
-                                                        return
-                                                    lyricPopAnim.stop()
-                                                    if (backend.reducedMotion) {
-                                                        vizActiveLyric.opacity = 1.0
-                                                        vizActiveLyric.scale = 1.0
-                                                        vizLyricsOverlay.popOffset = 0
-                                                    } else {
-                                                        lyricPopAnim.start()
-                                                    }
-                                                }
-                                            }
-
-                                            ParallelAnimation {
-                                                id: lyricPopAnim
-                                                NumberAnimation {
-                                                    target: vizActiveLyric
-                                                    property: "opacity"
-                                                    from: 0.0
-                                                    to: 1.0
-                                                    duration: 300
-                                                    easing.type: Easing.OutCubic
-                                                }
-                                                NumberAnimation {
-                                                    target: vizActiveLyric
-                                                    property: "scale"
-                                                    from: 0.90
-                                                    to: 1.0
-                                                    duration: 320
-                                                    easing.type: Easing.OutBack
-                                                }
-                                                NumberAnimation {
-                                                    target: vizLyricsOverlay
-                                                    property: "popOffset"
-                                                    from: 16
-                                                    to: 0
-                                                    duration: 300
-                                                    easing.type: Easing.OutCubic
-                                                }
-                                            }
-
-                                            // Soft translucent vignette pill so lyrics stay crisp over any visualizer palette
-                                            Rectangle {
-                                                anchors.centerIn: parent
-                                                width: Math.min(vizStage.width - 64, Math.max(360, vizLyricsCol.implicitWidth + 64))
-                                                height: vizLyricsCol.implicitHeight + 36
-                                                radius: 18
-                                                color: Qt.alpha(win.appBackground, win.appLight ? 0.68 : 0.54)
-                                                border.color: Qt.alpha(visualizer.primaryColor, 0.28)
-                                                border.width: 1
-                                            }
-
-                                            ColumnLayout {
-                                                id: vizLyricsCol
-                                                anchors.centerIn: parent
-                                                width: Math.min(vizStage.width - 112, 760)
-                                                spacing: win.fullscreenVisualizer ? 12 : 8
-
-                                                Label {
-                                                    visible: backend.lyricsModel.previousLine !== ""
-                                                    Layout.fillWidth: true
-                                                    horizontalAlignment: Text.AlignHCenter
-                                                    wrapMode: Text.Wrap
-                                                    text: backend.lyricsModel.previousLine
-                                                    font.pixelSize: win.fullscreenVisualizer ? 18 : 14
-                                                    color: Qt.alpha(win.appForeground, 0.34)
-                                                }
-
-                                                Label {
-                                                    id: vizActiveLyric
-                                                    Layout.fillWidth: true
-                                                    horizontalAlignment: Text.AlignHCenter
-                                                    wrapMode: Text.Wrap
-                                                    text: backend.lyricsModel.activeLine
-                                                    font.pixelSize: win.fullscreenVisualizer ? 34 : 24
-                                                    font.bold: true
-                                                    color: win.appLight ? win.appForeground : "#ffffff"
-                                                    transform: Translate { y: vizLyricsOverlay.popOffset }
-                                                }
-
-                                                Label {
-                                                    visible: backend.lyricsModel.nextLine !== ""
-                                                    Layout.fillWidth: true
-                                                    horizontalAlignment: Text.AlignHCenter
-                                                    wrapMode: Text.Wrap
-                                                    text: backend.lyricsModel.nextLine
-                                                    font.pixelSize: win.fullscreenVisualizer ? 19 : 15
-                                                    color: Qt.alpha(visualizer.primaryColor, 0.62)
-                                                }
                                             }
                                         }
 
@@ -2641,20 +2517,6 @@ ApplicationWindow {
                                                         color: win.mutedColor
                                                         elide: Text.ElideRight
                                                     }
-                                                }
-
-                                                SleekIconButton {
-                                                    Layout.preferredWidth: 32
-                                                    Layout.preferredHeight: 32
-                                                    iconName: "lyrics"
-                                                    iconSize: 15
-                                                    active: backend.visualizerLyricsOverlay
-                                                    tooltipText: qsTr("Lyrics")
-                                                    accentColor: win.appAccent
-                                                    foregroundColor: win.appForeground
-                                                    mutedColor: win.mutedColor
-                                                    reducedMotion: backend.reducedMotion
-                                                    onClicked: backend.setVisualizerLyricsOverlay(!backend.visualizerLyricsOverlay)
                                                 }
 
                                                 SleekIconButton {
@@ -2733,6 +2595,35 @@ ApplicationWindow {
                                         }
                                     }
                                 }
+                    }
+
+                    // Dedicated Karaoke Lyrics Stage (mutually exclusive with Visualizer)
+                    LyricsPane {
+                        id: lyricsPaneItem
+                        anchors.fill: parent
+                        z: 6
+                        visible: win.lyricsOpen && !win.fullscreenVisualizer
+                        appBackground: win.appBackground
+                        panelColor: win.panelColor
+                        borderColor: win.borderColor
+                        appAccent: win.appAccent
+                        appAccentForeground: win.appAccentForeground
+                        appForeground: win.appForeground
+                        mutedColor: win.mutedColor
+                        selectionColor: win.selectionColor
+                        ambientTint: win.ambientTint
+                        appLight: win.appLight
+                        onVisibleChanged: if (visible && !backend.reducedMotion) lyricsFadeAnim.restart()
+                        NumberAnimation {
+                            id: lyricsFadeAnim
+                            target: lyricsPaneItem
+                            property: "opacity"
+                            from: 0.0
+                            to: 1.0
+                            duration: 180
+                            easing.type: Easing.OutCubic
+                        }
+                        onCloseRequested: win.lyricsOpen = false
                     }
 
                     // Settings Modal Sheet (opened from sidebar footer gear or Ctrl+, without losing library view)
@@ -3868,25 +3759,6 @@ ApplicationWindow {
                     onOpenInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
                 }
 
-                // Lyrics side pane
-                LyricsPane {
-                    id: lyricsPaneItem
-                    visible: win.lyricsOpen && !win.fullscreenVisualizer
-                    Layout.preferredWidth: win.rightPaneWidth
-                    Layout.fillHeight: true
-                    panelColor: win.panelColor
-                    borderColor: win.borderColor
-                    appAccent: win.appAccent
-                    appAccentForeground: win.appAccentForeground
-                    appForeground: win.appForeground
-                    mutedColor: win.mutedColor
-                    selectionColor: win.selectionColor
-                    onVisibleChanged: if (visible && !backend.reducedMotion) lyricsFadeAnim.restart()
-                    NumberAnimation { id: lyricsFadeAnim; target: lyricsPaneItem; property: "opacity"; from: 0.0; to: 1.0; duration: 160; easing.type: Easing.OutCubic }
-                    Behavior on Layout.preferredWidth { NumberAnimation { duration: win.uiAnimMs; easing.type: Easing.OutCubic } }
-                    onCloseRequested: win.lyricsOpen = false
-                }
-
                 // Queue side pane
                 Rectangle {
                     id: queuePane
@@ -4355,8 +4227,8 @@ ApplicationWindow {
                             Layout.preferredHeight: 30
                             iconName: "lyrics"
                             iconSize: 15
-                            active: win.lyricsOpen || backend.lyricsModel.hasLyrics
-                            tooltipText: qsTr("Lyrics")
+                            active: win.lyricsOpen
+                            tooltipText: qsTr("Lyrics") + " (L)"
                             accentColor: win.appAccent
                             foregroundColor: win.appForeground
                             mutedColor: win.mutedColor
