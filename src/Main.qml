@@ -109,6 +109,7 @@ ApplicationWindow {
     property bool nowPlayingOpen: false
     property bool visualizerOpen: false
     property bool settingsOpen: false
+    property bool statsOpen: false
     property bool visualizerCustomizeOpen: false
     property bool miniPlayer: false
     property bool fullscreenVisualizer: false
@@ -228,7 +229,14 @@ ApplicationWindow {
 
     function toggleSettings() {
         fullscreenVisualizer = false
+        statsOpen = false
         settingsOpen = !settingsOpen
+    }
+
+    function toggleStats() {
+        fullscreenVisualizer = false
+        settingsOpen = false
+        statsOpen = !statsOpen
     }
 
     function toggleQueue() {
@@ -322,6 +330,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Right"; onActivated: backend.nextTrack() }
     Shortcut { sequence: "Ctrl+M"; onActivated: backend.toggleMute() }
     Shortcut { sequence: "Ctrl+,"; onActivated: { if (!win.miniPlayer) win.toggleSettings() } }
+    Shortcut { sequence: "S"; enabled: !win.typing && !win.miniPlayer && !win.settingsOpen; onActivated: win.toggleStats() }
     Shortcut { sequence: "Ctrl+F"; onActivated: { win.fullscreenVisualizer = false; win.visualizerOpen = false; win.lyricsOpen = false; win.settingsOpen = false; searchField.forceActiveFocus(); searchField.selectAll() } }
     Shortcut { sequence: "1"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(0) }
     Shortcut { sequence: "2"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(1) }
@@ -358,6 +367,8 @@ ApplicationWindow {
                 win.toggleMiniPlayer()
             } else if (win.settingsOpen) {
                 win.settingsOpen = false
+            } else if (win.statsOpen) {
+                win.statsOpen = false
             } else if (win.fullscreenVisualizer) {
                 win.fullscreenVisualizer = false
             } else if (win.visualizerOpen) {
@@ -763,8 +774,10 @@ ApplicationWindow {
                                 variant: "subtle"
                                 iconName: "folder-plus"
                                 iconSize: 14
-                                text: backend.scanning ? qsTr("Scanning…") : qsTr("Add music folder")
+                                text: backend.scanning ? qsTr("Scanning…") : qsTr("Add folder")
+                                tooltipText: qsTr("Add music folder")
                                 implicitHeight: 34
+                                horizontalPadding: 10
                                 cornerRadius: 8
                                 fontSize: 12
                                 boldText: true
@@ -775,6 +788,26 @@ ApplicationWindow {
                                 mutedColor: win.mutedColor
                                 reducedMotion: backend.reducedMotion
                                 onClicked: backend.chooseFolder()
+                            }
+
+                            SleekButton {
+                                id: statsFooterBtn
+                                objectName: "statsBtn"
+                                variant: "subtle"
+                                active: win.statsOpen
+                                iconName: "chart"
+                                iconSize: 15
+                                tooltipText: qsTr("Listening stats") + " (S)"
+                                implicitWidth: 34
+                                implicitHeight: 34
+                                horizontalPadding: 0
+                                cornerRadius: 8
+                                accentColor: win.appAccent
+                                accentForeground: win.appAccentForeground
+                                foregroundColor: win.appForeground
+                                mutedColor: win.mutedColor
+                                reducedMotion: backend.reducedMotion
+                                onClicked: win.toggleStats()
                             }
 
                             SleekButton {
@@ -5079,6 +5112,38 @@ ApplicationWindow {
         }
     }
 
+    // Private local Listening Stats sheet (shortcut: S)
+    StatsSheet {
+        parent: win.contentItem
+        anchors.fill: parent
+        z: 42
+        open: win.statsOpen
+        appLight: win.appLight
+        appBackground: win.appBackground
+        panelColor: win.panelColor
+        surfaceColor: win.surfaceColor
+        borderColor: win.borderColor
+        appAccent: win.appAccent
+        appAccentForeground: win.appAccentForeground
+        appForeground: win.appForeground
+        mutedColor: win.mutedColor
+        selectionColor: win.selectionColor
+        rightToLeft: win.rightToLeft
+        onCloseRequested: win.statsOpen = false
+        onPlayTrackRequested: trackId => {
+            win.statsOpen = false
+            backend.playTrack(trackId)
+        }
+        onOpenArtistRequested: artistName => {
+            win.statsOpen = false
+            win.goToArtist(artistName)
+        }
+        onOpenAlbumRequested: (albumTitle, albumArtist) => {
+            win.statsOpen = false
+            win.goToAlbum(albumTitle, albumArtist)
+        }
+    }
+
     // Track info & opt-in Tag Editor dialog (shortcut: I)
     TrackInfoDialog {
         id: trackInfoDialog
@@ -5162,6 +5227,7 @@ ApplicationWindow {
                     { keys: "M", action: qsTr("Toggle compact mini-player") },
                     { keys: "E", action: qsTr("Show or hide the equalizer") },
                     { keys: "I", action: qsTr("Inspect or edit current track tags") },
+                    { keys: "S", action: qsTr("Listening stats") },
                     { keys: "Ctrl+,", action: qsTr("Settings") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Q", action: qsTr("Quit") }

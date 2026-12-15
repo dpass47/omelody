@@ -131,6 +131,8 @@ class Backend : public QObject {
     Q_PROPERTY(QString selectedPlaylistName READ selectedPlaylistName NOTIFY playlistSelectionChanged)
     Q_PROPERTY(QStringList selectedPlaylistCovers READ selectedPlaylistCovers NOTIFY playlistSelectionChanged)
     Q_PROPERTY(QVariantMap inspectedTrack READ inspectedTrack NOTIFY inspectedTrackChanged)
+    Q_PROPERTY(QVariantMap statsData READ statsData NOTIFY statsChanged)
+    Q_PROPERTY(QString statsRange READ statsRange NOTIFY statsChanged)
 
 public:
     explicit Backend(const QString &dataDir = {}, bool useFakeAudio = false, bool enableMpris = true,
@@ -239,6 +241,8 @@ public:
     QString selectedPlaylistName() const { return m_selectedPlaylistName; }
     QStringList selectedPlaylistCovers() const { return m_selectedPlaylistCovers; }
     QVariantMap inspectedTrack() const { return m_inspectedTrack; }
+    QVariantMap statsData() const { return m_statsData; }
+    QString statsRange() const { return m_statsRange; }
 
     QVariantMap mprisMetadata() const;
 
@@ -270,6 +274,7 @@ public:
     Q_INVOKABLE void closeSourceFolder();
     Q_INVOKABLE void revealTrackInFolder(qint64 trackId);
     Q_INVOKABLE void inspectTrack(qint64 trackId);
+    Q_INVOKABLE void loadListeningStats(const QString &range = QStringLiteral("all"));
     Q_INVOKABLE bool saveTrackTags(qint64 trackId, const QString &title, const QString &artist,
                                    const QString &albumArtist, const QString &album, const QString &genre,
                                    int year, int trackNumber, int discNumber);
@@ -375,6 +380,7 @@ signals:
     void detailChanged();
     void playlistSelectionChanged();
     void inspectedTrackChanged();
+    void statsChanged();
 
 private:
     void reloadLibrary();
@@ -471,6 +477,8 @@ private:
     QString m_selectedPlaylistName;
     QStringList m_selectedPlaylistCovers;
     QVariantMap m_inspectedTrack;
+    QVariantMap m_statsData;
+    QString m_statsRange = QStringLiteral("all");
 
     // Pending portal file picker context
     qint64 m_pendingExportPlaylistId = 0;

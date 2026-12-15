@@ -1,8 +1,10 @@
 #include "database.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QMutexLocker>
+#include <QSet>
 #include <sqlite3.h>
 
 namespace {
@@ -1236,6 +1238,164 @@ bool Database::movePlaylistTrack(qint64 playlistId, qint64 trackId, int toIndex,
         }
     }
     return exec("COMMIT;", error);
+}
+
+ListeningStats Database::listeningStats(int days) const {
+    QMutexLocker lock(&m_mutex);
+    ListeningStats stats;
+    if (!m_db)
+        return stats;
+
+    const QDateTime nowDt = QDateTime::currentDateTime();
+    const qint64 nowEpoch = nowDt.toSecsSinceEpoch();
+    const qint64 cutoff = days > 0 ? (nowEpoch - static_cast<qint64>(days) * 86400) : 0;
+
+    // 1. Summary totals
+    {
+        Stmt s(m_db,
+               "SELECT COUNT(*), "
+               "COALESCE(SUM(CASE WHEN t.duration_seconds > 0 THEN t.duration_seconds ELSE 0 END), 0), "
+               "COUNT(DISTINCT h.track_id), "
+               "COUNT(DISTINCT NULLIF(TRIM(COALESCE(NULLIF(t.album_artist, ''), t.artist, '')), '')) "
+               "FROM play_history h "
+               "JOIN tracks t ON t.id = h.track_id "
+               "WHERE h.played_at >= ?1");
+        s.bindInt64(1, cutoff);
+        if (s.valid() && s.step() == SQLITE_ROW) {
+            stats.totalPlays = s.colInt(0);
+            stats.totalSeconds = s.colInt64(1);
+            stats.uniqueTracks = s.colInt(2);
+            stats.uniqueArtists = s.colInt(3);
+        }
+    }
+
+    // 2. Top tracks
+    {
+        Stmt s(m_db,
+               "SELECT t.id, t.title, COALESCE(t.artist, ''), COALESCE(t.album, ''), "
+               "COALESCE(t.artwork_path, ''), COALESCE(t.artwork_accent, ''), "
+               "COUNT(*) AS plays, "
+               "COALESCE(SUM(CASE WHEN t.duration_seconds > 0 THEN t.duration_seconds ELSE 0 END), 0) AS secs "
+               "FROM play_history h "
+               "JOIN tracks t ON t.id = h.track_id "
+               "WHERE h.played_at >= ?1 "
+               "GROUP BY t.id "
+               "ORDER BY plays DESC, MAX(h.played_at) DESC "
+               "LIMIT 8");
+        s.bindInt64(1, cutoff);
+        while (s.valid() && s.step() == SQLITE_ROW) {
+            TopTrackStat row;
+            row.trackId = s.colInt64(0);
+            row.title = s.colText(1);
+            row.artist = s.colText(2);
+            row.album = s.colText(3);
+            row.artworkPath = s.colText(4);
+            row.artworkAccent = s.colText(5);
+            row.plays = s.colInt(6);
+            row.seconds = s.colInt64(7);
+            stats.topTracks.append(std::move(row));
+        }
+    }
+
+    // 3. Top artists
+    {
+        Stmt s(m_db,
+               "SELECT TRIM(COALESCE(NULLIF(t.album_artist, ''), t.artist, '')) AS artist_name, "
+               "COUNT(*) AS plays, "
+               "COALESCE(SUM(CASE WHEN t.duration_seconds > 0 THEN t.duration_seconds ELSE 0 END), 0) AS secs, "
+               "MAX(COALESCE(t.artwork_path, '')), MAX(COALESCE(t.artwork_accent, '')) "
+               "FROM play_history h "
+               "JOIN tracks t ON t.id = h.track_id "
+               "WHERE h.played_at >= ?1 "
+               "AND TRIM(COALESCE(NULLIF(t.album_artist, ''), t.artist, '')) <> '' "
+               "GROUP BY artist_name COLLATE NOCASE "
+               "ORDER BY plays DESC, secs DESC "
+               "LIMIT 6");
+        s.bindInt64(1, cutoff);
+        while (s.valid() && s.step() == SQLITE_ROW) {
+            TopArtistStat row;
+            row.name = s.colText(0);
+            row.plays = s.colInt(1);
+            row.seconds = s.colInt64(2);
+            row.artworkPath = s.colText(3);
+            row.artworkAccent = s.colText(4);
+            stats.topArtists.append(std::move(row));
+        }
+    }
+
+    // 4. Top albums
+    {
+        Stmt s(m_db,
+               "SELECT TRIM(t.album) AS album_name, "
+               "TRIM(COALESCE(NULLIF(t.album_artist, ''), t.artist, '')) AS artist_name, "
+               "COUNT(*) AS plays, "
+               "COALESCE(SUM(CASE WHEN t.duration_seconds > 0 THEN t.duration_seconds ELSE 0 END), 0) AS secs, "
+               "MAX(COALESCE(t.artwork_path, '')), MAX(COALESCE(t.artwork_accent, '')) "
+               "FROM play_history h "
+               "JOIN tracks t ON t.id = h.track_id "
+               "WHERE h.played_at >= ?1 "
+               "AND TRIM(COALESCE(t.album, '')) <> '' "
+               "GROUP BY album_name COLLATE NOCASE, artist_name COLLATE NOCASE "
+               "ORDER BY plays DESC, secs DESC "
+               "LIMIT 6");
+        s.bindInt64(1, cutoff);
+        while (s.valid() && s.step() == SQLITE_ROW) {
+            TopAlbumStat row;
+            row.title = s.colText(0);
+            row.artist = s.colText(1);
+            row.plays = s.colInt(2);
+            row.seconds = s.colInt64(3);
+            row.artworkPath = s.colText(4);
+            row.artworkAccent = s.colText(5);
+            stats.topAlbums.append(std::move(row));
+        }
+    }
+
+    // 5. Daily activity bars (7 days for week, 14 days for month/all) + listening streak
+    const int barDays = (days == 7) ? 7 : 14;
+    const QDate today = nowDt.date();
+    const QDate firstBarDate = today.addDays(-(barDays - 1));
+    QHash<QDate, QPair<int, qint64>> byDay;
+    QSet<QDate> allActiveDays;
+    {
+        const qint64 barCutoff = QDateTime(firstBarDate, QTime(0, 0)).toSecsSinceEpoch();
+        Stmt s(m_db,
+               "SELECT h.played_at, CASE WHEN t.duration_seconds > 0 THEN t.duration_seconds ELSE 0 END "
+               "FROM play_history h "
+               "JOIN tracks t ON t.id = h.track_id "
+               "ORDER BY h.played_at DESC "
+               "LIMIT 2000");
+        while (s.valid() && s.step() == SQLITE_ROW) {
+            const qint64 ts = s.colInt64(0);
+            const qint64 dur = s.colInt64(1);
+            const QDate d = QDateTime::fromSecsSinceEpoch(ts).date();
+            allActiveDays.insert(d);
+            if (ts >= barCutoff) {
+                auto &entry = byDay[d];
+                entry.first += 1;
+                entry.second += dur;
+            }
+        }
+    }
+
+    stats.dailyActivity.reserve(barDays);
+    for (int i = 0; i < barDays; ++i) {
+        const QDate d = firstBarDate.addDays(i);
+        DailyActivityStat bar;
+        bar.label = (barDays == 7) ? d.toString(QStringLiteral("ddd")) : d.toString(QStringLiteral("M/d"));
+        const auto entry = byDay.value(d);
+        bar.plays = entry.first;
+        bar.seconds = entry.second;
+        stats.dailyActivity.append(std::move(bar));
+    }
+
+    QDate cursor = allActiveDays.contains(today) ? today : today.addDays(-1);
+    while (allActiveDays.contains(cursor)) {
+        ++stats.streakDays;
+        cursor = cursor.addDays(-1);
+    }
+
+    return stats;
 }
 
 bool Database::recordPlay(qint64 trackId, QString *error) {

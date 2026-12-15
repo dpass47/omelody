@@ -88,6 +88,8 @@ Item {
             return "M12 2a10 10 0 0 0 0 20a2 2 0 0 0 2-2a2 2 0 0 1 2-2h1.5a4.5 4.5 0 0 0 0-9A10 10 0 0 0 12 2z M7.5 10.5h.01 M10.5 7.5h.01 M15 8h.01"
         case "nowplaying":
             return "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M14 4v16"
+        case "chart":
+            return "M4 20h16 M7 20v-7 M12 20V6 M17 20v-11"
         default:
             return "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0 -20"
         }

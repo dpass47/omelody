@@ -1211,6 +1211,16 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!eqPopup->property("visible").toBool());
 
+        // Listening stats sheet opens on S, aggregates local play history, and closes on Escape.
+        auto *statsSheet = item(window->contentItem(), "statsSheet");
+        QVERIFY(statsSheet);
+        QVERIFY(!statsSheet->isVisible());
+        QTest::keyClick(window, Qt::Key_S);
+        QTRY_VERIFY(statsSheet->isVisible());
+        QVERIFY(backend.statsData().value("totalPlays").toInt() >= 1);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!statsSheet->isVisible());
+
         // Shortcuts help popup opens on ? and closes on Escape.
         auto *help = window->findChild<QObject *>("help");
         QVERIFY(help);

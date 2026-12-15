@@ -64,6 +64,52 @@ struct QueueItem {
     Track track;
 };
 
+struct TopTrackStat {
+    qint64 trackId = 0;
+    QString title;
+    QString artist;
+    QString album;
+    QString artworkPath;
+    QString artworkAccent;
+    int plays = 0;
+    qint64 seconds = 0;
+};
+
+struct TopArtistStat {
+    QString name;
+    QString artworkPath;
+    QString artworkAccent;
+    int plays = 0;
+    qint64 seconds = 0;
+};
+
+struct TopAlbumStat {
+    QString title;
+    QString artist;
+    QString artworkPath;
+    QString artworkAccent;
+    int plays = 0;
+    qint64 seconds = 0;
+};
+
+struct DailyActivityStat {
+    QString label;
+    int plays = 0;
+    qint64 seconds = 0;
+};
+
+struct ListeningStats {
+    int totalPlays = 0;
+    qint64 totalSeconds = 0;
+    int uniqueTracks = 0;
+    int uniqueArtists = 0;
+    int streakDays = 0;
+    QVector<TopTrackStat> topTracks;
+    QVector<TopArtistStat> topArtists;
+    QVector<TopAlbumStat> topAlbums;
+    QVector<DailyActivityStat> dailyActivity;
+};
+
 struct PlaybackSettings {
     qint64 currentQueueItemId = 0;
     double positionSeconds = 0.0;

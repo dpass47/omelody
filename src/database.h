@@ -70,6 +70,7 @@ public:
     QVector<Track> mostPlayedTracks(int limit = 100) const;
     QVector<Track> recentlyAddedTracks(int limit = 100) const;
     QVector<Track> duplicateTracks() const;
+    ListeningStats listeningStats(int days = 0) const;
 
     // Queue & playback settings (stable queue_items IDs)
     StoredQueue loadQueue() const;

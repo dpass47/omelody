@@ -893,6 +893,94 @@ void Backend::inspectTrack(qint64 trackId) {
     emit inspectedTrackChanged();
 }
 
+void Backend::loadListeningStats(const QString &range) {
+    const QString clean =
+        (range == QStringLiteral("week") || range == QStringLiteral("month")) ? range : QStringLiteral("all");
+    m_statsRange = clean;
+    const int days = (clean == QStringLiteral("week")) ? 7 : ((clean == QStringLiteral("month")) ? 30 : 0);
+    const ListeningStats st = m_database.listeningStats(days);
+
+    auto artUrl = [](const QString &path) {
+        return path.isEmpty() ? QString() : QUrl::fromLocalFile(path).toString();
+    };
+
+    QVariantList topTracks;
+    int maxTrackPlays = 1;
+    for (const TopTrackStat &t : st.topTracks)
+        maxTrackPlays = qMax(maxTrackPlays, t.plays);
+    for (const TopTrackStat &t : st.topTracks) {
+        QVariantMap row;
+        row.insert(QStringLiteral("id"), t.trackId);
+        row.insert(QStringLiteral("title"), t.title);
+        row.insert(QStringLiteral("artist"), t.artist);
+        row.insert(QStringLiteral("album"), t.album);
+        row.insert(QStringLiteral("artworkUrl"), artUrl(t.artworkPath));
+        row.insert(QStringLiteral("artworkAccent"), t.artworkAccent);
+        row.insert(QStringLiteral("plays"), t.plays);
+        row.insert(QStringLiteral("minutes"), static_cast<int>(t.seconds / 60));
+        row.insert(QStringLiteral("ratio"), static_cast<double>(t.plays) / static_cast<double>(maxTrackPlays));
+        topTracks << row;
+    }
+
+    QVariantList topArtists;
+    int maxArtistPlays = 1;
+    for (const TopArtistStat &a : st.topArtists)
+        maxArtistPlays = qMax(maxArtistPlays, a.plays);
+    for (const TopArtistStat &a : st.topArtists) {
+        QVariantMap row;
+        row.insert(QStringLiteral("name"), a.name);
+        row.insert(QStringLiteral("artworkUrl"), artUrl(a.artworkPath));
+        row.insert(QStringLiteral("artworkAccent"), a.artworkAccent);
+        row.insert(QStringLiteral("plays"), a.plays);
+        row.insert(QStringLiteral("minutes"), static_cast<int>(a.seconds / 60));
+        row.insert(QStringLiteral("ratio"), static_cast<double>(a.plays) / static_cast<double>(maxArtistPlays));
+        topArtists << row;
+    }
+
+    QVariantList topAlbums;
+    int maxAlbumPlays = 1;
+    for (const TopAlbumStat &a : st.topAlbums)
+        maxAlbumPlays = qMax(maxAlbumPlays, a.plays);
+    for (const TopAlbumStat &a : st.topAlbums) {
+        QVariantMap row;
+        row.insert(QStringLiteral("title"), a.title);
+        row.insert(QStringLiteral("artist"), a.artist);
+        row.insert(QStringLiteral("artworkUrl"), artUrl(a.artworkPath));
+        row.insert(QStringLiteral("artworkAccent"), a.artworkAccent);
+        row.insert(QStringLiteral("plays"), a.plays);
+        row.insert(QStringLiteral("minutes"), static_cast<int>(a.seconds / 60));
+        row.insert(QStringLiteral("ratio"), static_cast<double>(a.plays) / static_cast<double>(maxAlbumPlays));
+        topAlbums << row;
+    }
+
+    QVariantList daily;
+    int maxDailyPlays = 1;
+    for (const DailyActivityStat &d : st.dailyActivity)
+        maxDailyPlays = qMax(maxDailyPlays, d.plays);
+    for (const DailyActivityStat &d : st.dailyActivity) {
+        QVariantMap row;
+        row.insert(QStringLiteral("label"), d.label);
+        row.insert(QStringLiteral("plays"), d.plays);
+        row.insert(QStringLiteral("minutes"), static_cast<int>(d.seconds / 60));
+        row.insert(QStringLiteral("ratio"), static_cast<double>(d.plays) / static_cast<double>(maxDailyPlays));
+        daily << row;
+    }
+
+    QVariantMap out;
+    out.insert(QStringLiteral("totalPlays"), st.totalPlays);
+    out.insert(QStringLiteral("totalSeconds"), st.totalSeconds);
+    out.insert(QStringLiteral("totalMinutes"), static_cast<int>(st.totalSeconds / 60));
+    out.insert(QStringLiteral("uniqueTracks"), st.uniqueTracks);
+    out.insert(QStringLiteral("uniqueArtists"), st.uniqueArtists);
+    out.insert(QStringLiteral("streakDays"), st.streakDays);
+    out.insert(QStringLiteral("topTracks"), topTracks);
+    out.insert(QStringLiteral("topArtists"), topArtists);
+    out.insert(QStringLiteral("topAlbums"), topAlbums);
+    out.insert(QStringLiteral("dailyActivity"), daily);
+    m_statsData = std::move(out);
+    emit statsChanged();
+}
+
 bool Backend::saveTrackTags(qint64 trackId, const QString &title, const QString &artist,
                             const QString &albumArtist, const QString &album, const QString &genre,
                             int year, int trackNumber, int discNumber) {
