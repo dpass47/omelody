@@ -48,6 +48,7 @@ public:
     bool updateTrackMetadata(qint64 trackId, const Track &updated, QString *error = nullptr);
     bool applyMatchedTrackMetadata(qint64 trackId, const Track &matched, QString *error = nullptr);
     QSet<QString> referencedArtworkPaths() const;
+    bool updateArtworkAccents(const QHash<QString, QString> &accentByPath, QString *error = nullptr);
 
     // Favorites
     QSet<qint64> favoriteTrackIds() const;

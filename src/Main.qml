@@ -345,6 +345,8 @@ ApplicationWindow {
     Shortcut { sequence: "5"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(4) }
     Shortcut { sequence: "V"; enabled: !win.typing && !win.miniPlayer && !win.settingsOpen; onActivated: win.toggleVisualizer() }
     Shortcut { sequence: "C"; enabled: !win.typing && !win.miniPlayer && win.visualizerOpen && !win.fullscreenVisualizer; onActivated: win.visualizerCustomizeOpen = !win.visualizerCustomizeOpen }
+    Shortcut { sequence: "["; enabled: !win.typing && !win.miniPlayer && (win.visualizerOpen || win.fullscreenVisualizer); onActivated: backend.setVisualizerMode((backend.visualizerMode + 10) % 11) }
+    Shortcut { sequence: "]"; enabled: !win.typing && !win.miniPlayer && (win.visualizerOpen || win.fullscreenVisualizer); onActivated: backend.setVisualizerMode((backend.visualizerMode + 1) % 11) }
     Shortcut { sequence: "U"; enabled: !win.typing && !win.miniPlayer; onActivated: win.toggleQueue() }
     Shortcut { sequence: "L"; enabled: !win.typing && !win.miniPlayer; onActivated: win.toggleLyrics() }
     Shortcut { sequence: "N"; enabled: !win.typing && !win.miniPlayer; onActivated: win.toggleNowPlaying() }
@@ -2410,64 +2412,424 @@ ApplicationWindow {
                             anchors.margins: win.fullscreenVisualizer ? 0 : (win.compactLayout ? 14 : 20)
                             spacing: win.fullscreenVisualizer ? 0 : 12
 
+                            readonly property var vizModes: [
+                                { id: 0, label: qsTr("Hybrid"), group: "studio" },
+                                { id: 1, label: qsTr("Spectrum"), group: "studio" },
+                                { id: 2, label: qsTr("Scope"), group: "studio" },
+                                { id: 3, label: qsTr("Bloom"), group: "studio" },
+                                { id: 4, label: qsTr("Nebula"), group: "studio" },
+                                { id: 5, label: qsTr("Tunnel"), group: "studio" },
+                                { id: 6, label: qsTr("Bricks"), group: "retro" },
+                                { id: 7, label: qsTr("Nova"), group: "retro" },
+                                { id: 8, label: qsTr("TubeAmp"), group: "retro" },
+                                { id: 9, label: qsTr("Nightrider"), group: "retro" },
+                                { id: 10, label: qsTr("LED Burst"), group: "retro" }
+                            ]
+                            readonly property var vizPalettes: [
+                                { id: "auto", label: qsTr("Album"), c0: win.ambientTint, c1: Qt.lighter(win.ambientTint, 1.35) },
+                                { id: "classic", label: qsTr("Classic"), c0: "#f59e0b", c1: "#ef4444" },
+                                { id: "theme", label: qsTr("Theme"), c0: win.appAccent, c1: Qt.lighter(win.appAccent, 1.3) },
+                                { id: "neon", label: qsTr("Neon"), c0: "#00f5d4", c1: "#f15bb5" },
+                                { id: "sunset", label: qsTr("Sunset"), c0: "#ff595e", c1: "#ffca3a" },
+                                { id: "aurora", label: qsTr("Aurora"), c0: "#34d399", c1: "#818cf8" },
+                                { id: "fire", label: qsTr("Inferno"), c0: "#dc2626", c1: "#fde047" },
+                                { id: "ocean", label: qsTr("Ocean"), c0: "#2563eb", c1: "#a5f3fc" },
+                                { id: "rainbow", label: qsTr("Prism"), c0: "#ec4899", c1: "#38bdf8" },
+                                { id: "custom", label: qsTr("Custom"), c0: backend.visualizerCustomColor, c1: backend.visualizerCustomColor }
+                            ]
+                            readonly property var activeModeObj: {
+                                for (let i = 0; i < vizModes.length; ++i) {
+                                    if (vizModes[i].id === backend.visualizerMode)
+                                        return vizModes[i]
+                                }
+                                return vizModes[0]
+                            }
+                            readonly property var activePaletteObj: {
+                                for (let i = 0; i < vizPalettes.length; ++i) {
+                                    if (vizPalettes[i].id === backend.visualizerPalette)
+                                        return vizPalettes[i]
+                                }
+                                return vizPalettes[0]
+                            }
+                            function cyclePalette(delta) {
+                                let idx = 0
+                                for (let i = 0; i < vizPalettes.length; ++i) {
+                                    if (vizPalettes[i].id === backend.visualizerPalette) {
+                                        idx = i
+                                        break
+                                    }
+                                }
+                                const next = (idx + delta + vizPalettes.length) % vizPalettes.length
+                                backend.setVisualizerPalette(vizPalettes[next].id)
+                            }
+                            id: vizHeaderScope
+
+                                    // Clean, uncluttered Visualizer studio bar: Mode selector (cycle + dropdown),
+                                    // Color selector (cycle + dropdown), Studio drawer toggle, Fullscreen, Close.
                                     RowLayout {
                                         visible: !win.fullscreenVisualizer
                                         Layout.fillWidth: true
-                                        spacing: 10
+                                        spacing: 8
 
-                                        Flow {
-                                            Layout.fillWidth: true
-                                            Layout.alignment: Qt.AlignTop
-                                            spacing: 4
+                                        // Mode cycle + dropdown pill
+                                        Rectangle {
+                                            id: modePickerAnchor
+                                            implicitHeight: 34
+                                            implicitWidth: modePickerRow.implicitWidth + 8
+                                            radius: 17
+                                            color: win.panelColor
+                                            border.color: vizModePopup.opened ? Qt.alpha(win.appAccent, 0.55) : win.borderColor
+                                            border.width: 1
 
-                                            Repeater {
-                                                model: [
-                                                    { id: 0, label: qsTr("Hybrid") },
-                                                    { id: 1, label: qsTr("Spectrum") },
-                                                    { id: 2, label: qsTr("Scope") },
-                                                    { id: 3, label: qsTr("Bloom") },
-                                                    { id: 4, label: qsTr("Nebula") },
-                                                    { id: 5, label: qsTr("Tunnel") },
-                                                    { id: 6, label: qsTr("Bricks") },
-                                                    { id: 7, label: qsTr("Nova") },
-                                                    { id: 8, label: qsTr("TubeAmp") },
-                                                    { id: 9, label: qsTr("Nightrider") },
-                                                    { id: 10, label: qsTr("LED Burst") }
-                                                ]
-                                                delegate: SleekButton {
-                                                    required property var modelData
-                                                    variant: "pill"
-                                                    text: modelData.label
-                                                    active: backend.visualizerMode === modelData.id
-                                                    implicitHeight: 28
-                                                    fontSize: 11
-                                                    horizontalPadding: 8
+                                            RowLayout {
+                                                id: modePickerRow
+                                                anchors.centerIn: parent
+                                                spacing: 2
+
+                                                SleekIconButton {
+                                                    width: 26
+                                                    height: 26
+                                                    iconName: "chevron-left"
+                                                    iconSize: 13
+                                                    tooltipText: qsTr("Previous visualizer") + " ([)"
                                                     accentColor: win.appAccent
-                                                    accentForeground: win.appAccentForeground
                                                     foregroundColor: win.appForeground
                                                     mutedColor: win.mutedColor
                                                     reducedMotion: backend.reducedMotion
-                                                    onClicked: backend.setVisualizerMode(modelData.id)
+                                                    onClicked: backend.setVisualizerMode((backend.visualizerMode + 10) % 11)
+                                                }
+
+                                                Rectangle {
+                                                    implicitHeight: 26
+                                                    implicitWidth: modeBtnRow.implicitWidth + 16
+                                                    radius: 13
+                                                    color: modeBtnArea.containsMouse || vizModePopup.opened
+                                                           ? Qt.alpha(win.appAccent, 0.14)
+                                                           : "transparent"
+
+                                                    RowLayout {
+                                                        id: modeBtnRow
+                                                        anchors.centerIn: parent
+                                                        spacing: 6
+
+                                                        Icon {
+                                                            name: "waveform"
+                                                            size: 13
+                                                            color: win.appAccent
+                                                        }
+                                                        Label {
+                                                            text: vizHeaderScope.activeModeObj.label
+                                                            font.pixelSize: 12
+                                                            font.bold: true
+                                                            color: win.appForeground
+                                                        }
+                                                        Label {
+                                                            visible: !win.compactLayout
+                                                            text: (backend.visualizerMode + 1) + "/11"
+                                                            font.pixelSize: 10
+                                                            color: win.mutedColor
+                                                        }
+                                                        Icon {
+                                                            name: "chevron-down"
+                                                            size: 11
+                                                            color: win.mutedColor
+                                                        }
+                                                    }
+
+                                                    MouseArea {
+                                                        id: modeBtnArea
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: vizModePopup.opened ? vizModePopup.close() : vizModePopup.open()
+                                                    }
+                                                }
+
+                                                SleekIconButton {
+                                                    width: 26
+                                                    height: 26
+                                                    iconName: "chevron-right"
+                                                    iconSize: 13
+                                                    tooltipText: qsTr("Next visualizer") + " (])"
+                                                    accentColor: win.appAccent
+                                                    foregroundColor: win.appForeground
+                                                    mutedColor: win.mutedColor
+                                                    reducedMotion: backend.reducedMotion
+                                                    onClicked: backend.setVisualizerMode((backend.visualizerMode + 1) % 11)
+                                                }
+                                            }
+
+                                            Popup {
+                                                id: vizModePopup
+                                                x: 0
+                                                y: parent.height + 6
+                                                width: 340
+                                                padding: 12
+                                                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                                                background: Rectangle {
+                                                    color: win.appBackground
+                                                    border.color: win.borderColor
+                                                    border.width: 1
+                                                    radius: 12
+                                                }
+
+                                                ColumnLayout {
+                                                    anchors.fill: parent
+                                                    spacing: 10
+
+                                                    Label {
+                                                        text: qsTr("VISUALIZER MODES")
+                                                        font.pixelSize: 10
+                                                        font.bold: true
+                                                        font.letterSpacing: 1.0
+                                                        color: win.mutedColor
+                                                    }
+
+                                                    GridLayout {
+                                                        Layout.fillWidth: true
+                                                        columns: 2
+                                                        columnSpacing: 6
+                                                        rowSpacing: 6
+
+                                                        Repeater {
+                                                            model: vizHeaderScope.vizModes
+                                                            delegate: SleekButton {
+                                                                required property var modelData
+                                                                Layout.fillWidth: true
+                                                                variant: "pill"
+                                                                text: modelData.label
+                                                                active: backend.visualizerMode === modelData.id
+                                                                implicitHeight: 30
+                                                                fontSize: 12
+                                                                boldText: active
+                                                                accentColor: win.appAccent
+                                                                accentForeground: win.appAccentForeground
+                                                                foregroundColor: win.appForeground
+                                                                mutedColor: win.mutedColor
+                                                                reducedMotion: backend.reducedMotion
+                                                                onClicked: {
+                                                                    backend.setVisualizerMode(modelData.id)
+                                                                    vizModePopup.close()
+                                                                }
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
 
+                                        // Color palette cycle + dropdown pill
+                                        Rectangle {
+                                            id: palettePickerAnchor
+                                            implicitHeight: 34
+                                            implicitWidth: palettePickerRow.implicitWidth + 8
+                                            radius: 17
+                                            color: win.panelColor
+                                            border.color: vizPalettePopup.opened ? Qt.alpha(win.appAccent, 0.55) : win.borderColor
+                                            border.width: 1
+
+                                            RowLayout {
+                                                id: palettePickerRow
+                                                anchors.centerIn: parent
+                                                spacing: 2
+
+                                                SleekIconButton {
+                                                    width: 24
+                                                    height: 24
+                                                    iconName: "chevron-left"
+                                                    iconSize: 12
+                                                    tooltipText: qsTr("Previous palette")
+                                                    accentColor: win.appAccent
+                                                    foregroundColor: win.appForeground
+                                                    mutedColor: win.mutedColor
+                                                    reducedMotion: backend.reducedMotion
+                                                    onClicked: vizHeaderScope.cyclePalette(-1)
+                                                }
+
+                                                Rectangle {
+                                                    implicitHeight: 26
+                                                    implicitWidth: palBtnRow.implicitWidth + 14
+                                                    radius: 13
+                                                    color: palBtnArea.containsMouse || vizPalettePopup.opened
+                                                           ? Qt.alpha(win.appAccent, 0.14)
+                                                           : "transparent"
+
+                                                    RowLayout {
+                                                        id: palBtnRow
+                                                        anchors.centerIn: parent
+                                                        spacing: 6
+
+                                                        Rectangle {
+                                                            width: 11
+                                                            height: 11
+                                                            radius: 5.5
+                                                            border.width: 1
+                                                            border.color: Qt.alpha(win.appForeground, 0.28)
+                                                            gradient: Gradient {
+                                                                orientation: Gradient.Horizontal
+                                                                GradientStop { position: 0.0; color: vizHeaderScope.activePaletteObj.c0 }
+                                                                GradientStop { position: 1.0; color: vizHeaderScope.activePaletteObj.c1 }
+                                                            }
+                                                        }
+                                                        Label {
+                                                            text: vizHeaderScope.activePaletteObj.label
+                                                            font.pixelSize: 12
+                                                            font.bold: true
+                                                            color: win.appForeground
+                                                        }
+                                                        Icon {
+                                                            name: "chevron-down"
+                                                            size: 11
+                                                            color: win.mutedColor
+                                                        }
+                                                    }
+
+                                                    MouseArea {
+                                                        id: palBtnArea
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: vizPalettePopup.opened ? vizPalettePopup.close() : vizPalettePopup.open()
+                                                    }
+                                                }
+
+                                                SleekIconButton {
+                                                    width: 24
+                                                    height: 24
+                                                    iconName: "chevron-right"
+                                                    iconSize: 12
+                                                    tooltipText: qsTr("Next palette")
+                                                    accentColor: win.appAccent
+                                                    foregroundColor: win.appForeground
+                                                    mutedColor: win.mutedColor
+                                                    reducedMotion: backend.reducedMotion
+                                                    onClicked: vizHeaderScope.cyclePalette(1)
+                                                }
+                                            }
+
+                                            Popup {
+                                                id: vizPalettePopup
+                                                x: 0
+                                                y: parent.height + 6
+                                                width: 310
+                                                padding: 12
+                                                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                                                background: Rectangle {
+                                                    color: win.appBackground
+                                                    border.color: win.borderColor
+                                                    border.width: 1
+                                                    radius: 12
+                                                }
+
+                                                ColumnLayout {
+                                                    anchors.fill: parent
+                                                    spacing: 10
+
+                                                    Label {
+                                                        text: qsTr("COLOR PALETTE")
+                                                        font.pixelSize: 10
+                                                        font.bold: true
+                                                        font.letterSpacing: 1.0
+                                                        color: win.mutedColor
+                                                    }
+
+                                                    GridLayout {
+                                                        Layout.fillWidth: true
+                                                        columns: 2
+                                                        columnSpacing: 6
+                                                        rowSpacing: 6
+
+                                                        Repeater {
+                                                            model: vizHeaderScope.vizPalettes
+                                                            delegate: SleekButton {
+                                                                required property var modelData
+                                                                Layout.fillWidth: true
+                                                                variant: "pill"
+                                                                text: modelData.label
+                                                                active: backend.visualizerPalette === modelData.id
+                                                                showSwatch: true
+                                                                swatchStart: modelData.c0
+                                                                swatchEnd: modelData.c1
+                                                                implicitHeight: 30
+                                                                fontSize: 12
+                                                                boldText: active
+                                                                accentColor: win.appAccent
+                                                                accentForeground: win.appAccentForeground
+                                                                foregroundColor: win.appForeground
+                                                                mutedColor: win.mutedColor
+                                                                reducedMotion: backend.reducedMotion
+                                                                onClicked: {
+                                                                    backend.setVisualizerPalette(modelData.id)
+                                                                    if (modelData.id !== "custom")
+                                                                        vizPalettePopup.close()
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    RowLayout {
+                                                        visible: backend.visualizerPalette === "custom"
+                                                        Layout.fillWidth: true
+                                                        spacing: 6
+
+                                                        TextField {
+                                                            id: vizCustomHexField
+                                                            Layout.fillWidth: true
+                                                            implicitHeight: 30
+                                                            onActiveFocusChanged: win.vizHexFocused = activeFocus
+                                                            placeholderText: "#00f5d4"
+                                                            text: backend.visualizerCustomColor
+                                                            font.pixelSize: 12
+                                                            topPadding: 4
+                                                            bottomPadding: 4
+                                                            Material.roundedScale: Material.SmallScale
+                                                            onAccepted: {
+                                                                backend.setVisualizerCustomColor(text)
+                                                                vizPalettePopup.close()
+                                                            }
+                                                        }
+
+                                                        SleekButton {
+                                                            variant: "primary"
+                                                            text: qsTr("Apply")
+                                                            implicitHeight: 30
+                                                            cornerRadius: 8
+                                                            fontSize: 12
+                                                            horizontalPadding: 12
+                                                            accentColor: win.appAccent
+                                                            accentForeground: win.appAccentForeground
+                                                            foregroundColor: win.appForeground
+                                                            mutedColor: win.mutedColor
+                                                            reducedMotion: backend.reducedMotion
+                                                            onClicked: {
+                                                                backend.setVisualizerCustomColor(vizCustomHexField.text)
+                                                                vizPalettePopup.close()
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Item { Layout.fillWidth: true }
+
+                                        // Right action group: Studio options, Fullscreen, Close
                                         Row {
-                                            Layout.alignment: Qt.AlignTop | Qt.AlignRight
+                                            Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
                                             spacing: 6
 
                                             SleekButton {
                                                 id: vizCustomizeBtn
                                                 variant: "subtle"
                                                 active: win.visualizerCustomizeOpen
-                                                iconName: "palette"
+                                                iconName: "eq"
                                                 iconSize: 13
-                                                text: win.compactLayout ? "" : qsTr("Customize")
-                                                tooltipText: qsTr("Customize")
-                                                implicitHeight: 28
-                                                cornerRadius: 14
-                                                fontSize: 11
-                                                horizontalPadding: win.compactLayout ? 8 : 11
+                                                text: win.compactLayout ? "" : qsTr("Options")
+                                                tooltipText: qsTr("Customize") + " (C)"
+                                                implicitHeight: 34
+                                                cornerRadius: 17
+                                                fontSize: 12
+                                                horizontalPadding: win.compactLayout ? 10 : 13
                                                 accentColor: win.appAccent
                                                 accentForeground: win.appAccentForeground
                                                 foregroundColor: win.appForeground
@@ -2476,18 +2838,13 @@ ApplicationWindow {
                                                 onClicked: win.visualizerCustomizeOpen = !win.visualizerCustomizeOpen
                                             }
 
-                                            SleekButton {
-                                                variant: "subtle"
+                                            SleekIconButton {
+                                                width: 34
+                                                height: 34
                                                 iconName: "expand"
-                                                iconSize: 13
-                                                text: win.compactLayout ? "" : qsTr("Fullscreen")
-                                                tooltipText: qsTr("Fullscreen")
-                                                implicitHeight: 28
-                                                cornerRadius: 14
-                                                fontSize: 11
-                                                horizontalPadding: win.compactLayout ? 8 : 11
+                                                iconSize: 14
+                                                tooltipText: qsTr("Fullscreen") + " (F)"
                                                 accentColor: win.appAccent
-                                                accentForeground: win.appAccentForeground
                                                 foregroundColor: win.appForeground
                                                 mutedColor: win.mutedColor
                                                 reducedMotion: backend.reducedMotion
@@ -2495,10 +2852,10 @@ ApplicationWindow {
                                             }
 
                                             SleekIconButton {
-                                                width: 28
-                                                height: 28
+                                                width: 34
+                                                height: 34
                                                 iconName: "close"
-                                                iconSize: 14
+                                                iconSize: 15
                                                 tooltipText: qsTr("Close") + " (Esc)"
                                                 accentColor: win.appAccent
                                                 foregroundColor: win.appForeground
@@ -2509,36 +2866,36 @@ ApplicationWindow {
                                         }
                                     }
 
-                                    // Smoothly animated collapsible Visualizer Studio customization bar
+                                    // Smoothly animated collapsible Visualizer Options bar (Style, Reactivity, Peaks, Spin, Stage glow)
                                     Rectangle {
                                         id: vizStudioPanel
                                         objectName: "vizStudioPanel"
                                         readonly property bool expanded: win.visualizerCustomizeOpen && !win.fullscreenVisualizer
                                         visible: opacity > 0.01 && !win.fullscreenVisualizer
                                         Layout.fillWidth: true
-                                        Layout.preferredHeight: expanded ? vizStudioCol.implicitHeight + 22 : 0
+                                        Layout.preferredHeight: expanded ? vizStudioCol.implicitHeight + 20 : 0
                                         Layout.topMargin: expanded ? 0 : -12
                                         opacity: expanded ? 1.0 : 0.0
                                         clip: true
-                                        radius: 10
+                                        radius: 12
                                         color: win.panelColor
                                         border.color: win.borderColor
 
                                         Behavior on Layout.preferredHeight {
                                             NumberAnimation {
-                                                duration: backend.reducedMotion ? 0 : 210
+                                                duration: backend.reducedMotion ? 0 : 200
                                                 easing.type: Easing.OutCubic
                                             }
                                         }
                                         Behavior on Layout.topMargin {
                                             NumberAnimation {
-                                                duration: backend.reducedMotion ? 0 : 210
+                                                duration: backend.reducedMotion ? 0 : 200
                                                 easing.type: Easing.OutCubic
                                             }
                                         }
                                         Behavior on opacity {
                                             NumberAnimation {
-                                                duration: backend.reducedMotion ? 0 : 160
+                                                duration: backend.reducedMotion ? 0 : 150
                                                 easing.type: Easing.OutCubic
                                             }
                                         }
@@ -2548,100 +2905,16 @@ ApplicationWindow {
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.top: parent.top
-                                            anchors.margins: 11
+                                            anchors.margins: 10
                                             spacing: 8
 
-                                            // Row 1: Color palettes + custom hex
+                                            // Style + Reactivity + Feature toggle pills (wraps cleanly at any width)
                                             RowLayout {
                                                 Layout.fillWidth: true
                                                 spacing: 10
 
                                                 Label {
-                                                    Layout.preferredWidth: 56
-                                                    Layout.alignment: Qt.AlignTop
-                                                    Layout.topMargin: 5
-                                                    text: qsTr("Colors")
-                                                    font.pixelSize: 11
-                                                    font.bold: true
-                                                    color: win.mutedColor
-                                                }
-
-                                                Flow {
-                                                    Layout.fillWidth: true
-                                                    spacing: 5
-
-                                                    Repeater {
-                                                        model: [
-                                                            { id: "auto", label: qsTr("Album"), c0: win.ambientTint, c1: win.appAccent },
-                                                            { id: "theme", label: qsTr("Theme"), c0: win.appAccent, c1: Qt.lighter(win.appAccent, 1.3) },
-                                                            { id: "neon", label: qsTr("Neon"), c0: "#00f5d4", c1: "#f15bb5" },
-                                                            { id: "sunset", label: qsTr("Sunset"), c0: "#ff595e", c1: "#ffca3a" },
-                                                            { id: "aurora", label: qsTr("Aurora"), c0: "#34d399", c1: "#818cf8" },
-                                                            { id: "fire", label: qsTr("Inferno"), c0: "#dc2626", c1: "#fde047" },
-                                                            { id: "ocean", label: qsTr("Ocean"), c0: "#2563eb", c1: "#a5f3fc" },
-                                                            { id: "rainbow", label: qsTr("Prism"), c0: "#ec4899", c1: "#38bdf8" },
-                                                            { id: "custom", label: qsTr("Custom"), c0: backend.visualizerCustomColor, c1: backend.visualizerCustomColor }
-                                                        ]
-                                                        delegate: SleekButton {
-                                                            required property var modelData
-                                                            variant: "pill"
-                                                            text: modelData.label
-                                                            active: backend.visualizerPalette === modelData.id
-                                                            showSwatch: true
-                                                            swatchStart: modelData.c0
-                                                            swatchEnd: modelData.c1
-                                                            implicitHeight: 26
-                                                            fontSize: 11
-                                                            horizontalPadding: 9
-                                                            accentColor: win.appAccent
-                                                            accentForeground: win.appAccentForeground
-                                                            foregroundColor: win.appForeground
-                                                            mutedColor: win.mutedColor
-                                                            reducedMotion: backend.reducedMotion
-                                                            onClicked: backend.setVisualizerPalette(modelData.id)
-                                                        }
-                                                    }
-
-                                                    TextField {
-                                                        id: vizCustomHexField
-                                                        visible: backend.visualizerPalette === "custom"
-                                                        width: 92
-                                                        implicitHeight: 26
-                                                        onActiveFocusChanged: win.vizHexFocused = activeFocus
-                                                        placeholderText: "#00f5d4"
-                                                        text: backend.visualizerCustomColor
-                                                        font.pixelSize: 11
-                                                        topPadding: 3
-                                                        bottomPadding: 3
-                                                        Material.roundedScale: Material.SmallScale
-                                                        onAccepted: backend.setVisualizerCustomColor(text)
-                                                    }
-
-                                                    SleekButton {
-                                                        visible: backend.visualizerPalette === "custom"
-                                                        variant: "primary"
-                                                        text: qsTr("Apply")
-                                                        implicitHeight: 26
-                                                        cornerRadius: 13
-                                                        fontSize: 11
-                                                        horizontalPadding: 10
-                                                        accentColor: win.appAccent
-                                                        accentForeground: win.appAccentForeground
-                                                        foregroundColor: win.appForeground
-                                                        mutedColor: win.mutedColor
-                                                        reducedMotion: backend.reducedMotion
-                                                        onClicked: backend.setVisualizerCustomColor(vizCustomHexField.text)
-                                                    }
-                                                }
-                                            }
-
-                                            // Row 2: Style + Sensitivity + Feature toggle pills (wraps cleanly at any width)
-                                            RowLayout {
-                                                Layout.fillWidth: true
-                                                spacing: 10
-
-                                                Label {
-                                                    Layout.preferredWidth: 56
+                                                    Layout.preferredWidth: 44
                                                     Layout.alignment: Qt.AlignTop
                                                     Layout.topMargin: 5
                                                     text: qsTr("Style")

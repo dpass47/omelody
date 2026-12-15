@@ -76,6 +76,32 @@ QColor ledTierColor(qreal d) {
         return QColor("#facc15");
     return QColor("#ef4444");
 }
+QColor makeVibrantAlbumColor(const QColor &raw, bool lightBg) {
+    if (!raw.isValid())
+        return QColor("#f472b6");
+    float h = 0.0f, s = 0.0f, l = 0.0f;
+    raw.getHslF(&h, &s, &l);
+    if (h < 0.0f || s < 0.08f) {
+        // Genuine grayscale/monochrome cover: keep crisp high-contrast silver/slate.
+        return QColor::fromHslF(0.0f, 0.0f, lightBg ? 0.36f : 0.72f);
+    }
+    const float liftedS = qBound(0.68f, s * 1.25f, 0.96f);
+    const float liftedL = lightBg ? qBound(0.34f, l, 0.50f) : qBound(0.50f, l, 0.66f);
+    return QColor::fromHslF(h, liftedS, liftedL);
+}
+
+QColor shiftHueL(const QColor &c, float hueDelta, float lightDelta) {
+    float h = 0.0f, s = 0.0f, l = 0.0f;
+    c.getHslF(&h, &s, &l);
+    const float nextL = qBound(0.18f, l + lightDelta, 0.86f);
+    if (h < 0.0f || s < 0.08f)
+        return QColor::fromHslF(0.0f, 0.0f, nextL);
+    float nextH = std::fmod(h + hueDelta, 1.0f);
+    if (nextH < 0.0f)
+        nextH += 1.0f;
+    return QColor::fromHslF(nextH, s, nextL);
+}
+
 } // namespace
 
 
@@ -258,6 +284,13 @@ QColor VisualizerItem::samplePalette(qreal t, qreal energy) const {
         base = QColor::fromHslF(hue < 0.0 ? hue + 1.0 : hue, 0.92, 0.58);
     } else if (m_palette == QStringLiteral("custom") && m_customColor.isValid()) {
         base = threeStop(m_customColor.darker(135), m_customColor, m_customColor.lighter(135), u);
+    } else if (m_palette == QStringLiteral("auto")) {
+        // Album palette: lift dull/dark album accents and synthesize a lush 3-stop analogous gradient.
+        const bool lightBg = m_background.alpha() > 0 && m_background.lightness() > 140;
+        const QColor mid = makeVibrantAlbumColor(m_accent, lightBg);
+        const QColor c0 = shiftHueL(mid, -24.0f / 360.0f, lightBg ? -0.06f : -0.11f);
+        const QColor c2 = shiftHueL(mid, 26.0f / 360.0f, lightBg ? 0.10f : 0.14f);
+        base = threeStop(c0, mid, c2, u);
     } else {
         base = threeStop(m_accent.darker(135), m_accent, m_accent.lighter(135), u);
     }
@@ -267,7 +300,7 @@ QColor VisualizerItem::samplePalette(qreal t, qreal energy) const {
 }
 
 QColor VisualizerItem::primaryColor() const {
-    if (m_palette == QStringLiteral("auto")) {
+    if (m_palette == QStringLiteral("classic")) {
         if (m_mode == 8)
             return QColor("#f59e0b"); // TubeAmp warm amber
         if (m_mode == 9)
@@ -889,7 +922,7 @@ void VisualizerItem::paintCliampNova(QPainter *p, const QRectF &rect) {
 // peak markers (●), VU bars ([▬▬▬··]), and chassis frequency labels (32..16k).
 void VisualizerItem::paintCliampTubeAmp(QPainter *p, const QRectF &rect) {
     static const char *kLabels[10] = {"32", "64", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"};
-    const bool useCustomPalette = (m_palette != QStringLiteral("auto"));
+    const bool useCustomPalette = (m_palette != QStringLiteral("classic"));
     const bool isGlow = (m_barStyle == QStringLiteral("glow"));
 
     const qreal marginX = qMin(rect.width() * 0.06, 48.0);
@@ -1038,7 +1071,7 @@ void VisualizerItem::paintCliampNightrider(QPainter *p, const QRectF &rect) {
     const qreal cellH = rect.height() / rows;
     const int midX = cols / 2;
     const int midY = rows / 2;
-    const bool useCustomPalette = (m_palette != QStringLiteral("auto"));
+    const bool useCustomPalette = (m_palette != QStringLiteral("classic"));
     const bool isGlow = (m_barStyle == QStringLiteral("glow"));
 
     std::array<qreal, 10> bands{};
@@ -1105,7 +1138,7 @@ void VisualizerItem::paintCliampNightrider(QPainter *p, const QRectF &rect) {
 // Horizontal 10-band stereo LED matrix bursting outward from a center divider (■ / ·) with peak hold.
 void VisualizerItem::paintCliampLedBurst(QPainter *p, const QRectF &rect) {
     constexpr int kRows = 10;
-    const bool useCustomPalette = (m_palette != QStringLiteral("auto"));
+    const bool useCustomPalette = (m_palette != QStringLiteral("classic"));
     const bool isGlow = (m_barStyle == QStringLiteral("glow"));
 
     const qreal marginX = qMin(rect.width() * 0.05, 42.0);

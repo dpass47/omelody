@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QNetworkAccessManager>
 #include <QRegularExpression>
 #include <QStandardPaths>
@@ -342,6 +343,52 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
     // Idle pre-warm GStreamer playbin to READY after first frame so first Play starts immediately.
     if (!m_useFakeAudio) {
         QTimer::singleShot(150, this, [this] { m_audio.prewarm(); });
+    }
+
+    // One-time background upgrade from legacy RGB-averaged artwork accents to vibrant hue-clustered accents.
+    const QString accentMarker = m_artworkCache.directory() + QStringLiteral("/.accents_v2");
+    if (!m_useFakeAudio && m_totalTrackCount > 0 && !QFileInfo::exists(accentMarker)) {
+        QTimer::singleShot(450, this, [this, accentMarker] {
+            const QSet<QString> artPaths = m_database.referencedArtworkPaths();
+            if (artPaths.isEmpty()) {
+                QDir().mkpath(m_artworkCache.directory());
+                QFile f(accentMarker);
+                if (f.open(QIODevice::WriteOnly))
+                    f.close();
+                return;
+            }
+            auto *watcher = new QFutureWatcher<QHash<QString, QString>>(this);
+            connect(watcher, &QFutureWatcher<QHash<QString, QString>>::finished, this,
+                    [this, watcher, accentMarker] {
+                        const QHash<QString, QString> updated = watcher->result();
+                        watcher->deleteLater();
+                        if (!updated.isEmpty()) {
+                            m_database.updateArtworkAccents(updated);
+                            for (QueueItem &qi : m_queue) {
+                                const auto it = updated.constFind(qi.track.artworkPath);
+                                if (it != updated.constEnd())
+                                    qi.track.artworkAccent = it.value();
+                            }
+                            m_queueModel.setItems(m_queue);
+                            reloadLibrary();
+                            emit playbackChanged();
+                        }
+                        QDir().mkpath(m_artworkCache.directory());
+                        QFile f(accentMarker);
+                        if (f.open(QIODevice::WriteOnly))
+                            f.close();
+                    });
+            watcher->setFuture(QtConcurrent::run([paths = artPaths]() {
+                QHash<QString, QString> out;
+                for (const QString &p : paths) {
+                    const QImage img(p);
+                    const QString accent = ArtworkCache::computeAccent(img);
+                    if (!accent.isEmpty())
+                        out.insert(p, accent);
+                }
+                return out;
+            }));
+        });
     }
 
     // Opt-in automatic non-blocking background check on launch for missing album
@@ -1942,9 +1989,10 @@ void Backend::completeOnboarding() {
 
 void Backend::setVisualizerPalette(const QString &palette) {
     static const QSet<QString> kAllowed = {
-        QStringLiteral("auto"),   QStringLiteral("theme"), QStringLiteral("neon"),
-        QStringLiteral("sunset"), QStringLiteral("aurora"), QStringLiteral("fire"),
-        QStringLiteral("ocean"),  QStringLiteral("rainbow"), QStringLiteral("custom"),
+        QStringLiteral("auto"),   QStringLiteral("classic"), QStringLiteral("theme"),
+        QStringLiteral("neon"),   QStringLiteral("sunset"),  QStringLiteral("aurora"),
+        QStringLiteral("fire"),   QStringLiteral("ocean"),   QStringLiteral("rainbow"),
+        QStringLiteral("custom"),
     };
     const QString clean = kAllowed.contains(palette) ? palette : QStringLiteral("auto");
     if (m_settings.visualizerPalette == clean)

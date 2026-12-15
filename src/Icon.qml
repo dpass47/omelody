@@ -94,6 +94,12 @@ Item {
             return "M12 22s8-4 8-10V5l-8-3l-8 3v7c0 6 8 10 8 10z M9 12l2 2l4-4"
         case "check":
             return "M20 6L9 17l-5-5"
+        case "chevron-left":
+            return "M15 18l-6-6l6-6"
+        case "chevron-right":
+            return "M9 18l6-6l-6-6"
+        case "chevron-down":
+            return "M6 9l6 6l6-6"
         default:
             return "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0 -20"
         }

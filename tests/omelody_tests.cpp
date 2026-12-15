@@ -32,6 +32,7 @@
 #include "theme.h"
 #include "translator.h"
 #include "visualizeritem.h"
+#include "visualizeritem.h"
 
 namespace {
 
@@ -562,6 +563,27 @@ private slots:
         QCOMPARE(v2.visualizerShowGrid(), false);
         QCOMPARE(v2.visualizerBloomSpin(), false);
         QCOMPARE(v2.visualizerLyricsOverlay(), false);
+
+        // Vibrant album accent extraction ignores black borders and keeps vivid hue.
+        QImage cover(64, 64, QImage::Format_RGB32);
+        cover.fill(QColor("#0a0a0a"));
+        for (int y = 16; y < 48; ++y)
+            for (int x = 16; x < 48; ++x)
+                cover.setPixelColor(x, y, QColor("#e11d48"));
+        const QColor extracted(ArtworkCache::computeAccent(cover));
+        QVERIFY(extracted.isValid());
+        QVERIFY2(extracted.hslSaturationF() >= 0.50f, qPrintable(extracted.name()));
+        QVERIFY2(extracted.red() > extracted.green() + 80, qPrintable(extracted.name()));
+
+        // Album palette ("auto") applies album accent to TubeAmp/Nightrider/LED Burst; "classic" keeps vintage colors.
+        VisualizerItem viz;
+        viz.setBackground(QColor("#101015"));
+        viz.setAccent(QColor("#2563eb"));
+        viz.setMode(8); // TubeAmp
+        viz.setColorPalette(QStringLiteral("auto"));
+        QVERIFY(viz.primaryColor().blue() > viz.primaryColor().red());
+        viz.setColorPalette(QStringLiteral("classic"));
+        QCOMPARE(viz.primaryColor(), QColor("#f59e0b"));
     }
 
     void lrclibLyricsCacheAndUnknownAlbumMatcherWorkSafely() {

@@ -1034,6 +1034,30 @@ QSet<QString> Database::referencedArtworkPaths() const {
     return out;
 }
 
+bool Database::updateArtworkAccents(const QHash<QString, QString> &accentByPath, QString *error) {
+    QMutexLocker lock(&m_mutex);
+    if (!m_db || accentByPath.isEmpty())
+        return true;
+    if (!exec("BEGIN IMMEDIATE;", error))
+        return false;
+
+    Stmt upd(m_db, "UPDATE tracks SET artwork_accent = ?1 WHERE artwork_path = ?2");
+    for (auto it = accentByPath.constBegin(); it != accentByPath.constEnd(); ++it) {
+        if (it.key().isEmpty() || it.value().isEmpty())
+            continue;
+        upd.reset();
+        upd.bindText(1, it.value());
+        upd.bindText(2, it.key());
+        if (upd.step() != SQLITE_DONE) {
+            if (error)
+                *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+            exec("ROLLBACK;");
+            return false;
+        }
+    }
+    return exec("COMMIT;", error);
+}
+
 QSet<qint64> Database::favoriteTrackIds() const {
     QMutexLocker lock(&m_mutex);
     QSet<qint64> ids;

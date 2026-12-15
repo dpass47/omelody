@@ -104,26 +104,90 @@ ArtworkCache::ArtworkCache(QString directory) : m_directory(std::move(directory)
 QString ArtworkCache::computeAccent(const QImage &image) {
     if (image.isNull())
         return {};
-    const QImage tiny = image.scaled(32, 32, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+    const QImage tiny = image.scaled(48, 48, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
                             .convertToFormat(QImage::Format_RGB888);
     const int w = tiny.width();
     const int h = tiny.height();
     if (w <= 0 || h <= 0)
         return {};
-    quint64 r = 0, g = 0, b = 0;
-    const quint64 count = static_cast<quint64>(w) * static_cast<quint64>(h);
+
+    // Cluster chromatic pixels into 12 hue buckets weighted by saturation & mid-range luminance
+    // so dark borders / black backgrounds don't muddy vibrant covers into brown/gray.
+    constexpr int kBuckets = 12;
+    double bucketW[kBuckets]{};
+    double bucketR[kBuckets]{};
+    double bucketG[kBuckets]{};
+    double bucketB[kBuckets]{};
+
+    double fallbackR = 0.0, fallbackG = 0.0, fallbackB = 0.0, fallbackW = 0.0;
+
     for (int y = 0; y < h; ++y) {
         const uchar *line = tiny.constScanLine(y);
         for (int x = 0; x < w; ++x) {
-            r += line[x * 3 + 0];
-            g += line[x * 3 + 1];
-            b += line[x * 3 + 2];
+            const int r = line[x * 3 + 0];
+            const int g = line[x * 3 + 1];
+            const int b = line[x * 3 + 2];
+
+            const QColor c(r, g, b);
+            const float hue = c.hslHueF();
+            const float sat = c.hslSaturationF();
+            const float light = c.lightnessF();
+
+            // Mid-tone grayscale fallback weight (avoids pure black/white borders).
+            const double grayW = (light >= 0.14f && light <= 0.88f) ? 1.0 : 0.15;
+            fallbackR += r * grayW;
+            fallbackG += g * grayW;
+            fallbackB += b * grayW;
+            fallbackW += grayW;
+
+            if (hue < 0.0f || sat < 0.16f || light < 0.11f || light > 0.90f)
+                continue;
+
+            const double lumPref = qMax(0.15, 1.0 - std::abs(static_cast<double>(light) - 0.50) * 1.45);
+            const double weight = static_cast<double>(sat) * static_cast<double>(sat) * lumPref;
+            const int idx = qBound(0, static_cast<int>(hue * kBuckets) % kBuckets, kBuckets - 1);
+            bucketW[idx] += weight;
+            bucketR[idx] += r * weight;
+            bucketG[idx] += g * weight;
+            bucketB[idx] += b * weight;
         }
     }
+
+    int bestBucket = -1;
+    double bestWeight = 0.0;
+    for (int i = 0; i < kBuckets; ++i) {
+        if (bucketW[i] > bestWeight) {
+            bestWeight = bucketW[i];
+            bestBucket = i;
+        }
+    }
+
+    QColor chosen;
+    if (bestBucket >= 0 && bestWeight >= 2.0) {
+        const int r = qBound(0, static_cast<int>(bucketR[bestBucket] / bestWeight + 0.5), 255);
+        const int g = qBound(0, static_cast<int>(bucketG[bestBucket] / bestWeight + 0.5), 255);
+        const int b = qBound(0, static_cast<int>(bucketB[bestBucket] / bestWeight + 0.5), 255);
+        chosen = QColor(r, g, b);
+        float ch = 0.0f, cs = 0.0f, cl = 0.0f;
+        chosen.getHslF(&ch, &cs, &cl);
+        if (ch >= 0.0f) {
+            cs = qBound(0.52f, cs, 0.94f);
+            cl = qBound(0.42f, cl, 0.64f);
+            chosen = QColor::fromHslF(ch, cs, cl);
+        }
+    } else if (fallbackW > 0.0) {
+        const int r = qBound(0, static_cast<int>(fallbackR / fallbackW + 0.5), 255);
+        const int g = qBound(0, static_cast<int>(fallbackG / fallbackW + 0.5), 255);
+        const int b = qBound(0, static_cast<int>(fallbackB / fallbackW + 0.5), 255);
+        chosen = QColor(r, g, b);
+    } else {
+        return {};
+    }
+
     return QStringLiteral("#%1%2%3")
-        .arg(static_cast<int>(r / count), 2, 16, QChar('0'))
-        .arg(static_cast<int>(g / count), 2, 16, QChar('0'))
-        .arg(static_cast<int>(b / count), 2, 16, QChar('0'));
+        .arg(chosen.red(), 2, 16, QChar('0'))
+        .arg(chosen.green(), 2, 16, QChar('0'))
+        .arg(chosen.blue(), 2, 16, QChar('0'));
 }
 
 ArtworkResult ArtworkCache::storeBytes(const QByteArray &data, const QString &extensionHint) {
