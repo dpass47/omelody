@@ -1,5 +1,6 @@
 // Omelody — offline-first native Linux music player.
 
+#include <QCoreApplication>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QImageReader>
@@ -12,14 +13,45 @@
 #include <QUrl>
 
 #include "backend.h"
+#include "cli.h"
 #include "theme.h"
 #include "translator.h"
 #include "visualizeritem.h"
 
+namespace {
+constexpr const char *kAppVersion = "1.0.0";
+}
+
 int main(int argc, char *argv[]) {
+    QStringList rawArgs;
+    rawArgs.reserve(argc);
+    for (int i = 0; i < argc; ++i)
+        rawArgs.append(QString::fromLocal8Bit(argv[i]));
+
+    const Cli::ParsedArgs parsed = Cli::parse(rawArgs);
+    const bool isHeadlessCli =
+        parsed.command != Cli::Command::LaunchGui && parsed.command != Cli::Command::Open;
+
+    if (isHeadlessCli) {
+        QCoreApplication cliApp(argc, argv);
+        cliApp.setApplicationName(QStringLiteral("omelody"));
+        cliApp.setApplicationVersion(QString::fromLatin1(kAppVersion));
+        return Cli::runHeadless(parsed, QString::fromLatin1(kAppVersion));
+    }
+
     QGuiApplication app(argc, argv);
     app.setApplicationName("omelody");
-    app.setApplicationVersion("0.9.8");
+    app.setApplicationVersion(kAppVersion);
+
+    // Single-instance activation: if Omelody is already running on this session bus,
+    // forward any file/folder argument and raise its window instead of opening a duplicate.
+    // Bypass when taking offscreen screenshots via `omarchy agent look app`.
+    const bool lookShot = !qEnvironmentVariable("OMARCHY_LOOK_SCREENSHOT").isEmpty();
+    if (!lookShot
+        && Cli::tryActivateExistingInstance(parsed.command == Cli::Command::Open ? parsed.path : QString())) {
+        return 0;
+    }
+
     // Bound image decoder memory once at startup across all threads.
     QImageReader::setAllocationLimit(64);
 
@@ -48,6 +80,10 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+
+    if (parsed.command == Cli::Command::Open && !parsed.path.isEmpty()) {
+        QTimer::singleShot(0, &backend, [&backend, path = parsed.path] { backend.openExternalPath(path); });
+    }
 
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,

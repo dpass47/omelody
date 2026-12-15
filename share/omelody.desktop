@@ -7,4 +7,6 @@ Exec=omelody %f
 Icon=omelody
 Terminal=false
 Categories=AudioVideo;Audio;Player;
+MimeType=audio/flac;audio/mpeg;audio/ogg;audio/opus;audio/wav;audio/x-wav;audio/mp4;audio/aac;audio/x-aiff;audio/x-mpegurl;application/vnd.apple.mpegurl;
 StartupWMClass=omelody
+SingleMainWindow=true

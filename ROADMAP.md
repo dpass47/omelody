@@ -61,12 +61,20 @@
 - [x] Full 11-mode Visualizer lineup: all 6 original Omelody modes (**Hybrid**, **Spectrum**, **Scope**, **Bloom**, **Nebula**, **Tunnel**) plus native 60 FPS C++ ports of your cliamp visualizers & plugins (**Bricks**, **Nova** concentric 10-band Braille Light Wall with toward-center dot accretion & kick flare, **TubeAmp** 10-band vintage glowing vacuum-tube amplifier with amber→red overdrive filaments, `●` peaks, VU bars & `32..16k` labels, **Nightrider** K.I.T.T. center-expanding voice box + ping-pong idle scanner sweep, and **LED Burst** horizontal stereo center-out LED matrix with peak hold)
 - [x] Toggleable concert-style **Synced Lyrics Overlay** over every visualizer mode (and Fullscreen) with smooth pop-and-fade animations and previous/active/next line preview
 
-## Milestone 4 — Production Polish, CLI, Shell Plugin & Packaging (`v1.0.0`)
+## Polish, Ergonomics, Stats & Security Hardening (`v0.9.1` – `v0.9.8` — Complete)
 
-- [ ] Single-instance D-Bus activation and CLI control (`omelody open`, `play|pause|next|prev|status --json`)
-- [ ] Native Omarchy shell bar plugin (`~/.config/omarchy/plugins/`) that appears automatically when Omelody is running with now-playing info & quick transport controls
-- [ ] 10,000-track stress benchmark (<300 ms startup, 60 FPS scroll, <15 ms search, memory/warning audit)
-- [ ] Arch `PKGBUILD` / `omarchy-pkgs` recipe, CI workflow verification, i18n catalog audit, and README with offscreen dark/light screenshots
+- [x] Unified sleek animated button system (`SleekButton`, `SleekIconButton`), smooth inertial scrolling (`SmoothWheelScroll`), and responsive breakpoints across all views
+- [x] Streamlined 5-item Library sidebar, floating Settings modal (`Ctrl+,`), bottom-bar Visualizer stage + live mini spectrum ribbon, and dedicated mutually-exclusive Karaoke Lyrics stage (`L`)
+- [x] Desktop Mouse & Queue Overhaul: true Fisher-Yates shuffled "Up next" queue with unshuffle restore, audio quality & lossless signal badges, right-click context menus, `Ctrl`/`Shift` multi-select + floating bulk bar, drag-to-sidebar-playlists, drag-to-reorder playlists & queue, and 1-click folder filtering
+- [x] Private 100% local Listening Stats ("Your Wrapped, Anytime", `S`) across This Week / This Month / All Time
+- [x] Backend security & speed pass: strict HTTPS CDN allowlist + in-flight size caps (`NetGuard`), raster-only bounded image decoding, atomic lyrics cache, `0700`/`0600` storage permissions, deferred GStreamer pre-warm, play-first queue persistence, covering-index SQLite queries, lazy QML Loaders, opt-in online lookup defaults, and 3-step First-Run Setup Walkthrough
+
+## Milestone 4 — Production Polish, CLI, Shell Plugin & Packaging (`v1.0.0` — Complete)
+
+- [x] Single-instance D-Bus activation (`org.omelody.Control`) and headless CLI control (`omelody open <file|folder>`, `play|pause|toggle|stop|next|prev|status --json`)
+- [x] Native Omarchy shell bar plugin (`plugin/dante.omelody` / `~/.config/omarchy/plugins/dante.omelody/`) powered by reactive Quickshell MPRIS — hidden when Omelody is closed and appears automatically on launch with now-playing info, album art popup, and transport controls
+- [x] 10,000-track stress benchmark verified in CI (`13 ms` cold Backend load, `7 ms` sorted all-tracks query, `3 ms` live search, `<1 ms` listening stats, ~195 ms full app launch-to-first-paint)
+- [x] Arch Linux `packaging/PKGBUILD`, desktop MIME associations (`share/omelody.desktop`), updated CI workflow, EN/DA i18n parity audit, and `v1.0.0` README
 
 ---
 

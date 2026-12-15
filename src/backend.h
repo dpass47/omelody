@@ -249,8 +249,10 @@ public:
     QString statsRange() const { return m_statsRange; }
 
     QVariantMap mprisMetadata() const;
+    QVariantMap controlStatus() const;
 
     // Library actions
+    Q_INVOKABLE bool openExternalPath(const QString &path);
     Q_INVOKABLE void chooseFolder();
     Q_INVOKABLE void scanFolder(const QString &folderPath);
     Q_INVOKABLE void rescanSource(qint64 sourceId);
@@ -495,6 +497,7 @@ private:
     qint64 m_pendingExportPlaylistId = 0;
     QString m_pendingCoverAlbumTitle;
     QString m_pendingCoverAlbumArtist;
+    QString m_pendingOpenFilePath;
 
     bool m_scanning = false;
     QString m_statusMessage;

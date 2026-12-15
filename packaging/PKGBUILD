@@ -1,0 +1,48 @@
+# Maintainer: Dante
+pkgname=omelody
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Offline-first native Linux music player with lossless playback, visualizer studio, karaoke lyrics, and local stats"
+arch=('x86_64' 'aarch64')
+url="https://github.com/omacom/omelody"
+license=('MIT')
+depends=(
+  'qt6-base'
+  'qt6-declarative'
+  'qt6-svg'
+  'qt6-wayland'
+  'gstreamer'
+  'gst-plugins-base'
+  'gst-plugins-good'
+  'gst-libav'
+  'taglib'
+  'sqlite'
+)
+makedepends=(
+  'cmake'
+  'pkgconf'
+  'qt6-shadertools'
+)
+checkdepends=(
+  'dbus'
+)
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "${pkgname}-${pkgver}"
+  cmake -B build \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build --parallel
+}
+
+check() {
+  cd "${pkgname}-${pkgver}"
+  QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+}
+
+package() {
+  cd "${pkgname}-${pkgver}"
+  DESTDIR="${pkgdir}" cmake --install build
+}

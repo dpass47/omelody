@@ -1,0 +1,12 @@
+{
+  "status.playing": "Playing",
+  "status.paused": "Paused",
+  "status.stopped": "Stopped",
+  "track.nothing": "Nothing playing",
+  "action.previous": "Previous track",
+  "action.play": "Play",
+  "action.pause": "Pause",
+  "action.next": "Next track",
+  "action.open": "Open Omelody",
+  "tooltip.controls": "Left-click: player · Right-click: play/pause · Middle-click: next"
+}

@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "dante.omelody",
+  "name": "Omelody",
+  "version": "1.0.0",
+  "author": "dante",
+  "license": "MIT",
+  "description": "Now playing indicator and quick playback controls that appear automatically when Omelody is running.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Omelody",
+    "description": "Appears automatically when Omelody is running with now-playing info and quick transport controls.",
+    "category": "Media",
+    "allowMultiple": false,
+    "defaultSection": "centerBegin",
+    "defaults": {
+      "maxLabelWidth": 180
+    },
+    "schema": [
+      {
+        "key": "maxLabelWidth",
+        "type": "integer",
+        "label": "Max title width (px)",
+        "min": 80,
+        "max": 360,
+        "step": 10,
+        "defaultValue": 180
+      }
+    ]
+  }
+}

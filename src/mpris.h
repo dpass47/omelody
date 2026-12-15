@@ -114,3 +114,19 @@ signals:
 private:
     Backend *m_backend = nullptr;
 };
+
+class OmelodyControlAdaptor : public QDBusAbstractAdaptor {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.omelody.Control")
+
+public:
+    explicit OmelodyControlAdaptor(MprisService *parent, Backend *backend);
+
+public slots:
+    void Raise();
+    bool OpenPath(const QString &path);
+    QVariantMap Status();
+
+private:
+    Backend *m_backend = nullptr;
+};

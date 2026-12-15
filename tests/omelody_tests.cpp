@@ -20,6 +20,7 @@
 #include "artworkfetcher.h"
 #include "audioengine.h"
 #include "backend.h"
+#include "cli.h"
 #include "database.h"
 #include "filepicker.h"
 #include "lyrics.h"
@@ -716,6 +717,126 @@ private slots:
         QVERIFY(qAbs(b2.volume() - 0.42) < 0.001);
         QVERIFY(qAbs(b2.eqBands().at(0).toDouble() - 3.5) < 0.001);
         QVERIFY(qAbs(b2.visualizerSensitivity() - 1.4) < 0.001);
+    }
+
+    void milestone4CliParsingOpenExternalPathAndTenThousandTrackStressBenchmark() {
+        // 1. Headless CLI parser coverage
+        QCOMPARE(Cli::parse({"omelody"}).command, Cli::Command::LaunchGui);
+        QCOMPARE(Cli::parse({"omelody", "--help"}).command, Cli::Command::Help);
+        QCOMPARE(Cli::parse({"omelody", "--version"}).command, Cli::Command::Version);
+        QCOMPARE(Cli::parse({"omelody", "play"}).command, Cli::Command::Play);
+        QCOMPARE(Cli::parse({"omelody", "pause"}).command, Cli::Command::Pause);
+        QCOMPARE(Cli::parse({"omelody", "toggle"}).command, Cli::Command::Toggle);
+        QCOMPARE(Cli::parse({"omelody", "stop"}).command, Cli::Command::Stop);
+        QCOMPARE(Cli::parse({"omelody", "next"}).command, Cli::Command::Next);
+        QCOMPARE(Cli::parse({"omelody", "prev"}).command, Cli::Command::Prev);
+        {
+            const auto st = Cli::parse({"omelody", "status", "--json"});
+            QCOMPARE(st.command, Cli::Command::Status);
+            QVERIFY(st.json);
+        }
+        {
+            const auto op = Cli::parse({"omelody", "open", "/tmp/demo.flac"});
+            QCOMPARE(op.command, Cli::Command::Open);
+            QVERIFY(op.path.endsWith("/demo.flac"));
+        }
+        QCOMPARE(Cli::parse({"omelody", "--unknown-flag"}).command, Cli::Command::Invalid);
+
+        // 2. openExternalPath() indexes & plays a real audio file and exposes controlStatus()
+        QTemporaryDir openDir, openData;
+        const QString wavPath = openDir.filePath("direct_open.wav");
+        QVERIFY(writeSineWav(wavPath, 440.0, 0.35));
+        {
+            Backend b(openData.path(), true, false, new FakeFilePicker({}));
+            QVERIFY(b.openExternalPath(wavPath));
+            QTRY_COMPARE_WITH_TIMEOUT(b.totalTrackCount(), 1, 5000);
+            QTRY_COMPARE_WITH_TIMEOUT(b.playbackStatus(), QString("playing"), 3000);
+            const QVariantMap st = b.controlStatus();
+            QCOMPARE(st.value("status").toString(), QString("playing"));
+            QCOMPARE(st.value("title").toString(), QString("direct_open"));
+            QCOMPARE(st.value("trackCount").toInt(), 1);
+            b.stopPlayback();
+        }
+
+        // 3. 10,000-track stress & performance benchmark
+        QTemporaryDir stressDir;
+        const QString dbPath = stressDir.filePath("omelody.sqlite3");
+        {
+            Database db;
+            QString err;
+            QVERIFY2(db.open(dbPath, &err), qPrintable(err));
+
+            QVector<Track> tracks;
+            tracks.reserve(10000);
+            for (int i = 0; i < 10000; ++i) {
+                Track t;
+                t.path = QStringLiteral("/stress/artist_%1/album_%2/track_%3.flac")
+                             .arg(i % 100)
+                             .arg(i % 500)
+                             .arg(i);
+                t.title = QStringLiteral("Track %1").arg(i, 5, 10, QLatin1Char('0'));
+                t.artist = QStringLiteral("Artist %1").arg(i % 100);
+                t.albumArtist = t.artist;
+                t.album = QStringLiteral("Album %1").arg(i % 500);
+                t.trackNumber = (i % 20) + 1;
+                t.discNumber = 1;
+                t.durationSeconds = 180 + (i % 90);
+                t.fileSize = 25000000;
+                t.modifiedAt = 1700000000;
+                t.year = 2000 + (i % 25);
+                t.codec = QStringLiteral("FLAC");
+                t.sampleRate = 44100;
+                tracks.append(std::move(t));
+            }
+            QElapsedTimer ingestTimer;
+            ingestTimer.start();
+            db.reconcileSource(QStringLiteral("/stress"), tracks, &err);
+            QVERIFY2(err.isEmpty(), qPrintable(err));
+            const qint64 ingestMs = ingestTimer.elapsed();
+
+            for (int i = 1; i <= 250; ++i)
+                QVERIFY(db.recordPlay(i));
+
+            QElapsedTimer sortTimer;
+            sortTimer.start();
+            const QVector<Track> all = db.allTracks(QStringLiteral("title"), true);
+            const qint64 sortMs = sortTimer.elapsed();
+            QCOMPARE(all.size(), 10000);
+
+            QElapsedTimer searchTimer;
+            searchTimer.start();
+            const SearchResults sr = db.search(QStringLiteral("Track 04242"));
+            const qint64 searchMs = searchTimer.elapsed();
+            QVERIFY(!sr.tracks.isEmpty());
+            QCOMPARE(sr.tracks.first().title, QString("Track 04242"));
+
+            QElapsedTimer statsTimer;
+            statsTimer.start();
+            const ListeningStats stats = db.listeningStats(0);
+            const qint64 statsMs = statsTimer.elapsed();
+            QCOMPARE(stats.totalPlays, 250);
+
+            qInfo().noquote() << QStringLiteral(
+                                     "[10k Benchmark] reconcile=%1ms, allTracks=%2ms, search=%3ms, stats=%4ms")
+                                     .arg(ingestMs)
+                                     .arg(sortMs)
+                                     .arg(searchMs)
+                                     .arg(statsMs);
+            QVERIFY2(searchMs < 50, qPrintable(QString("Search took %1ms").arg(searchMs)));
+            QVERIFY2(statsMs < 50, qPrintable(QString("Stats took %1ms").arg(statsMs)));
+        }
+
+        // Measure full Backend cold startup against the 10,000-track SQLite database.
+        QElapsedTimer backendStartup;
+        backendStartup.start();
+        Backend loaded(stressDir.path(), true, false, new FakeFilePicker({}));
+        const qint64 loadMs = backendStartup.elapsed();
+        qInfo().noquote() << QStringLiteral("[10k Benchmark] Backend cold load (10k tracks / 500 albums / 100 artists)=%1ms")
+                                 .arg(loadMs);
+        QCOMPARE(loaded.totalTrackCount(), 10000);
+        QCOMPARE(loaded.albumsModel()->rowCount(), 500);
+        QCOMPARE(loaded.artistsModel()->rowCount(), 100);
+        QVERIFY2(loadMs < 500, qPrintable(QString("Backend 10k load took %1ms").arg(loadMs)));
     }
 
     // --- Milestone 1: DSP, Gapless, Resume Position & Play History ---

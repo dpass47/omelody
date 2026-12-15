@@ -157,6 +157,14 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
                 setError(err);
             } else {
                 reloadLibrary();
+                if (!m_pendingOpenFilePath.isEmpty()) {
+                    bool found = false;
+                    const Track pending = m_database.trackByPath(m_pendingOpenFilePath, &found);
+                    if (found) {
+                        m_pendingOpenFilePath.clear();
+                        playTrack(pending.id);
+                    }
+                }
                 if (finished.announceResult) {
                     setStatus(tr("Indexed %Ln tracks", "", outcome.report.indexed));
                     if (!outcome.report.warnings.isEmpty())
@@ -480,6 +488,70 @@ QVariantMap Backend::mprisMetadata() const {
     if (!track.artworkPath.isEmpty())
         meta.insert(QStringLiteral("mpris:artUrl"), QUrl::fromLocalFile(track.artworkPath).toString());
     return meta;
+}
+
+QVariantMap Backend::controlStatus() const {
+    return {
+        {QStringLiteral("status"), playbackStatus()},
+        {QStringLiteral("playing"), playing()},
+        {QStringLiteral("title"), currentTitle()},
+        {QStringLiteral("artist"), currentArtist()},
+        {QStringLiteral("album"), currentAlbum()},
+        {QStringLiteral("artworkUrl"), currentArtworkUrl()},
+        {QStringLiteral("position"), positionSeconds()},
+        {QStringLiteral("duration"), durationSeconds()},
+        {QStringLiteral("volume"), volume()},
+        {QStringLiteral("muted"), muted()},
+        {QStringLiteral("shuffle"), shuffle()},
+        {QStringLiteral("repeat"), repeatMode()},
+        {QStringLiteral("codec"), currentCodec()},
+        {QStringLiteral("audioBadge"), currentAudioBadge()},
+        {QStringLiteral("trackCount"), totalTrackCount()},
+    };
+}
+
+bool Backend::openExternalPath(const QString &rawPath) {
+    QString path = rawPath.trimmed();
+    if (path.isEmpty())
+        return false;
+    if (path.startsWith(QStringLiteral("file://"), Qt::CaseInsensitive))
+        path = QUrl(path).toLocalFile();
+
+    const QFileInfo info(path);
+    if (!info.exists())
+        return false;
+
+    const QString canonical = info.canonicalFilePath();
+    if (canonical.isEmpty())
+        return false;
+
+    if (info.isDir()) {
+        scanFolder(canonical);
+        return true;
+    }
+
+    if (!info.isFile())
+        return false;
+
+    const QString ext = info.suffix().toLower();
+    if (ext == QStringLiteral("m3u") || ext == QStringLiteral("m3u8")) {
+        importPlaylistFile(canonical);
+        return true;
+    }
+
+    if (!LibraryScanner::isSupportedExtension(canonical))
+        return false;
+
+    bool found = false;
+    const Track existing = m_database.trackByPath(canonical, &found);
+    if (found) {
+        playTrack(existing.id);
+        return true;
+    }
+
+    m_pendingOpenFilePath = canonical;
+    scanFolder(info.absolutePath());
+    return true;
 }
 
 void Backend::reloadLibrary() {

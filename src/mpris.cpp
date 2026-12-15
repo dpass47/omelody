@@ -19,6 +19,7 @@ constexpr const char *kMprisService = "org.mpris.MediaPlayer2.omelody";
 MprisService::MprisService(Backend *backend, QObject *parent) : QObject(parent), m_backend(backend) {
     new MprisRootAdaptor(this, backend);
     new MprisPlayerAdaptor(this, backend);
+    new OmelodyControlAdaptor(this, backend);
 }
 
 MprisService::~MprisService() {
@@ -78,6 +79,8 @@ QStringList MprisRootAdaptor::supportedMimeTypes() const {
 
 void MprisRootAdaptor::Raise() {
     for (QWindow *w : QGuiApplication::topLevelWindows()) {
+        if (w->objectName() == QStringLiteral("miniWindow") && !w->isVisible())
+            continue;
         w->show();
         w->raise();
         w->requestActivate();
@@ -192,3 +195,26 @@ void MprisPlayerAdaptor::SetPosition(const QDBusObjectPath &trackId, qlonglong p
 }
 
 void MprisPlayerAdaptor::OpenUri(const QString &) {}
+
+OmelodyControlAdaptor::OmelodyControlAdaptor(MprisService *parent, Backend *backend)
+    : QDBusAbstractAdaptor(parent), m_backend(backend) {}
+
+void OmelodyControlAdaptor::Raise() {
+    for (QWindow *w : QGuiApplication::topLevelWindows()) {
+        if (w->objectName() == QStringLiteral("miniWindow") && !w->isVisible())
+            continue;
+        w->show();
+        w->raise();
+        w->requestActivate();
+    }
+}
+
+bool OmelodyControlAdaptor::OpenPath(const QString &path) {
+    const bool ok = m_backend->openExternalPath(path);
+    Raise();
+    return ok;
+}
+
+QVariantMap OmelodyControlAdaptor::Status() {
+    return m_backend->controlStatus();
+}

@@ -1,0 +1,12 @@
+{
+  "status.playing": "Afspiller",
+  "status.paused": "Sat på pause",
+  "status.stopped": "Stoppet",
+  "track.nothing": "Intet afspilles",
+  "action.previous": "Forrige nummer",
+  "action.play": "Afspil",
+  "action.pause": "Pause",
+  "action.next": "Næste nummer",
+  "action.open": "Åbn Omelody",
+  "tooltip.controls": "Venstreklik: afspiller · Højreklik: afspil/pause · Midterklik: næste"
+}
