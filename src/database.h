@@ -31,6 +31,7 @@ public:
     QStringList readLegacySourcePaths(const QString &legacyDbPath) const;
 
     // Library reads & smart views
+    int trackCount() const;
     QVector<Track> allTracks(const QString &sortBy = QStringLiteral("title"), bool ascending = true) const;
     Track trackById(qint64 id, bool *found = nullptr) const;
     Track trackByPath(const QString &canonicalPath, bool *found = nullptr) const;
@@ -52,6 +53,7 @@ public:
     QSet<qint64> favoriteTrackIds() const;
     QVector<Track> favoriteTracks(const QString &sortBy = QStringLiteral("added"), bool ascending = false) const;
     bool toggleFavorite(qint64 trackId, bool *isNowFavorite = nullptr, QString *error = nullptr);
+    int setTracksFavorite(const QVector<qint64> &trackIds, bool favorite, QString *error = nullptr);
 
     // Playlists
     QVector<Playlist> playlists() const;
@@ -61,6 +63,7 @@ public:
     QVector<Track> playlistTracks(qint64 playlistId) const;
     QStringList playlistCoverPaths(qint64 playlistId) const;
     bool addToPlaylist(qint64 playlistId, qint64 trackId, QString *error = nullptr);
+    int addTracksToPlaylist(qint64 playlistId, const QVector<qint64> &trackIds, QString *error = nullptr);
     bool removeFromPlaylist(qint64 playlistId, qint64 trackId, QString *error = nullptr);
     bool movePlaylistTrack(qint64 playlistId, qint64 trackId, int toIndex, QString *error = nullptr);
 
@@ -77,6 +80,7 @@ public:
     bool saveSettings(const PlaybackSettings &settings, QString *error = nullptr);
     bool replaceQueue(QVector<QueueItem> &items, const PlaybackSettings &settings, QString *error = nullptr);
     qint64 insertQueueItem(qint64 trackId, int position, QString *error = nullptr);
+    QVector<QueueItem> insertQueueItems(const QVector<qint64> &trackIds, int position, QString *error = nullptr);
     bool removeQueueItem(qint64 queueItemId, QString *error = nullptr);
     bool moveQueueItem(qint64 queueItemId, int toIndex, QString *error = nullptr);
     bool reorderQueue(const QVector<qint64> &orderedIds, QString *error = nullptr);

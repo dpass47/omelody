@@ -25,6 +25,8 @@
 #include "scanner.h"
 #include "watcher.h"
 
+class QNetworkAccessManager;
+
 class Backend : public QObject {
     Q_OBJECT
 
@@ -89,6 +91,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool ambientGlow READ ambientGlow NOTIFY audioSettingsChanged)
     Q_PROPERTY(bool autoFetchLyrics READ autoFetchLyrics NOTIFY audioSettingsChanged)
     Q_PROPERTY(bool autoFetchMissingOnLaunch READ autoFetchMissingOnLaunch NOTIFY audioSettingsChanged)
+    Q_PROPERTY(bool onboardingCompleted READ onboardingCompleted NOTIFY audioSettingsChanged)
     Q_PROPERTY(QString visualizerPalette READ visualizerPalette NOTIFY audioSettingsChanged)
     Q_PROPERTY(QString visualizerCustomColor READ visualizerCustomColor NOTIFY audioSettingsChanged)
     Q_PROPERTY(double visualizerSensitivity READ visualizerSensitivity NOTIFY audioSettingsChanged)
@@ -201,6 +204,7 @@ public:
     bool ambientGlow() const { return m_settings.ambientGlow; }
     bool autoFetchLyrics() const { return m_settings.autoFetchLyrics; }
     bool autoFetchMissingOnLaunch() const { return m_settings.autoFetchMissingOnLaunch; }
+    bool onboardingCompleted() const { return m_settings.onboardingCompleted; }
     QString visualizerPalette() const { return m_settings.visualizerPalette; }
     QString visualizerCustomColor() const { return m_settings.visualizerCustomColor; }
     double visualizerSensitivity() const { return m_settings.visualizerSensitivity; }
@@ -332,6 +336,7 @@ public:
     Q_INVOKABLE void setAmbientGlow(bool enabled);
     Q_INVOKABLE void setAutoFetchLyrics(bool enabled);
     Q_INVOKABLE void setAutoFetchMissingOnLaunch(bool enabled);
+    Q_INVOKABLE void completeOnboarding();
     Q_INVOKABLE void setVisualizerPalette(const QString &palette);
     Q_INVOKABLE void setVisualizerCustomColor(const QString &hexColor);
     Q_INVOKABLE void setVisualizerSensitivity(double sensitivity);
@@ -398,6 +403,8 @@ private:
     void restoreUnshuffledOrder();
     void persistQueueOrder();
     void persistSettings();
+    void schedulePersistSettings();
+    QNetworkAccessManager *sharedNetwork();
     void applyAllAudioSettings();
     void setStatus(const QString &message);
     void setError(const QString &message);
@@ -424,9 +431,12 @@ private:
     ArtworkFetcher m_artworkFetcher;
     LyricsFetcher m_lyricsFetcher;
     MetadataMatcher m_metadataMatcher;
+    std::unique_ptr<QNetworkAccessManager> m_sharedNetwork;
     FilePicker *m_picker = nullptr;
     bool m_useFakeAudio = false;
     QSet<qint64> m_lyricsTriedSession;
+    quint64 m_lyricsLoadGeneration = 0;
+    qint64 m_loadedLyricsTrackId = 0;
     bool m_manualLyricsRequest = false;
     qint64 m_pendingMatchedInspectId = 0;
     bool m_launchCheckActive = false;
@@ -456,6 +466,7 @@ private:
     PlaybackSettings m_settings;
     int m_consecutiveErrors = 0;
     QTimer m_positionSaveTimer;
+    QTimer m_settingsSaveTimer;
 
     QSet<qint64> m_favoriteIds;
     int m_totalTrackCount = 0;

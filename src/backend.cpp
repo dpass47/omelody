@@ -2,13 +2,17 @@
 
 #include <QDesktopServices>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QNetworkAccessManager>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QUrl>
 #include <QtConcurrent/QtConcurrent>
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 
 #include "playlistio.h"
 #include "portalfilepicker.h"
@@ -58,6 +62,13 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
       m_rng(static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count())) {
     const QString root = resolveDataDirectory(dataDir);
     QDir().mkpath(root);
+    QFile::setPermissions(root, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+
+    // Lazily share one QNetworkAccessManager across all fetchers (0 created at startup).
+    auto netProvider = [this]() { return sharedNetwork(); };
+    m_artworkFetcher.setNetworkProvider(netProvider);
+    m_lyricsFetcher.setNetworkProvider(netProvider);
+    m_metadataMatcher.setNetworkProvider(netProvider);
 
     QString dbError;
     if (!m_database.open(root + QStringLiteral("/omelody.sqlite3"), &dbError))
@@ -104,6 +115,11 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
             persistSettings();
         }
     });
+
+    // Debounce continuous slider writes (volume, EQ, crossfade, sensitivity).
+    m_settingsSaveTimer.setSingleShot(true);
+    m_settingsSaveTimer.setInterval(250);
+    connect(&m_settingsSaveTimer, &QTimer::timeout, this, &Backend::persistSettings);
 
     // Portal picker
     connect(m_picker, &FilePicker::directoryChosen, this, &Backend::scanFolder);
@@ -235,12 +251,16 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
     connect(&m_metadataMatcher, &MetadataMatcher::finished, this,
             [this](const MetadataMatchReport &report, bool wasCanceled) {
                 emit busyChanged();
-                // Refresh queue track snapshots so playing track updates live.
+                // Refresh queue track snapshots in a single query instead of N per-track queries.
+                const StoredQueue refreshed = m_database.loadQueue();
+                QHash<qint64, Track> freshById;
+                freshById.reserve(refreshed.items.size());
+                for (const QueueItem &qi : refreshed.items)
+                    freshById.insert(qi.track.id, qi.track);
                 for (QueueItem &item : m_queue) {
-                    bool found = false;
-                    const Track fresh = m_database.trackById(item.track.id, &found);
-                    if (found)
-                        item.track = fresh;
+                    const auto it = freshById.constFind(item.track.id);
+                    if (it != freshById.constEnd())
+                        item.track = it.value();
                 }
                 m_queueModel.setItems(m_queue);
                 reloadLibrary();
@@ -285,9 +305,13 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
     }
     m_queueModel.setItems(m_queue);
     applyAllAudioSettings();
-    loadLyricsForCurrentTrack();
 
     reloadLibrary();
+
+    // Defer non-critical post-frame startup work so the window paints immediately.
+    if (hasCurrentTrack()) {
+        QTimer::singleShot(0, this, [this] { loadLyricsForCurrentTrack(false); });
+    }
 
     // On first launch with the default data directory, seamlessly import any
     // previously configured music folder from the legacy Tauri database.
@@ -299,13 +323,20 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
     }
 
     if (enableMpris) {
-        m_mpris.registerOnSessionBus();
-        pushMprisStatus();
-        pushMprisMetadata();
-        pushMprisSettings();
+        QTimer::singleShot(0, this, [this] {
+            m_mpris.registerOnSessionBus();
+            pushMprisStatus();
+            pushMprisMetadata();
+            pushMprisSettings();
+        });
     }
 
-    // Automatic non-blocking background check on launch for missing album
+    // Idle pre-warm GStreamer playbin to READY after first frame so first Play starts immediately.
+    if (!m_useFakeAudio) {
+        QTimer::singleShot(150, this, [this] { m_audio.prewarm(); });
+    }
+
+    // Opt-in automatic non-blocking background check on launch for missing album
     // metadata, missing covers, and missing synced lyrics.
     if (!m_useFakeAudio && m_settings.autoFetchMissingOnLaunch && m_totalTrackCount > 0) {
         QTimer::singleShot(1200, this, &Backend::checkMissingDataOnLaunch);
@@ -314,8 +345,12 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
 
 Backend::~Backend() {
     m_positionSaveTimer.stop();
+    const bool hadPendingSettings = m_settingsSaveTimer.isActive();
+    m_settingsSaveTimer.stop();
     if (hasCurrentTrack() && m_audio.status() != AudioEngine::Status::Stopped) {
         m_settings.positionSeconds = m_audio.positionSeconds();
+        persistSettings();
+    } else if (hadPendingSettings) {
         persistSettings();
     }
     if (m_scanWatcher.isRunning())
@@ -449,15 +484,21 @@ QVariantMap Backend::mprisMetadata() const {
 
 void Backend::reloadLibrary() {
     m_favoriteIds = m_database.favoriteTrackIds();
-    m_tracksModel.setFavoriteIds(m_favoriteIds);
+    m_tracksModel.setFavoriteIds(m_favoriteIds, false);
     m_detailTracksModel.setFavoriteIds(m_favoriteIds);
     m_playlistTracksModel.setFavoriteIds(m_favoriteIds);
     m_searchTracksModel.setFavoriteIds(m_favoriteIds);
-    m_favoritesModel.setFavoriteIds(m_favoriteIds);
+    m_favoritesModel.setFavoriteIds(m_favoriteIds, false);
 
-    const QVector<Track> full = m_database.allTracks(m_trackSortBy, m_trackSortAscending);
-    m_totalTrackCount = static_cast<int>(full.size());
-    reloadTracksModel();
+    // Avoid duplicate full-table scan: reuse allTracks() directly when showing unfiltered "all".
+    if (m_smartFilter == QStringLiteral("all") && m_activeSourceId == 0) {
+        QVector<Track> full = m_database.allTracks(m_trackSortBy, m_trackSortAscending);
+        m_totalTrackCount = static_cast<int>(full.size());
+        m_tracksModel.setTracks(std::move(full));
+    } else {
+        m_totalTrackCount = m_database.trackCount();
+        reloadTracksModel();
+    }
 
     m_favoritesModel.setTracks(m_database.favoriteTracks(m_trackSortBy, m_trackSortAscending));
     m_albumsModel.setAlbums(m_database.albums());
@@ -694,10 +735,11 @@ QVariantMap Backend::missingDataSummary() const {
             || t.artist == QStringLiteral("Unknown artist")) {
             continue;
         }
-        if (!LyricsParser::hasLocalOrCachedLyrics(t.path, m_lyricsFetcher.cacheDir())
-            && !LyricsParser::wasRecentlyUnavailable(m_lyricsFetcher.cacheDir(), t.path)) {
+        // Check fast .miss stat first before sidecar/embedded checks.
+        if (LyricsParser::wasRecentlyUnavailable(m_lyricsFetcher.cacheDir(), t.path))
+            continue;
+        if (!LyricsParser::hasLocalOrCachedLyrics(t.path, m_lyricsFetcher.cacheDir()))
             ++missingLyrics;
-        }
     }
 
     return {
@@ -722,7 +764,7 @@ void Backend::advanceLaunchEnrichment(int stage) {
 
     if (stage <= 1) {
         if (!m_database.tracksNeedingAlbumMetadata().isEmpty()) {
-            m_metadataMatcher.startBatch();
+            m_metadataMatcher.startBatch(true /* unattendedBackground */);
             emit busyChanged();
             return;
         }
@@ -744,20 +786,9 @@ void Backend::advanceLaunchEnrichment(int stage) {
     }
 
     if (stage <= 3 && m_settings.autoFetchLyrics) {
+        // LyricsFetcher::startBatch filters candidates asynchronously off the GUI thread.
         const QVector<Track> all = m_database.allTracks();
-        bool hasMissingLyrics = false;
-        for (const Track &t : all) {
-            if (t.title.trimmed().isEmpty() || t.artist.trimmed().isEmpty()
-                || t.artist == QStringLiteral("Unknown artist")) {
-                continue;
-            }
-            if (!LyricsParser::hasLocalOrCachedLyrics(t.path, m_lyricsFetcher.cacheDir())
-                && !LyricsParser::wasRecentlyUnavailable(m_lyricsFetcher.cacheDir(), t.path)) {
-                hasMissingLyrics = true;
-                break;
-            }
-        }
-        if (hasMissingLyrics) {
+        if (!all.isEmpty()) {
             m_lyricsFetcher.startBatch(all, true /* skipRecentlyUnavailable */);
             emit busyChanged();
             return;
@@ -1128,35 +1159,65 @@ void Backend::playCollection(QVector<Track> tracks, qint64 startTrackId) {
             std::rotate(tracks.begin(), tracks.begin() + pos, tracks.end());
     }
 
+    // Shuffle in-memory BEFORE writing queue_items (eliminates second N-row reorderQueue transaction)
+    // while tracking each track's original index so turning Shuffle OFF restores original order.
+    const int n = static_cast<int>(tracks.size());
+    QVector<int> order(n);
+    for (int i = 0; i < n; ++i)
+        order[i] = i;
+    if (m_settings.shuffle && n > 1) {
+        if (startTrackId > 0)
+            std::shuffle(order.begin() + 1, order.end(), m_rng);
+        else
+            std::shuffle(order.begin(), order.end(), m_rng);
+    }
+
+    // Play-first: kick off GStreamer decoding immediately while SQLite persists the queue.
+    const Track &firstTrack = tracks[order.first()];
+    bool audioStartedEarly = false;
+    if (QFileInfo(firstTrack.path).isFile()) {
+        clearError();
+        audioStartedEarly = m_audio.playFile(firstTrack.path, firstTrack.durationSeconds, 0.0, false);
+    }
+
     QVector<QueueItem> items;
-    items.reserve(tracks.size());
-    for (Track &t : tracks)
-        items.append({0, std::move(t)});
+    items.reserve(n);
+    for (int idx : order)
+        items.append({0, std::move(tracks[idx])});
 
     m_settings.currentQueueItemId = 0;
     QString err;
     if (!m_database.replaceQueue(items, m_settings, &err)) {
+        if (audioStartedEarly)
+            m_audio.stop();
         setError(err);
         return;
     }
+
     m_queue = std::move(items);
-    m_unshuffledQueueOrder.clear();
-    m_unshuffledQueueOrder.reserve(m_queue.size());
-    for (const QueueItem &qi : m_queue)
-        m_unshuffledQueueOrder.append(qi.id);
+    m_unshuffledQueueOrder.resize(n);
+    for (int pos = 0; pos < n; ++pos)
+        m_unshuffledQueueOrder[order[pos]] = m_queue[pos].id;
 
     m_currentIndex = 0;
-    if (m_settings.shuffle && m_queue.size() > 1)
-        applyShuffleOrder(startTrackId > 0);
-
     m_resumePositionSeconds = 0.0;
     m_settings.currentQueueItemId = m_queue.first().id;
     m_settings.positionSeconds = 0.0;
     m_history.clear();
     m_consecutiveErrors = 0;
     m_queueModel.setItems(m_queue);
-    persistSettings();
-    startCurrentTrack();
+
+    if (audioStartedEarly) {
+        m_database.recordPlay(m_queue.first().track.id);
+        loadLyricsForCurrentTrack(true);
+        syncGaplessNextTrack();
+        emit playbackChanged();
+        pushMprisStatus();
+        pushMprisMetadata();
+        notifyCurrentTrack();
+    } else {
+        startCurrentTrack();
+    }
 }
 
 void Backend::playLibraryTrack(qint64 trackId) {
@@ -1247,7 +1308,8 @@ void Backend::startCurrentTrack(double startPosition, bool fadeIn) {
     }
 
     const Track &track = m_queue[m_currentIndex].track;
-    if (!QFileInfo::exists(track.path) || !QFileInfo(track.path).isFile()) {
+    const QFileInfo fi(track.path);
+    if (!fi.exists() || !fi.isFile()) {
         ++m_consecutiveErrors;
         if (m_consecutiveErrors >= static_cast<int>(m_queue.size())) {
             m_audio.stop();
@@ -1381,7 +1443,7 @@ void Backend::stopPlayback() {
 }
 
 void Backend::seekPlayback(double seconds) {
-    if (!hasCurrentTrack())
+    if (!hasCurrentTrack() || !std::isfinite(seconds))
         return;
     QString err;
     if (!m_audio.seek(seconds, &err)) {
@@ -1392,18 +1454,20 @@ void Backend::seekPlayback(double seconds) {
 }
 
 void Backend::seekRelative(double deltaSeconds) {
-    if (!hasCurrentTrack())
+    if (!hasCurrentTrack() || !std::isfinite(deltaSeconds))
         return;
     seekPlayback(qMax(0.0, m_audio.positionSeconds() + deltaSeconds));
 }
 
 void Backend::setVolume(double volume) {
+    if (!std::isfinite(volume))
+        return;
     const double clamped = qBound(0.0, volume, 1.0);
     if (qFuzzyCompare(m_settings.volume, clamped))
         return;
     m_settings.volume = clamped;
     m_audio.setVolume(clamped);
-    persistSettings();
+    schedulePersistSettings();
     emit settingsChanged();
     pushMprisSettings();
 }
@@ -1626,7 +1690,7 @@ void Backend::setCrossfadeSeconds(double seconds) {
         m_audio.setNextFile({});
     }
     m_audio.setCrossfadeSeconds(clamped);
-    persistSettings();
+    schedulePersistSettings();
     emit audioSettingsChanged();
 }
 
@@ -1647,7 +1711,7 @@ void Backend::setReplayGainPreamp(double preampDb) {
         return;
     m_settings.replayGainPreamp = clamped;
     m_audio.setReplayGain(m_settings.replayGainMode, clamped);
-    persistSettings();
+    schedulePersistSettings();
     emit audioSettingsChanged();
 }
 
@@ -1686,7 +1750,7 @@ void Backend::setEqBand(int bandIndex, double gainDb) {
     m_settings.eqBands[bandIndex] = clamped;
     m_settings.eqPreset = QStringLiteral("Custom");
     m_audio.setEqualizer(m_settings.eqEnabled, m_settings.eqBands);
-    persistSettings();
+    schedulePersistSettings();
     emit audioSettingsChanged();
 }
 
@@ -1796,6 +1860,14 @@ void Backend::setAutoFetchMissingOnLaunch(bool enabled) {
     emit audioSettingsChanged();
 }
 
+void Backend::completeOnboarding() {
+    if (m_settings.onboardingCompleted)
+        return;
+    m_settings.onboardingCompleted = true;
+    persistSettings();
+    emit audioSettingsChanged();
+}
+
 void Backend::setVisualizerPalette(const QString &palette) {
     static const QSet<QString> kAllowed = {
         QStringLiteral("auto"),   QStringLiteral("theme"), QStringLiteral("neon"),
@@ -1829,7 +1901,7 @@ void Backend::setVisualizerSensitivity(double sensitivity) {
     if (qFuzzyCompare(m_settings.visualizerSensitivity, clamped))
         return;
     m_settings.visualizerSensitivity = clamped;
-    persistSettings();
+    schedulePersistSettings();
     emit audioSettingsChanged();
 }
 
@@ -1882,21 +1954,61 @@ void Backend::setVisualizerLyricsOverlay(bool enabled) {
 
 void Backend::loadLyricsForCurrentTrack(bool allowAutoFetch) {
     if (!hasCurrentTrack()) {
+        ++m_lyricsLoadGeneration;
+        m_loadedLyricsTrackId = 0;
         m_lyricsFetcher.cancelSingle();
         m_lyricsModel.clear();
         return;
     }
-    const Track &track = m_queue[m_currentIndex].track;
-    const LoadedLyrics loaded = LyricsParser::loadForAudioFile(track.path, m_lyricsFetcher.cacheDir());
-    m_lyricsModel.setLyrics(loaded);
-    m_lyricsModel.updatePosition(positionSeconds());
-
-    if (loaded.lines.isEmpty() && allowAutoFetch && m_settings.autoFetchLyrics && !m_useFakeAudio
-        && !m_lyricsTriedSession.contains(track.id)) {
-        m_lyricsTriedSession.insert(track.id);
-        m_manualLyricsRequest = false;
-        m_lyricsFetcher.fetchForTrack(track);
+    const Track track = m_queue[m_currentIndex].track;
+    if (m_loadedLyricsTrackId == track.id && m_lyricsModel.hasLyrics()) {
+        m_lyricsModel.updatePosition(positionSeconds());
+        return;
     }
+
+    const quint64 gen = ++m_lyricsLoadGeneration;
+    const QString cacheDir = m_lyricsFetcher.cacheDir();
+
+    // Fast path (<0.1ms): exact sidecar .lrc or cached LRCLIB file.
+    const LoadedLyrics fast = LyricsParser::loadFastLocalOrCached(track.path, cacheDir);
+    if (!fast.lines.isEmpty()) {
+        m_loadedLyricsTrackId = track.id;
+        m_lyricsModel.setLyrics(fast);
+        m_lyricsModel.updatePosition(positionSeconds());
+        return;
+    }
+
+    // Clear stale lyrics from previous track immediately, then probe embedded tags /
+    // case-insensitive sidecar on a background thread so playback never stalls.
+    m_loadedLyricsTrackId = 0;
+    m_lyricsModel.clear();
+
+    auto *watcher = new QFutureWatcher<LoadedLyrics>(this);
+    connect(watcher, &QFutureWatcher<LoadedLyrics>::finished, this,
+            [this, watcher, gen, track, cacheDir, allowAutoFetch] {
+                const LoadedLyrics loaded = watcher->result();
+                watcher->deleteLater();
+                if (gen != m_lyricsLoadGeneration || !hasCurrentTrack() || currentTrackId() != track.id)
+                    return;
+
+                if (!loaded.lines.isEmpty()) {
+                    m_loadedLyricsTrackId = track.id;
+                    m_lyricsModel.setLyrics(loaded);
+                    m_lyricsModel.updatePosition(positionSeconds());
+                    return;
+                }
+
+                if (allowAutoFetch && m_settings.autoFetchLyrics && !m_useFakeAudio
+                    && !m_lyricsTriedSession.contains(track.id)
+                    && !LyricsParser::wasRecentlyUnavailable(cacheDir, track.path)) {
+                    m_lyricsTriedSession.insert(track.id);
+                    m_manualLyricsRequest = false;
+                    m_lyricsFetcher.fetchForTrack(track);
+                }
+            });
+    watcher->setFuture(QtConcurrent::run([path = track.path]() {
+        return LyricsParser::loadSlowEmbeddedOrFallback(path);
+    }));
 }
 
 void Backend::notifyCurrentTrack() {
@@ -1920,11 +2032,12 @@ void Backend::enqueueTrack(qint64 trackId, bool playNext) {
         setError(err);
         return;
     }
-    m_queue.insert(pos, QueueItem{qid, track});
+    const QueueItem item{qid, track};
+    m_queue.insert(pos, item);
     m_unshuffledQueueOrder.append(qid);
     if (m_currentIndex >= 0 && pos <= m_currentIndex)
         ++m_currentIndex;
-    m_queueModel.setItems(m_queue);
+    m_queueModel.insertItem(pos, item);
     syncGaplessNextTrack();
     emit playbackChanged();
     setStatus(playNext ? tr("Playing next: %1").arg(track.title) : tr("Added to queue: %1").arg(track.title));
@@ -1938,35 +2051,36 @@ void Backend::enqueueTracks(const QVariantList &trackIds, bool playNext) {
         return;
     }
 
-    int insertPos = playNext ? (m_currentIndex >= 0 ? m_currentIndex + 1 : 0) : static_cast<int>(m_queue.size());
-    int added = 0;
-    QString err;
+    QVector<qint64> ids;
+    ids.reserve(trackIds.size());
     for (const QVariant &v : trackIds) {
         const qint64 trackId = v.toLongLong();
-        if (trackId <= 0)
-            continue;
-        bool found = false;
-        const Track track = m_database.trackById(trackId, &found);
-        if (!found)
-            continue;
-        const qint64 qid = m_database.insertQueueItem(track.id, insertPos, &err);
-        if (qid <= 0) {
-            setError(err);
-            break;
-        }
-        m_queue.insert(insertPos, QueueItem{qid, track});
-        m_unshuffledQueueOrder.append(qid);
-        if (m_currentIndex >= 0 && insertPos <= m_currentIndex)
-            ++m_currentIndex;
-        ++insertPos;
-        ++added;
+        if (trackId > 0)
+            ids.append(trackId);
     }
-    if (added > 0) {
-        m_queueModel.setItems(m_queue);
-        syncGaplessNextTrack();
-        emit playbackChanged();
-        setStatus(playNext ? tr("Playing %Ln tracks next", "", added) : tr("Added %Ln tracks to queue", "", added));
+    if (ids.isEmpty())
+        return;
+
+    const int insertPos = playNext ? (m_currentIndex >= 0 ? m_currentIndex + 1 : 0) : static_cast<int>(m_queue.size());
+    QString err;
+    const QVector<QueueItem> inserted = m_database.insertQueueItems(ids, insertPos, &err);
+    if (!err.isEmpty())
+        setError(err);
+    if (inserted.isEmpty())
+        return;
+
+    for (int i = 0; i < inserted.size(); ++i) {
+        m_queue.insert(insertPos + i, inserted[i]);
+        m_unshuffledQueueOrder.append(inserted[i].id);
     }
+    if (m_currentIndex >= 0 && insertPos <= m_currentIndex)
+        m_currentIndex += static_cast<int>(inserted.size());
+
+    m_queueModel.setItems(m_queue);
+    syncGaplessNextTrack();
+    emit playbackChanged();
+    const int added = static_cast<int>(inserted.size());
+    setStatus(playNext ? tr("Playing %Ln tracks next", "", added) : tr("Added %Ln tracks to queue", "", added));
 }
 
 void Backend::removeQueueItem(qint64 queueItemId) {
@@ -2005,7 +2119,7 @@ void Backend::removeQueueItem(qint64 queueItemId) {
     } else if (idx < m_currentIndex) {
         --m_currentIndex;
     }
-    m_queueModel.setItems(m_queue);
+    m_queueModel.removeItemAt(idx);
     persistSettings();
     syncGaplessNextTrack();
 
@@ -2050,7 +2164,7 @@ void Backend::moveQueueItem(qint64 queueItemId, int toIndex) {
             }
         }
     }
-    m_queueModel.setItems(m_queue);
+    m_queueModel.moveItem(from, target);
     syncGaplessNextTrack();
     emit playbackChanged();
 }
@@ -2091,29 +2205,34 @@ void Backend::toggleFavorite(qint64 trackId) {
 }
 
 void Backend::setTracksFavorite(const QVariantList &trackIds, bool favorite) {
-    int changed = 0;
-    QString err;
+    QVector<qint64> ids;
+    ids.reserve(trackIds.size());
     for (const QVariant &v : trackIds) {
         const qint64 trackId = v.toLongLong();
-        if (trackId <= 0 || m_favoriteIds.contains(trackId) == favorite)
-            continue;
-        bool nowFav = false;
-        if (!m_database.toggleFavorite(trackId, &nowFav, &err)) {
-            setError(err);
-            break;
-        }
-        if (nowFav)
-            m_favoriteIds.insert(trackId);
-        else
-            m_favoriteIds.remove(trackId);
-        m_tracksModel.updateFavorite(trackId, nowFav);
-        m_detailTracksModel.updateFavorite(trackId, nowFav);
-        m_playlistTracksModel.updateFavorite(trackId, nowFav);
-        m_searchTracksModel.updateFavorite(trackId, nowFav);
-        ++changed;
+        if (trackId > 0 && m_favoriteIds.contains(trackId) != favorite)
+            ids.append(trackId);
+    }
+    if (ids.isEmpty())
+        return;
+
+    QString err;
+    const int changed = m_database.setTracksFavorite(ids, favorite, &err);
+    if (!err.isEmpty()) {
+        setError(err);
+        return;
     }
     if (changed > 0) {
-        m_favoritesModel.setFavoriteIds(m_favoriteIds);
+        for (qint64 trackId : ids) {
+            if (favorite)
+                m_favoriteIds.insert(trackId);
+            else
+                m_favoriteIds.remove(trackId);
+            m_tracksModel.updateFavorite(trackId, favorite);
+            m_detailTracksModel.updateFavorite(trackId, favorite);
+            m_playlistTracksModel.updateFavorite(trackId, favorite);
+            m_searchTracksModel.updateFavorite(trackId, favorite);
+        }
+        m_favoritesModel.setFavoriteIds(m_favoriteIds, false);
         m_favoritesModel.setTracks(m_database.favoriteTracks());
     }
 }
@@ -2187,18 +2306,17 @@ void Backend::addTracksToPlaylist(qint64 playlistId, const QVariantList &trackId
         addToPlaylist(playlistId, trackIds.first().toLongLong());
         return;
     }
-    int added = 0;
-    QString err;
+    QVector<qint64> ids;
+    ids.reserve(trackIds.size());
     for (const QVariant &v : trackIds) {
         const qint64 trackId = v.toLongLong();
-        if (trackId <= 0)
-            continue;
-        if (!m_database.addToPlaylist(playlistId, trackId, &err)) {
-            setError(err);
-            break;
-        }
-        ++added;
+        if (trackId > 0)
+            ids.append(trackId);
     }
+    QString err;
+    const int added = m_database.addTracksToPlaylist(playlistId, ids, &err);
+    if (!err.isEmpty())
+        setError(err);
     if (added > 0) {
         reloadPlaylistsOnly();
         setStatus(tr("Added %Ln tracks to playlist", "", added));
@@ -2272,7 +2390,18 @@ void Backend::exportPlaylistFile(qint64 playlistId, const QString &filePath) {
 }
 
 void Backend::persistSettings() {
+    m_settingsSaveTimer.stop();
     m_database.saveSettings(m_settings);
+}
+
+void Backend::schedulePersistSettings() {
+    m_settingsSaveTimer.start();
+}
+
+QNetworkAccessManager *Backend::sharedNetwork() {
+    if (!m_sharedNetwork)
+        m_sharedNetwork = std::make_unique<QNetworkAccessManager>();
+    return m_sharedNetwork.get();
 }
 
 void Backend::setStatus(const QString &message) {

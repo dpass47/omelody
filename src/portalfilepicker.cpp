@@ -58,10 +58,12 @@ void PortalFilePicker::startPortalCall(const QString &method, const QString &tit
         return;
     }
 
+    const int requestGen = ++m_counter;
     const QString token =
-        QStringLiteral("omelody_%1_%2").arg(QCoreApplication::applicationPid()).arg(++m_counter);
+        QStringLiteral("omelody_%1_%2").arg(QCoreApplication::applicationPid()).arg(requestGen);
     QString senderName = bus.baseService();
-    senderName.remove(0, 1);
+    if (senderName.startsWith(':'))
+        senderName.remove(0, 1);
     senderName.replace('.', '_');
     const QString expectedPath =
         QStringLiteral("/org/freedesktop/portal/desktop/request/%1/%2").arg(senderName, token);
@@ -81,8 +83,10 @@ void PortalFilePicker::startPortalCall(const QString &method, const QString &tit
 
     QDBusPendingCall pending = bus.asyncCall(call);
     auto *watcher = new QDBusPendingCallWatcher(pending, this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, expectedPath] {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, expectedPath, requestGen] {
         watcher->deleteLater();
+        if (requestGen != m_counter)
+            return;
         QDBusPendingReply<QDBusObjectPath> reply = *watcher;
         if (reply.isError()) {
             disconnectActiveRequest();

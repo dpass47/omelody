@@ -1,23 +1,26 @@
 #include "metadatamatcher.h"
 
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QUrlQuery>
+#include <QtConcurrent>
 
 #include <cmath>
 
 #include "artworkfetcher.h"
+#include "netguard.h"
 
 namespace {
 
 constexpr int kConcurrency = 6;
 constexpr int kMaxTracksPerRun = 400;
-constexpr char kUserAgent[] = "Omelody/0.7.0 (https://github.com/omacom/omarchy)";
 
 QString cleanTrackQueryTitle(const QString &title) {
     QString s = title.trimmed();
@@ -50,6 +53,22 @@ int parseYearPrefix(const QString &dateStr) {
 
 MetadataMatcher::MetadataMatcher(Database &database, ArtworkCache &cache, QObject *parent)
     : QObject(parent), m_database(database), m_cache(cache) {}
+
+MetadataMatcher::~MetadataMatcher() = default;
+
+void MetadataMatcher::setNetworkProvider(std::function<QNetworkAccessManager *()> provider) {
+    m_networkProvider = std::move(provider);
+}
+
+QNetworkAccessManager &MetadataMatcher::network() {
+    if (m_networkProvider) {
+        if (QNetworkAccessManager *shared = m_networkProvider())
+            return *shared;
+    }
+    if (!m_ownedNetwork)
+        m_ownedNetwork = std::make_unique<QNetworkAccessManager>();
+    return *m_ownedNetwork;
+}
 
 TrackMatchHint MetadataMatcher::extractSearchHint(const Track &track) {
     TrackMatchHint hint;
@@ -116,10 +135,26 @@ double MetadataMatcher::scoreCandidate(const Track &wanted, const TrackMatchHint
     return baseScore + durationBonus;
 }
 
-void MetadataMatcher::startBatch() {
+void MetadataMatcher::startBatch(bool unattendedBackground) {
     if (m_running)
         return;
-    startTracks(m_database.tracksNeedingAlbumMetadata());
+    QVector<Track> candidates = m_database.tracksNeedingAlbumMetadata();
+    if (unattendedBackground) {
+        // Privacy guard: in unattended background runs, skip completely untagged
+        // recordings whose title is just the raw local filename stem.
+        QVector<Track> filtered;
+        filtered.reserve(candidates.size());
+        for (const Track &t : candidates) {
+            const bool hasArtist = !t.artist.trimmed().isEmpty() && t.artist != QStringLiteral("Unknown artist");
+            const QString stem = QFileInfo(t.path).completeBaseName().trimmed();
+            const bool isRawFilename = !stem.isEmpty() && t.title.trimmed().compare(stem, Qt::CaseInsensitive) == 0;
+            if (!hasArtist && isRawFilename)
+                continue;
+            filtered.append(t);
+        }
+        candidates = std::move(filtered);
+    }
+    startTracks(std::move(candidates));
 }
 
 void MetadataMatcher::matchSingleTrack(const Track &track) {
@@ -219,11 +254,10 @@ void MetadataMatcher::queryDeezerTrack(const Track &track, const TrackMatchHint 
     query.addQueryItem(QStringLiteral("limit"), QStringLiteral("12"));
     url.setQuery(query);
 
-    QNetworkRequest req(url);
-    req.setTransferTimeout(9000);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(kUserAgent));
+    QNetworkRequest req = NetGuard::prepareRequest(url, 9000);
 
-    QNetworkReply *reply = m_network.get(req);
+    QNetworkReply *reply = network().get(req);
+    NetGuard::enforceResponseSizeCap(reply, NetGuard::kMaxJsonResponseBytes);
     m_activeReplies.insert(reply);
     connect(reply, &QNetworkReply::finished, this, [this, reply, track, hint] {
         m_activeReplies.remove(reply);
@@ -236,8 +270,11 @@ void MetadataMatcher::queryDeezerTrack(const Track &track, const TrackMatchHint 
         TrackMetadataCandidate best;
         double bestScore = 0.0;
         if (reply->error() == QNetworkReply::NoError) {
+            bool overflow = false;
+            const QByteArray payload = NetGuard::readBounded(reply, NetGuard::kMaxJsonResponseBytes, &overflow);
             const QJsonArray data =
-                QJsonDocument::fromJson(reply->readAll()).object().value(QStringLiteral("data")).toArray();
+                overflow ? QJsonArray{}
+                         : QJsonDocument::fromJson(payload).object().value(QStringLiteral("data")).toArray();
             for (const QJsonValue &val : data) {
                 const QJsonObject item = val.toObject();
                 const QJsonObject artistObj = item.value(QStringLiteral("artist")).toObject();
@@ -285,11 +322,10 @@ void MetadataMatcher::queryItunesTrack(const Track &track, const TrackMatchHint 
     query.addQueryItem(QStringLiteral("limit"), QStringLiteral("12"));
     url.setQuery(query);
 
-    QNetworkRequest req(url);
-    req.setTransferTimeout(9000);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(kUserAgent));
+    QNetworkRequest req = NetGuard::prepareRequest(url, 9000);
 
-    QNetworkReply *reply = m_network.get(req);
+    QNetworkReply *reply = network().get(req);
+    NetGuard::enforceResponseSizeCap(reply, NetGuard::kMaxJsonResponseBytes);
     m_activeReplies.insert(reply);
     connect(reply, &QNetworkReply::finished, this, [this, reply, track, hint] {
         m_activeReplies.remove(reply);
@@ -302,8 +338,11 @@ void MetadataMatcher::queryItunesTrack(const Track &track, const TrackMatchHint 
         TrackMetadataCandidate best;
         double bestScore = 0.0;
         if (reply->error() == QNetworkReply::NoError) {
+            bool overflow = false;
+            const QByteArray payload = NetGuard::readBounded(reply, NetGuard::kMaxJsonResponseBytes, &overflow);
             const QJsonArray results =
-                QJsonDocument::fromJson(reply->readAll()).object().value(QStringLiteral("results")).toArray();
+                overflow ? QJsonArray{}
+                         : QJsonDocument::fromJson(payload).object().value(QStringLiteral("results")).toArray();
             for (const QJsonValue &val : results) {
                 const QJsonObject item = val.toObject();
                 TrackMetadataCandidate cand;
@@ -348,8 +387,9 @@ void MetadataMatcher::applyCandidate(const Track &track, const TrackMetadataCand
     if (patched.trackNumber <= 0 && cand.trackNumber > 0)
         patched.trackNumber = cand.trackNumber;
 
-    // If the track already has artwork or no cover URL was returned, save metadata immediately.
-    if (!patched.artworkPath.isEmpty() || cand.artworkUrl.isEmpty()) {
+    const QUrl coverUrl(cand.artworkUrl);
+    // If the track already has artwork or no safe cover URL was returned, save metadata immediately.
+    if (!patched.artworkPath.isEmpty() || !NetGuard::isSafeArtworkUrl(coverUrl)) {
         if (m_database.applyMatchedTrackMetadata(track.id, patched))
             ++m_report.matched;
         else
@@ -358,12 +398,10 @@ void MetadataMatcher::applyCandidate(const Track &track, const TrackMetadataCand
         return;
     }
 
-    QNetworkRequest req(QUrl(cand.artworkUrl));
-    req.setTransferTimeout(10000);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(kUserAgent));
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    QNetworkRequest req = NetGuard::prepareRequest(coverUrl, 10000);
 
-    QNetworkReply *reply = m_network.get(req);
+    QNetworkReply *reply = network().get(req);
+    NetGuard::enforceResponseSizeCap(reply, NetGuard::kMaxArtworkResponseBytes);
     m_activeReplies.insert(reply);
     connect(reply, &QNetworkReply::finished, this, [this, reply, trackId = track.id, patched]() mutable {
         m_activeReplies.remove(reply);
@@ -373,19 +411,43 @@ void MetadataMatcher::applyCandidate(const Track &track, const TrackMetadataCand
             return;
         }
 
-        if (reply->error() == QNetworkReply::NoError) {
-            const QString contentType = reply->header(QNetworkRequest::ContentTypeHeader).toString();
-            const ArtworkResult art = m_cache.storeRemote(reply->readAll(), contentType);
-            if (!art.path.isEmpty()) {
-                patched.artworkPath = art.path;
-                patched.artworkAccent = art.accent;
-            }
+        bool overflow = false;
+        const QString contentType = reply->header(QNetworkRequest::ContentTypeHeader).toString();
+        const QByteArray rawBytes =
+            reply->error() == QNetworkReply::NoError
+                ? NetGuard::readBounded(reply, NetGuard::kMaxArtworkResponseBytes, &overflow)
+                : QByteArray{};
+
+        if (overflow || rawBytes.isEmpty()) {
+            if (m_database.applyMatchedTrackMetadata(trackId, patched))
+                ++m_report.matched;
+            else
+                ++m_report.failed;
+            completeOne();
+            return;
         }
 
-        if (m_database.applyMatchedTrackMetadata(trackId, patched))
-            ++m_report.matched;
-        else
-            ++m_report.failed;
-        completeOne();
+        auto *watcher = new QFutureWatcher<ArtworkResult>(this);
+        connect(watcher, &QFutureWatcher<ArtworkResult>::finished, this,
+                [this, watcher, trackId, patched]() mutable {
+                    const ArtworkResult art = watcher->result();
+                    watcher->deleteLater();
+                    if (m_cancelRequested || !m_running) {
+                        completeOne();
+                        return;
+                    }
+                    if (!art.path.isEmpty()) {
+                        patched.artworkPath = art.path;
+                        patched.artworkAccent = art.accent;
+                    }
+                    if (m_database.applyMatchedTrackMetadata(trackId, patched))
+                        ++m_report.matched;
+                    else
+                        ++m_report.failed;
+                    completeOne();
+                });
+        watcher->setFuture(QtConcurrent::run([cache = &m_cache, rawBytes, contentType]() {
+            return cache->storeRemote(rawBytes, contentType);
+        }));
     });
 }

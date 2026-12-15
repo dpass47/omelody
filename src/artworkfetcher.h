@@ -1,15 +1,18 @@
 #pragma once
 
-#include <QNetworkAccessManager>
 #include <QObject>
 #include <QSet>
 #include <QString>
 #include <QVector>
 
+#include <functional>
+#include <memory>
+
 #include "models.h"
 
 class ArtworkCache;
 class Database;
+class QNetworkAccessManager;
 class QNetworkReply;
 
 // Explicit, user-triggered concurrent artwork lookup across iTunes Album Search,
@@ -20,6 +23,9 @@ class ArtworkFetcher : public QObject {
 
 public:
     explicit ArtworkFetcher(Database &database, ArtworkCache &cache, QObject *parent = nullptr);
+    ~ArtworkFetcher() override;
+
+    void setNetworkProvider(std::function<QNetworkAccessManager *()> provider);
 
     bool running() const { return m_running; }
     int progressCurrent() const { return m_progressCurrent; }
@@ -38,6 +44,7 @@ signals:
     void finished(const ArtworkFetchReport &report, bool canceled);
 
 private:
+    QNetworkAccessManager &network();
     void pumpQueue();
     void lookupAlbum(const Album &album);
     void queryItunesAlbum(const Album &album);
@@ -52,7 +59,8 @@ private:
 
     Database &m_database;
     ArtworkCache &m_cache;
-    QNetworkAccessManager m_network;
+    std::function<QNetworkAccessManager *()> m_networkProvider;
+    std::unique_ptr<QNetworkAccessManager> m_ownedNetwork;
     QSet<QNetworkReply *> m_activeReplies;
     QVector<Album> m_pending;
     int m_nextIndex = 0;

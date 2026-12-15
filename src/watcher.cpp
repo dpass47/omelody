@@ -3,6 +3,8 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
+#include <QFutureWatcher>
+#include <QtConcurrent>
 
 LibraryWatcher::LibraryWatcher(QObject *parent) : QObject(parent) {
     m_debounce.setSingleShot(true);
@@ -12,29 +14,51 @@ LibraryWatcher::LibraryWatcher(QObject *parent) : QObject(parent) {
 }
 
 void LibraryWatcher::setSources(const QVector<LibrarySource> &sources) {
+    QHash<qint64, QString> nextSources;
+    for (const LibrarySource &source : sources) {
+        if (QFileInfo(source.path).isDir())
+            nextSources.insert(source.id, source.path);
+    }
+
+    // Fast path: if the configured source roots have not changed, keep existing watches intact.
+    if (nextSources == m_sources)
+        return;
+
     const QStringList currentDirs = m_watcher.directories();
     if (!currentDirs.isEmpty())
         m_watcher.removePaths(currentDirs);
-    m_sources.clear();
+    m_sources = std::move(nextSources);
     m_pending.clear();
     m_debounce.stop();
 
-    for (const LibrarySource &source : sources) {
-        if (!QFileInfo(source.path).isDir())
-            continue;
-        m_sources.insert(source.id, source.path);
-        watchRecursively(source.id, source.path);
-    }
+    const QStringList roots = m_sources.values();
+    if (!roots.isEmpty())
+        scheduleAsyncWalk(roots);
 }
 
-void LibraryWatcher::watchRecursively(qint64, const QString &rootPath) {
-    QStringList dirs;
-    dirs << rootPath;
-    QDirIterator it(rootPath, QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable, QDirIterator::Subdirectories);
-    int limit = 2000;
-    while (it.hasNext() && limit-- > 0)
-        dirs << it.next();
-    m_watcher.addPaths(dirs);
+void LibraryWatcher::scheduleAsyncWalk(const QStringList &roots) {
+    const quint64 gen = ++m_generation;
+    auto *watcher = new QFutureWatcher<QStringList>(this);
+    connect(watcher, &QFutureWatcher<QStringList>::finished, this, [this, watcher, gen] {
+        const QStringList dirs = watcher->result();
+        watcher->deleteLater();
+        if (gen != m_generation || dirs.isEmpty())
+            return;
+        m_watcher.addPaths(dirs);
+    });
+
+    watcher->setFuture(QtConcurrent::run([roots]() {
+        QStringList dirs;
+        for (const QString &rootPath : roots) {
+            dirs << rootPath;
+            QDirIterator it(rootPath, QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable,
+                            QDirIterator::Subdirectories);
+            int limit = 2000;
+            while (it.hasNext() && limit-- > 0)
+                dirs << it.next();
+        }
+        return dirs;
+    }));
 }
 
 void LibraryWatcher::onDirectoryChanged(const QString &path) {

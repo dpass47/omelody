@@ -174,28 +174,53 @@ QString deviceIdentifier(GstDevice *device) {
     return fallback;
 }
 
-// In-place radix-2 Cooley-Tukey FFT on a power-of-two array.
-void fftInPlace(std::vector<std::complex<float>> &data) {
-    const size_t n = data.size();
-    for (size_t i = 1, j = 0; i < n; ++i) {
-        size_t bit = n >> 1;
-        for (; j & bit; bit >>= 1)
-            j ^= bit;
-        j ^= bit;
+// Precomputed tables for radix-2 Cooley-Tukey FFT of size 1024 (zero heap allocs, zero per-frame trig).
+struct FftTables1024 {
+    static constexpr size_t kN = 1024;
+    std::array<uint16_t, kN> bitRev{};
+    std::array<float, kN> hann{};
+    std::array<std::complex<float>, kN / 2> twiddles{};
+
+    FftTables1024() {
+        for (size_t i = 0; i < kN; ++i) {
+            size_t x = i;
+            size_t r = 0;
+            for (int b = 0; b < 10; ++b) {
+                r = (r << 1) | (x & 1u);
+                x >>= 1;
+            }
+            bitRev[i] = static_cast<uint16_t>(r);
+            hann[i] = 0.5f * (1.0f - std::cos(static_cast<float>(2.0 * kPi * static_cast<double>(i) / (kN - 1))));
+        }
+        for (size_t k = 0; k < kN / 2; ++k) {
+            const double angle = -2.0 * kPi * static_cast<double>(k) / static_cast<double>(kN);
+            twiddles[k] = {static_cast<float>(std::cos(angle)), static_cast<float>(std::sin(angle))};
+        }
+    }
+};
+
+const FftTables1024 &fftTables() {
+    static const FftTables1024 tables;
+    return tables;
+}
+
+void fftInPlace1024(std::array<std::complex<float>, 1024> &data) {
+    const auto &t = fftTables();
+    constexpr size_t n = FftTables1024::kN;
+    for (size_t i = 0; i < n; ++i) {
+        const size_t j = t.bitRev[i];
         if (i < j)
             std::swap(data[i], data[j]);
     }
     for (size_t len = 2; len <= n; len <<= 1) {
-        const float angle = static_cast<float>(-2.0 * kPi / static_cast<double>(len));
-        const std::complex<float> wlen(std::cos(angle), std::sin(angle));
+        const size_t half = len >> 1;
+        const size_t step = n / len;
         for (size_t i = 0; i < n; i += len) {
-            std::complex<float> w(1.0f, 0.0f);
-            for (size_t j = 0; j < len / 2; ++j) {
+            for (size_t j = 0; j < half; ++j) {
                 const auto u = data[i + j];
-                const auto v = data[i + j + len / 2] * w;
+                const auto v = data[i + j + half] * t.twiddles[j * step];
                 data[i + j] = u + v;
-                data[i + j + len / 2] = u - v;
-                w *= wlen;
+                data[i + j + half] = u - v;
             }
         }
     }
@@ -211,8 +236,8 @@ AudioEngine::AudioEngine(bool useFakeSink, QObject *parent) : QObject(parent), m
     connect(&m_fadeTimer, &QTimer::timeout, this, &AudioEngine::updateCrossfade);
 
     m_outputDevices.append({QString(), tr("System default"), true});
-    if (!m_useFakeSink)
-        startDeviceMonitor();
+    // Defer GStreamer + PipeWire/PulseAudio probing until prewarm() or Settings opens
+    // so cold launch paints the first frame immediately.
 }
 
 AudioEngine::~AudioEngine() {
@@ -260,7 +285,26 @@ QString AudioEngine::statusString() const {
     }
 }
 
+void AudioEngine::prewarm() {
+    if (m_useFakeSink)
+        return;
+    if (!m_outputDeviceId.isEmpty())
+        ensureDeviceMonitor();
+    if (!m_playbin && ensurePipeline(nullptr) && m_playbin) {
+        // Bring playbin + audio sink to READY while idle so first Play click starts instantly.
+        gst_element_set_state(m_playbin, GST_STATE_READY);
+    }
+}
+
+void AudioEngine::ensureDeviceMonitor() {
+    if (m_useFakeSink || m_deviceMonitor)
+        return;
+    startDeviceMonitor();
+}
+
 void AudioEngine::startDeviceMonitor() {
+    if (m_deviceMonitor)
+        return;
     ensureGstInitialized();
     m_deviceMonitor = gst_device_monitor_new();
     if (!m_deviceMonitor)
@@ -279,6 +323,10 @@ void AudioEngine::startDeviceMonitor() {
 }
 
 void AudioEngine::refreshOutputDevices() {
+    if (!m_useFakeSink && !m_deviceMonitor) {
+        startDeviceMonitor();
+        return;
+    }
     QVector<OutputDevice> list;
     list.append({QString(), tr("System default"), true});
 
@@ -316,19 +364,23 @@ _GstElement *AudioEngine::createSinkForDevice(const QString &deviceId) {
         return nullptr;
     }
 
-    if (!deviceId.isEmpty() && m_deviceMonitor) {
-        GList *devices = gst_device_monitor_get_devices(m_deviceMonitor);
-        GstElement *matchedSink = nullptr;
-        for (GList *it = devices; it != nullptr; it = it->next) {
-            auto *dev = static_cast<GstDevice *>(it->data);
-            if (deviceIdentifier(dev) == deviceId) {
-                matchedSink = gst_device_create_element(dev, nullptr);
-                break;
+    if (!deviceId.isEmpty()) {
+        if (!m_deviceMonitor)
+            startDeviceMonitor();
+        if (m_deviceMonitor) {
+            GList *devices = gst_device_monitor_get_devices(m_deviceMonitor);
+            GstElement *matchedSink = nullptr;
+            for (GList *it = devices; it != nullptr; it = it->next) {
+                auto *dev = static_cast<GstDevice *>(it->data);
+                if (deviceIdentifier(dev) == deviceId) {
+                    matchedSink = gst_device_create_element(dev, nullptr);
+                    break;
+                }
             }
+            g_list_free_full(devices, gst_object_unref);
+            if (matchedSink)
+                return matchedSink;
         }
-        g_list_free_full(devices, gst_object_unref);
-        if (matchedSink)
-            return matchedSink;
     }
 
     return gst_element_factory_make("autoaudiosink", "omelody-audiosink");
@@ -458,7 +510,8 @@ bool AudioEngine::ensurePipeline(QString *error) {
 
 bool AudioEngine::playFile(const QString &filePath, int fallbackDurationSeconds, double startPositionSeconds,
                            bool fadeIn, QString *error) {
-    if (!QFileInfo::exists(filePath) || !QFileInfo(filePath).isFile()) {
+    const QFileInfo fi(filePath);
+    if (!fi.exists() || !fi.isFile()) {
         if (error)
             *error = QStringLiteral("File is unavailable: %1").arg(filePath);
         return false;
@@ -470,7 +523,9 @@ bool AudioEngine::playFile(const QString &filePath, int fallbackDurationSeconds,
     m_crossfadeTriggered = false;
     m_currentFilePath = filePath;
     m_currentFallbackDuration = fallbackDurationSeconds;
-    m_pendingSeekSeconds = startPositionSeconds > 0.5 ? startPositionSeconds : -1.0;
+    const bool hasResumeSeek = std::isfinite(startPositionSeconds) && startPositionSeconds > 0.5;
+    m_pendingSeekSeconds = hasResumeSeek ? qMin(startPositionSeconds, 86400.0 * 30.0) : -1.0;
+    m_playAfterPendingSeek = hasResumeSeek;
 
     const QByteArray uri = QUrl::fromLocalFile(filePath).toEncoded();
     gst_element_set_state(m_playbin, GST_STATE_READY);
@@ -492,8 +547,13 @@ bool AudioEngine::playFile(const QString &filePath, int fallbackDurationSeconds,
         }
     }
 
-    const GstStateChangeReturn ret = gst_element_set_state(m_playbin, GST_STATE_PLAYING);
+    // When resuming at a saved position, preroll in PAUSED so onBusAsyncDone() can seek
+    // cleanly before audible playback starts (eliminates 0:00 audio blip & double preroll).
+    const GstState targetState = hasResumeSeek ? GST_STATE_PAUSED : GST_STATE_PLAYING;
+    const GstStateChangeReturn ret = gst_element_set_state(m_playbin, targetState);
     if (ret == GST_STATE_CHANGE_FAILURE) {
+        m_pendingSeekSeconds = -1.0;
+        m_playAfterPendingSeek = false;
         if (error)
             *error = QStringLiteral("GStreamer could not start playback.");
         return false;
@@ -501,7 +561,7 @@ bool AudioEngine::playFile(const QString &filePath, int fallbackDurationSeconds,
 
     resetAnalysisBuffers();
     m_status = Status::Playing;
-    m_positionSeconds = startPositionSeconds > 0.5 ? startPositionSeconds : 0.0;
+    m_positionSeconds = hasResumeSeek ? m_pendingSeekSeconds : 0.0;
     m_durationSeconds = fallbackDurationSeconds > 0 ? static_cast<double>(fallbackDurationSeconds) : 0.0;
     m_positionTimer.start();
 
@@ -547,6 +607,7 @@ void AudioEngine::stop() {
     m_fadeTimer.stop();
     m_gaplessQueued.store(false, std::memory_order_relaxed);
     m_pendingSeekSeconds = -1.0;
+    m_playAfterPendingSeek = false;
     m_fadingIn = false;
     m_crossfadeTriggered = false;
     if (m_playbin)
@@ -559,10 +620,11 @@ void AudioEngine::stop() {
 }
 
 bool AudioEngine::seek(double positionSeconds, QString *error) {
-    if (!m_playbin || m_status == Status::Stopped)
+    if (!m_playbin || m_status == Status::Stopped || !std::isfinite(positionSeconds))
         return false;
-    const double clamped = m_durationSeconds > 0.0 ? qBound(0.0, positionSeconds, m_durationSeconds)
-                                                   : qMax(0.0, positionSeconds);
+    constexpr double kMaxSeekSeconds = 86400.0 * 30.0;
+    const double upper = m_durationSeconds > 0.0 ? m_durationSeconds : kMaxSeekSeconds;
+    const double clamped = qBound(0.0, positionSeconds, upper);
     const gint64 ns = static_cast<gint64>(clamped * 1e9);
     if (!gst_element_seek_simple(m_playbin, GST_FORMAT_TIME,
                                  static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT), ns)) {
@@ -580,6 +642,8 @@ bool AudioEngine::seek(double positionSeconds, QString *error) {
 }
 
 void AudioEngine::setVolume(double volume) {
+    if (!std::isfinite(volume))
+        return;
     m_volume = qBound(0.0, volume, 1.0);
     if (m_playbin)
         g_object_set(m_playbin, "volume", m_volume, nullptr);
@@ -760,10 +824,14 @@ void AudioEngine::onBusStreamStart() {
 void AudioEngine::onBusAsyncDone() {
     if (m_pendingSeekSeconds > 0.0 && m_playbin) {
         const double target = m_pendingSeekSeconds;
+        const bool shouldPlay = m_playAfterPendingSeek;
         m_pendingSeekSeconds = -1.0;
-        const gint64 ns = static_cast<gint64>(target * 1e9);
+        m_playAfterPendingSeek = false;
+        const gint64 ns = static_cast<gint64>(qBound(0.0, target, 86400.0 * 30.0) * 1e9);
         gst_element_seek_simple(m_playbin, GST_FORMAT_TIME,
                                 static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT), ns);
+        if (shouldPlay && m_status == Status::Playing)
+            gst_element_set_state(m_playbin, GST_STATE_PLAYING);
     }
     refreshTiming();
 }
@@ -961,33 +1029,50 @@ void AudioEngine::computeLogSpectrum(const float *pcm, int count, int sampleRate
     if (!pcm || count < 64)
         return;
 
-    const int n = kFftSize;
-    std::vector<std::complex<float>> fft(static_cast<size_t>(n), {0.0f, 0.0f});
+    constexpr int n = kFftSize;
+    std::array<std::complex<float>, n> fft{};
+    const auto &tables = fftTables();
     const int useCount = qMin(count, n);
-    for (int i = 0; i < useCount; ++i) {
-        const float hann = 0.5f * (1.0f - std::cos(static_cast<float>(2.0 * kPi * i / (useCount - 1))));
-        fft[static_cast<size_t>(i)] = {pcm[i] * hann, 0.0f};
+    if (useCount == n) {
+        for (int i = 0; i < n; ++i)
+            fft[static_cast<size_t>(i)] = {pcm[i] * tables.hann[static_cast<size_t>(i)], 0.0f};
+    } else {
+        for (int i = 0; i < useCount; ++i) {
+            const float hann = 0.5f * (1.0f - std::cos(static_cast<float>(2.0 * kPi * i / (useCount - 1))));
+            fft[static_cast<size_t>(i)] = {pcm[i] * hann, 0.0f};
+        }
     }
 
-    fftInPlace(fft);
+    fftInPlace1024(fft);
 
     const int nyquistBin = n / 2;
-    const double sr = static_cast<double>(qMax(8000, sampleRate));
-    const double minFreq = 32.0;
-    const double maxFreq = qMin(16500.0, sr * 0.48);
-    const double ratio = maxFreq / minFreq;
+    const int safeSr = qMax(8000, sampleRate);
 
+    // Cache log-spaced frequency bin edges per sample rate (thread-local, lock-free).
+    thread_local int cachedSr = 0;
+    thread_local std::array<std::pair<int, int>, AudioAnalysisFrame::kSpectrumBands> bandBins{};
+    if (cachedSr != safeSr) {
+        cachedSr = safeSr;
+        const double sr = static_cast<double>(safeSr);
+        const double minFreq = 32.0;
+        const double maxFreq = qMin(16500.0, sr * 0.48);
+        const double ratio = maxFreq / minFreq;
+        for (int band = 0; band < AudioAnalysisFrame::kSpectrumBands; ++band) {
+            const double f0 = minFreq * std::pow(ratio, static_cast<double>(band) / AudioAnalysisFrame::kSpectrumBands);
+            const double f1 =
+                minFreq * std::pow(ratio, static_cast<double>(band + 1) / AudioAnalysisFrame::kSpectrumBands);
+            const int b0 = qBound(1, static_cast<int>(std::floor(f0 * n / sr)), nyquistBin - 1);
+            const int b1 = qBound(b0 + 1, static_cast<int>(std::ceil(f1 * n / sr)), nyquistBin);
+            bandBins[static_cast<size_t>(band)] = {b0, b1};
+        }
+    }
+
+    constexpr float kNormInv = 1.0f / (static_cast<float>(n) * 0.25f);
     for (int band = 0; band < AudioAnalysisFrame::kSpectrumBands; ++band) {
-        const double f0 = minFreq * std::pow(ratio, static_cast<double>(band) / AudioAnalysisFrame::kSpectrumBands);
-        const double f1 =
-            minFreq * std::pow(ratio, static_cast<double>(band + 1) / AudioAnalysisFrame::kSpectrumBands);
-
-        int b0 = qBound(1, static_cast<int>(std::floor(f0 * n / sr)), nyquistBin - 1);
-        int b1 = qBound(b0 + 1, static_cast<int>(std::ceil(f1 * n / sr)), nyquistBin);
-
+        const auto [b0, b1] = bandBins[static_cast<size_t>(band)];
         float mag = 0.0f;
         for (int b = b0; b < b1; ++b) {
-            const float m = std::abs(fft[static_cast<size_t>(b)]) / (static_cast<float>(n) * 0.25f);
+            const float m = std::abs(fft[static_cast<size_t>(b)]) * kNormInv;
             mag = qMax(mag, m);
         }
 

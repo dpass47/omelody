@@ -131,8 +131,9 @@ struct PlaybackSettings {
     QString themeMode = QStringLiteral("desktop"); // "desktop", "dark", "amoled", "light"
     QString customAccent;                          // empty = follow desktop accent
     bool ambientGlow = true;
-    bool autoFetchLyrics = true;
-    bool autoFetchMissingOnLaunch = true;
+    bool autoFetchLyrics = false;
+    bool autoFetchMissingOnLaunch = false;
+    bool onboardingCompleted = false;
     QString visualizerPalette = QStringLiteral("auto"); // auto, theme, neon, sunset, aurora, fire, ocean, rainbow, custom
     QString visualizerCustomColor = QStringLiteral("#00f5d4");
     double visualizerSensitivity = 1.0;
@@ -208,7 +209,7 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     void setTracks(QVector<Track> tracks);
-    void setFavoriteIds(const QSet<qint64> &ids);
+    void setFavoriteIds(const QSet<qint64> &ids, bool emitSignal = true);
     void updateFavorite(qint64 trackId, bool favorite);
     const QVector<Track> &tracks() const { return m_tracks; }
     Q_INVOKABLE qint64 trackIdAt(int index) const;
@@ -301,6 +302,9 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     void setItems(QVector<QueueItem> items);
+    void insertItem(int index, const QueueItem &item);
+    void removeItemAt(int index);
+    void moveItem(int fromIndex, int toIndex);
     const QVector<QueueItem> &items() const { return m_items; }
 
 signals:

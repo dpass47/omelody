@@ -89,9 +89,9 @@ void TrackListModel::setTracks(QVector<Track> tracks) {
     emit countChanged();
 }
 
-void TrackListModel::setFavoriteIds(const QSet<qint64> &ids) {
+void TrackListModel::setFavoriteIds(const QSet<qint64> &ids, bool emitSignal) {
     m_favorites = ids;
-    if (!m_tracks.isEmpty())
+    if (emitSignal && !m_tracks.isEmpty())
         emit dataChanged(index(0), index(static_cast<int>(m_tracks.size()) - 1), {FavoriteRole});
 }
 
@@ -245,6 +245,37 @@ void QueueListModel::setItems(QVector<QueueItem> items) {
     m_items = std::move(items);
     endResetModel();
     emit countChanged();
+}
+
+void QueueListModel::insertItem(int row, const QueueItem &item) {
+    const int clamped = qBound(0, row, static_cast<int>(m_items.size()));
+    beginInsertRows(QModelIndex(), clamped, clamped);
+    m_items.insert(clamped, item);
+    endInsertRows();
+    emit countChanged();
+}
+
+void QueueListModel::removeItemAt(int row) {
+    if (row < 0 || row >= m_items.size())
+        return;
+    beginRemoveRows(QModelIndex(), row, row);
+    m_items.removeAt(row);
+    endRemoveRows();
+    emit countChanged();
+}
+
+void QueueListModel::moveItem(int fromIndex, int toIndex) {
+    const int n = static_cast<int>(m_items.size());
+    if (fromIndex < 0 || fromIndex >= n)
+        return;
+    const int clamped = qBound(0, toIndex, n - 1);
+    if (fromIndex == clamped)
+        return;
+    const int destRow = clamped > fromIndex ? clamped + 1 : clamped;
+    if (!beginMoveRows(QModelIndex(), fromIndex, fromIndex, QModelIndex(), destRow))
+        return;
+    m_items.move(fromIndex, clamped);
+    endMoveRows();
 }
 
 PlaylistListModel::PlaylistListModel(QObject *parent) : QAbstractListModel(parent) {}

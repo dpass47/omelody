@@ -79,6 +79,8 @@ public:
     // Output devices (PipeWire / PulseAudio via GstDeviceMonitor)
     QVector<OutputDevice> outputDevices() const { return m_outputDevices; }
     QString outputDevice() const { return m_outputDeviceId; }
+    void prewarm();
+    void ensureDeviceMonitor();
     void refreshOutputDevices();
     bool setOutputDevice(const QString &deviceId, QString *error = nullptr);
 
@@ -138,6 +140,7 @@ private:
     double m_positionSeconds = 0.0;
     double m_durationSeconds = 0.0;
     double m_pendingSeekSeconds = -1.0;
+    bool m_playAfterPendingSeek = false;
     double m_volume = 1.0;
     bool m_muted = false;
     QTimer m_positionTimer;

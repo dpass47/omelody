@@ -1,20 +1,22 @@
 #include "artworkfetcher.h"
 
+#include <QFutureWatcher>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QSet>
 #include <QUrlQuery>
+#include <QtConcurrent>
 
 #include "database.h"
+#include "netguard.h"
 #include "scanner.h"
 
 namespace {
-
-constexpr const char *kUserAgent = "Omelody/0.6 (https://github.com/omacom/omelody)";
 
 QStringList significantWords(const QString &text) {
     static const QSet<QString> kStop = {
@@ -54,6 +56,22 @@ double wordOverlap(const QString &a, const QString &b) {
 
 ArtworkFetcher::ArtworkFetcher(Database &database, ArtworkCache &cache, QObject *parent)
     : QObject(parent), m_database(database), m_cache(cache) {}
+
+ArtworkFetcher::~ArtworkFetcher() = default;
+
+void ArtworkFetcher::setNetworkProvider(std::function<QNetworkAccessManager *()> provider) {
+    m_networkProvider = std::move(provider);
+}
+
+QNetworkAccessManager &ArtworkFetcher::network() {
+    if (m_networkProvider) {
+        if (QNetworkAccessManager *shared = m_networkProvider())
+            return *shared;
+    }
+    if (!m_ownedNetwork)
+        m_ownedNetwork = std::make_unique<QNetworkAccessManager>();
+    return *m_ownedNetwork;
+}
 
 QString ArtworkFetcher::normalizedKey(const QString &value) {
     QString out;
@@ -249,11 +267,10 @@ void ArtworkFetcher::queryItunesAlbum(const Album &album) {
     query.addQueryItem(QStringLiteral("limit"), QStringLiteral("15"));
     url.setQuery(query);
 
-    QNetworkRequest req(url);
-    req.setTransferTimeout(9000);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(kUserAgent));
+    QNetworkRequest req = NetGuard::prepareRequest(url, 9000);
 
-    QNetworkReply *reply = m_network.get(req);
+    QNetworkReply *reply = network().get(req);
+    NetGuard::enforceResponseSizeCap(reply, NetGuard::kMaxJsonResponseBytes);
     m_activeReplies.insert(reply);
     connect(reply, &QNetworkReply::finished, this, [this, reply, album] {
         m_activeReplies.remove(reply);
@@ -266,8 +283,11 @@ void ArtworkFetcher::queryItunesAlbum(const Album &album) {
         QString bestUrl;
         double bestScore = 0.0;
         if (reply->error() == QNetworkReply::NoError) {
+            bool overflow = false;
+            const QByteArray payload = NetGuard::readBounded(reply, NetGuard::kMaxJsonResponseBytes, &overflow);
             const QJsonArray results =
-                QJsonDocument::fromJson(reply->readAll()).object().value(QStringLiteral("results")).toArray();
+                overflow ? QJsonArray{}
+                         : QJsonDocument::fromJson(payload).object().value(QStringLiteral("results")).toArray();
             for (const QJsonValue &val : results) {
                 const QJsonObject item = val.toObject();
                 const QString candTitle = item.value(QStringLiteral("collectionName")).toString();
@@ -308,11 +328,10 @@ void ArtworkFetcher::queryDeezerAlbum(const Album &album) {
     query.addQueryItem(QStringLiteral("limit"), QStringLiteral("12"));
     url.setQuery(query);
 
-    QNetworkRequest req(url);
-    req.setTransferTimeout(9000);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(kUserAgent));
+    QNetworkRequest req = NetGuard::prepareRequest(url, 9000);
 
-    QNetworkReply *reply = m_network.get(req);
+    QNetworkReply *reply = network().get(req);
+    NetGuard::enforceResponseSizeCap(reply, NetGuard::kMaxJsonResponseBytes);
     m_activeReplies.insert(reply);
     connect(reply, &QNetworkReply::finished, this, [this, reply, album] {
         m_activeReplies.remove(reply);
@@ -325,8 +344,11 @@ void ArtworkFetcher::queryDeezerAlbum(const Album &album) {
         QString bestUrl;
         double bestScore = 0.0;
         if (reply->error() == QNetworkReply::NoError) {
+            bool overflow = false;
+            const QByteArray payload = NetGuard::readBounded(reply, NetGuard::kMaxJsonResponseBytes, &overflow);
             const QJsonArray data =
-                QJsonDocument::fromJson(reply->readAll()).object().value(QStringLiteral("data")).toArray();
+                overflow ? QJsonArray{}
+                         : QJsonDocument::fromJson(payload).object().value(QStringLiteral("data")).toArray();
             for (const QJsonValue &val : data) {
                 const QJsonObject item = val.toObject();
                 const QString candTitle = item.value(QStringLiteral("title")).toString();
@@ -370,11 +392,10 @@ void ArtworkFetcher::queryItunesSong(const Album &album) {
     query.addQueryItem(QStringLiteral("limit"), QStringLiteral("15"));
     url.setQuery(query);
 
-    QNetworkRequest req(url);
-    req.setTransferTimeout(9000);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(kUserAgent));
+    QNetworkRequest req = NetGuard::prepareRequest(url, 9000);
 
-    QNetworkReply *reply = m_network.get(req);
+    QNetworkReply *reply = network().get(req);
+    NetGuard::enforceResponseSizeCap(reply, NetGuard::kMaxJsonResponseBytes);
     m_activeReplies.insert(reply);
     connect(reply, &QNetworkReply::finished, this, [this, reply, album] {
         m_activeReplies.remove(reply);
@@ -387,8 +408,11 @@ void ArtworkFetcher::queryItunesSong(const Album &album) {
         QString bestUrl;
         double bestScore = 0.0;
         if (reply->error() == QNetworkReply::NoError) {
+            bool overflow = false;
+            const QByteArray payload = NetGuard::readBounded(reply, NetGuard::kMaxJsonResponseBytes, &overflow);
             const QJsonArray results =
-                QJsonDocument::fromJson(reply->readAll()).object().value(QStringLiteral("results")).toArray();
+                overflow ? QJsonArray{}
+                         : QJsonDocument::fromJson(payload).object().value(QStringLiteral("results")).toArray();
             for (const QJsonValue &val : results) {
                 const QJsonObject item = val.toObject();
                 const QString candAlbum = item.value(QStringLiteral("collectionName")).toString();
@@ -423,12 +447,24 @@ void ArtworkFetcher::downloadCover(const Album &album, const QUrl &imageUrl, int
         return;
     }
 
-    QNetworkRequest req(imageUrl);
-    req.setTransferTimeout(10000);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(kUserAgent));
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    if (!NetGuard::isSafeArtworkUrl(imageUrl)) {
+        if (fallbackStage == 1) {
+            queryItunesAlbum(album);
+            return;
+        }
+        if (fallbackStage == 2) {
+            queryItunesSong(album);
+            return;
+        }
+        ++m_report.failed;
+        completeOne();
+        return;
+    }
 
-    QNetworkReply *reply = m_network.get(req);
+    QNetworkRequest req = NetGuard::prepareRequest(imageUrl, 10000);
+
+    QNetworkReply *reply = network().get(req);
+    NetGuard::enforceResponseSizeCap(reply, NetGuard::kMaxArtworkResponseBytes);
     m_activeReplies.insert(reply);
     connect(reply, &QNetworkReply::finished, this, [this, reply, album, fallbackStage] {
         m_activeReplies.remove(reply);
@@ -453,8 +489,9 @@ void ArtworkFetcher::downloadCover(const Album &album, const QUrl &imageUrl, int
         }
 
         const QString contentType = reply->header(QNetworkRequest::ContentTypeHeader).toString();
-        const ArtworkResult art = m_cache.storeRemote(reply->readAll(), contentType);
-        if (art.path.isEmpty()) {
+        bool overflow = false;
+        const QByteArray rawBytes = NetGuard::readBounded(reply, NetGuard::kMaxArtworkResponseBytes, &overflow);
+        if (overflow || rawBytes.isEmpty()) {
             if (fallbackStage == 1) {
                 queryItunesAlbum(album);
                 return;
@@ -464,11 +501,38 @@ void ArtworkFetcher::downloadCover(const Album &album, const QUrl &imageUrl, int
                 return;
             }
             ++m_report.failed;
-        } else if (m_database.setAlbumArtwork(album.title, album.artist, art.path, art.accent)) {
-            ++m_report.downloaded;
-        } else {
-            ++m_report.failed;
+            completeOne();
+            return;
         }
-        completeOne();
+
+        // Decode, downscale, compute accent, and save JPEG off the GUI thread.
+        auto *watcher = new QFutureWatcher<ArtworkResult>(this);
+        connect(watcher, &QFutureWatcher<ArtworkResult>::finished, this, [this, watcher, album, fallbackStage] {
+            const ArtworkResult art = watcher->result();
+            watcher->deleteLater();
+            if (m_cancelRequested || !m_running) {
+                completeOne();
+                return;
+            }
+            if (art.path.isEmpty()) {
+                if (fallbackStage == 1) {
+                    queryItunesAlbum(album);
+                    return;
+                }
+                if (fallbackStage == 2) {
+                    queryItunesSong(album);
+                    return;
+                }
+                ++m_report.failed;
+            } else if (m_database.setAlbumArtwork(album.title, album.artist, art.path, art.accent)) {
+                ++m_report.downloaded;
+            } else {
+                ++m_report.failed;
+            }
+            completeOne();
+        });
+        watcher->setFuture(QtConcurrent::run([cache = &m_cache, rawBytes, contentType]() {
+            return cache->storeRemote(rawBytes, contentType);
+        }));
     });
 }

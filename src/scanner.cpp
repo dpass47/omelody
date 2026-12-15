@@ -24,6 +24,12 @@ namespace {
 
 constexpr qint64 kMaxArtworkBytes = 20 * 1024 * 1024;
 constexpr int kMaxCachedDimension = 600;
+constexpr int kMaxDecodedDimension = 8192;
+
+bool isAllowedImageFormat(const QByteArray &fmt) {
+    const QByteArray lower = fmt.toLower();
+    return lower == "jpeg" || lower == "jpg" || lower == "png" || lower == "gif" || lower == "webp";
+}
 
 QString cleanTagString(const TagLib::String &value) {
     return QString::fromUtf8(value.toCString(true)).trimmed();
@@ -146,12 +152,19 @@ ArtworkResult ArtworkCache::storeBytes(const QByteArray &data, const QString &ex
         }
     }
 
-    // Decode with a bounded allocation limit so malformed images cannot blow memory.
-    QImageReader::setAllocationLimit(64);
+    // Allowlist raster image formats and cap decoded dimensions BEFORE reading pixels
+    // so SVG / malformed headers cannot invoke unexpected plugins or blow memory.
     QBuffer buf;
     buf.setData(data);
     buf.open(QIODevice::ReadOnly);
     QImageReader reader(&buf);
+    if (!isAllowedImageFormat(reader.format()))
+        return {};
+    const QSize declaredSize = reader.size();
+    if (!declaredSize.isValid() || declaredSize.width() <= 0 || declaredSize.height() <= 0
+        || declaredSize.width() > kMaxDecodedDimension || declaredSize.height() > kMaxDecodedDimension) {
+        return {};
+    }
     reader.setAutoTransform(true);
     QImage image = reader.read();
     if (image.isNull())
@@ -220,7 +233,9 @@ ArtworkResult ArtworkCache::storeSidecar(const QString &directoryPath) {
         QFile f(info.absoluteFilePath());
         if (!f.open(QIODevice::ReadOnly))
             continue;
-        const QByteArray bytes = f.readAll();
+        const QByteArray bytes = f.read(kMaxArtworkBytes + 1);
+        if (bytes.isEmpty() || bytes.size() > kMaxArtworkBytes)
+            continue;
         ArtworkResult res = storeBytes(bytes, ext == QStringLiteral("jpeg") ? QStringLiteral("jpg") : ext);
         if (!res.path.isEmpty())
             return res;
@@ -235,8 +250,11 @@ ArtworkResult ArtworkCache::storeLocalFile(const QString &filePath) {
     QFile f(filePath);
     if (!f.open(QIODevice::ReadOnly))
         return {};
+    const QByteArray bytes = f.read(kMaxArtworkBytes + 1);
+    if (bytes.isEmpty() || bytes.size() > kMaxArtworkBytes)
+        return {};
     const QString ext = info.suffix().toLower();
-    return storeBytes(f.readAll(), ext == QStringLiteral("jpeg") ? QStringLiteral("jpg") : ext);
+    return storeBytes(bytes, ext == QStringLiteral("jpeg") ? QStringLiteral("jpg") : ext);
 }
 
 int ArtworkCache::pruneUnused(const QSet<QString> &referencedPaths) {
@@ -391,13 +409,19 @@ ScanOutcome LibraryScanner::scanFolder(const QString &rootPath, ArtworkCache &ar
 
 bool LibraryScanner::writeTrackTags(const QString &filePath, Track &track, QString *error) {
     const QFileInfo info(filePath);
-    if (!info.exists() || !info.isFile()) {
+    if (!info.exists() || !info.isFile() || info.isSymLink()) {
         if (error)
-            *error = QStringLiteral("Audio file does not exist: %1").arg(filePath);
+            *error = QStringLiteral("Audio file does not exist or is not a regular file: %1").arg(filePath);
+        return false;
+    }
+    const QString canonical = info.canonicalFilePath();
+    if (canonical.isEmpty() || !isSupportedExtension(canonical)) {
+        if (error)
+            *error = QStringLiteral("Unsupported audio file for tag editing.");
         return false;
     }
 
-    const QByteArray localPath = QFile::encodeName(filePath);
+    const QByteArray localPath = QFile::encodeName(canonical);
     TagLib::FileRef ref(localPath.constData(), false);
     if (ref.isNull() || !ref.tag()) {
         if (error)

@@ -7,7 +7,6 @@ import QtQuick.Layouts
 // Mutually exclusive with the Visualizer stage so lyrics stay crisp and unobstructed.
 Rectangle {
     id: root
-    objectName: "lyricsPane"
 
     property color appBackground: theme.background
     property color panelColor: theme.light ? Qt.darker(theme.background, 1.04) : Qt.lighter(theme.background, 1.12)

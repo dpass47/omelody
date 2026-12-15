@@ -1,16 +1,19 @@
 #pragma once
 
-#include <QNetworkAccessManager>
 #include <QObject>
 #include <QSet>
 #include <QString>
 #include <QUrl>
 #include <QVector>
 
+#include <functional>
+#include <memory>
+
 #include "database.h"
 #include "models.h"
 #include "scanner.h"
 
+class QNetworkAccessManager;
 class QNetworkReply;
 
 struct TrackMatchHint {
@@ -44,12 +47,15 @@ class MetadataMatcher : public QObject {
 
 public:
     MetadataMatcher(Database &database, ArtworkCache &cache, QObject *parent = nullptr);
+    ~MetadataMatcher() override;
+
+    void setNetworkProvider(std::function<QNetworkAccessManager *()> provider);
 
     bool running() const { return m_running; }
     int progressCurrent() const { return m_progressCurrent; }
     int progressTotal() const { return m_progressTotal; }
 
-    void startBatch();
+    void startBatch(bool unattendedBackground = false);
     void matchSingleTrack(const Track &track);
     void cancel();
 
@@ -63,6 +69,7 @@ signals:
     void finished(const MetadataMatchReport &report, bool canceled);
 
 private:
+    QNetworkAccessManager &network();
     void startTracks(QVector<Track> tracks);
     void pumpQueue();
     void completeOne();
@@ -74,7 +81,8 @@ private:
 
     Database &m_database;
     ArtworkCache &m_cache;
-    QNetworkAccessManager m_network;
+    std::function<QNetworkAccessManager *()> m_networkProvider;
+    std::unique_ptr<QNetworkAccessManager> m_ownedNetwork;
 
     bool m_running = false;
     bool m_cancelRequested = false;

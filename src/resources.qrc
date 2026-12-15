@@ -7,6 +7,7 @@
         <file alias="LyricsPane.qml">LyricsPane.qml</file>
         <file alias="MiniPlayerView.qml">MiniPlayerView.qml</file>
         <file alias="NowPlayingPane.qml">NowPlayingPane.qml</file>
+        <file alias="OnboardingSheet.qml">OnboardingSheet.qml</file>
         <file alias="PlaylistCollage.qml">PlaylistCollage.qml</file>
         <file alias="SleekButton.qml">SleekButton.qml</file>
         <file alias="SleekIconButton.qml">SleekIconButton.qml</file>

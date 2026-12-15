@@ -25,6 +25,7 @@ void DesktopNotifier::notifyTrack(const QString &title, const QString &artist, c
     QString body = artist;
     if (!album.isEmpty())
         body = body.isEmpty() ? album : (body + QStringLiteral(" — ") + album);
+    body = body.toHtmlEscaped();
 
     QVariantMap hints;
     hints.insert(QStringLiteral("desktop-entry"), QStringLiteral("omelody"));

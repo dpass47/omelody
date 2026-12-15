@@ -1,13 +1,16 @@
 #pragma once
 
-#include <QNetworkAccessManager>
 #include <QObject>
 #include <QSet>
 #include <QString>
 #include <QVector>
 
+#include <functional>
+#include <memory>
+
 #include "models.h"
 
+class QNetworkAccessManager;
 class QNetworkReply;
 
 struct LyricsFetchReport {
@@ -25,6 +28,9 @@ class LyricsFetcher : public QObject {
 
 public:
     explicit LyricsFetcher(QString cacheDir, QObject *parent = nullptr);
+    ~LyricsFetcher() override;
+
+    void setNetworkProvider(std::function<QNetworkAccessManager *()> provider);
 
     QString cacheDir() const { return m_cacheDir; }
     bool batchRunning() const { return m_batchRunning; }
@@ -51,6 +57,7 @@ signals:
     void batchFinished(const LyricsFetchReport &report, bool canceled);
 
 private:
+    QNetworkAccessManager &network();
     void queryGetApi(const Track &track, bool isBatch);
     void querySearchApi(const Track &track, bool isBatch);
     void finishSingle(qint64 trackId, bool found, bool synced);
@@ -59,7 +66,8 @@ private:
     void finishBatch(bool wasCanceled);
 
     QString m_cacheDir;
-    QNetworkAccessManager m_network;
+    std::function<QNetworkAccessManager *()> m_networkProvider;
+    std::unique_ptr<QNetworkAccessManager> m_ownedNetwork;
 
     // Single-track state
     qint64 m_singleTrackId = 0;
@@ -68,6 +76,8 @@ private:
     // Concurrent batch state
     bool m_batchRunning = false;
     bool m_batchCancel = false;
+    bool m_batchPreparing = false;
+    quint64 m_batchGeneration = 0;
     QVector<Track> m_pending;
     int m_nextIndex = 0;
     int m_inFlight = 0;

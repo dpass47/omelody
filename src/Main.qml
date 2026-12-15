@@ -110,6 +110,9 @@ ApplicationWindow {
     property bool visualizerOpen: false
     property bool settingsOpen: false
     property bool statsOpen: false
+    property bool onboardingOpen: !backend.onboardingCompleted
+    property bool settingsHexFocused: false
+    property bool vizHexFocused: false
     property bool visualizerCustomizeOpen: false
     property bool miniPlayer: false
     property bool fullscreenVisualizer: false
@@ -231,6 +234,8 @@ ApplicationWindow {
         fullscreenVisualizer = false
         statsOpen = false
         settingsOpen = !settingsOpen
+        if (settingsOpen)
+            backend.refreshOutputDevices()
     }
 
     function toggleStats() {
@@ -267,7 +272,8 @@ ApplicationWindow {
     }
 
     // Single-key shortcuts are disabled while typing in search, theme hex input, or dialogs.
-    readonly property bool typing: searchField.activeFocus || customHexField.activeFocus || vizCustomHexField.activeFocus
+    readonly property bool typing: searchField.activeFocus || win.settingsHexFocused || win.vizHexFocused
+                                   || win.onboardingOpen
                                    || newPlaylistDialog.opened || renamePlaylistDialog.opened
                                    || playlistPickerPopup.opened || eqPopup.opened || trackInfoDialog.opened
 
@@ -363,7 +369,10 @@ ApplicationWindow {
         enabled: !helpPopup.opened && !newPlaylistDialog.opened && !renamePlaylistDialog.opened
                  && !playlistPickerPopup.opened && !eqPopup.opened && !trackInfoDialog.opened
         onActivated: {
-            if (win.miniPlayer) {
+            if (win.onboardingOpen) {
+                backend.completeOnboarding()
+                win.onboardingOpen = false
+            } else if (win.miniPlayer) {
                 win.toggleMiniPlayer()
             } else if (win.settingsOpen) {
                 win.settingsOpen = false
@@ -2351,29 +2360,35 @@ ApplicationWindow {
                         }
                     }
 
-                    // Visualizer Stage Overlay (toggled from the bottom player bar or V, keeping library underneath)
-                    Rectangle {
+                    // Visualizer Stage Overlay (lazily instantiated on demand for fast launch)
+                    Loader {
                         id: visualizerOverlay
                         objectName: "visualizerOverlay"
                         anchors.fill: parent
                         z: 5
-                        visible: win.visualizerOpen || win.fullscreenVisualizer
-                        color: win.appBackground
+                        active: win.visualizerOpen || win.fullscreenVisualizer
+                        visible: active
+                        onActiveChanged: if (!active) win.vizHexFocused = false
 
-                        onVisibleChanged: {
-                            if (visible && !backend.reducedMotion)
-                                vizOverlayAnim.restart()
-                        }
+                        sourceComponent: Rectangle {
+                            id: visualizerOverlayContent
+                            anchors.fill: parent
+                            color: win.appBackground
 
-                        NumberAnimation {
-                            id: vizOverlayAnim
-                            target: visualizerOverlay
-                            property: "opacity"
-                            from: 0.0
-                            to: 1.0
-                            duration: 180
-                            easing.type: Easing.OutCubic
-                        }
+                            Component.onCompleted: {
+                                if (!backend.reducedMotion)
+                                    vizOverlayAnim.restart()
+                            }
+
+                            NumberAnimation {
+                                id: vizOverlayAnim
+                                target: visualizerOverlayContent
+                                property: "opacity"
+                                from: 0.0
+                                to: 1.0
+                                duration: 180
+                                easing.type: Easing.OutCubic
+                            }
 
                         // Subtle ambient wash matching the rest of the workspace
                         Rectangle {
@@ -2592,6 +2607,7 @@ ApplicationWindow {
                                                         visible: backend.visualizerPalette === "custom"
                                                         width: 92
                                                         implicitHeight: 26
+                                                        onActiveFocusChanged: win.vizHexFocused = activeFocus
                                                         placeholderText: "#00f5d4"
                                                         text: backend.visualizerCustomColor
                                                         font.pixelSize: 11
@@ -2925,52 +2941,65 @@ ApplicationWindow {
                                         }
                                     }
                                 }
+                        }
                     }
 
-                    // Dedicated Karaoke Lyrics Stage (mutually exclusive with Visualizer)
-                    LyricsPane {
-                        id: lyricsPaneItem
+                    // Dedicated Karaoke Lyrics Stage (lazily instantiated on demand; mutually exclusive with Visualizer)
+                    Loader {
+                        id: lyricsPaneLoader
+                        objectName: "lyricsPane"
                         anchors.fill: parent
                         z: 6
-                        visible: win.lyricsOpen && !win.fullscreenVisualizer
-                        appBackground: win.appBackground
-                        panelColor: win.panelColor
-                        borderColor: win.borderColor
-                        appAccent: win.appAccent
-                        appAccentForeground: win.appAccentForeground
-                        appForeground: win.appForeground
-                        mutedColor: win.mutedColor
-                        selectionColor: win.selectionColor
-                        ambientTint: win.ambientTint
-                        appLight: win.appLight
-                        onVisibleChanged: if (visible && !backend.reducedMotion) lyricsFadeAnim.restart()
-                        NumberAnimation {
-                            id: lyricsFadeAnim
-                            target: lyricsPaneItem
-                            property: "opacity"
-                            from: 0.0
-                            to: 1.0
-                            duration: 180
-                            easing.type: Easing.OutCubic
+                        active: win.lyricsOpen && !win.fullscreenVisualizer
+                        visible: active
+
+                        sourceComponent: LyricsPane {
+                            id: lyricsPaneItem
+                            anchors.fill: parent
+                            appBackground: win.appBackground
+                            panelColor: win.panelColor
+                            borderColor: win.borderColor
+                            appAccent: win.appAccent
+                            appAccentForeground: win.appAccentForeground
+                            appForeground: win.appForeground
+                            mutedColor: win.mutedColor
+                            selectionColor: win.selectionColor
+                            ambientTint: win.ambientTint
+                            appLight: win.appLight
+                            Component.onCompleted: if (!backend.reducedMotion) lyricsFadeAnim.restart()
+                            NumberAnimation {
+                                id: lyricsFadeAnim
+                                target: lyricsPaneItem
+                                property: "opacity"
+                                from: 0.0
+                                to: 1.0
+                                duration: 180
+                                easing.type: Easing.OutCubic
+                            }
+                            onCloseRequested: win.lyricsOpen = false
                         }
-                        onCloseRequested: win.lyricsOpen = false
                     }
 
-                    // Settings Modal Sheet (opened from sidebar footer gear or Ctrl+, without losing library view)
-                    Item {
+                    // Settings Modal Sheet (lazily instantiated on demand for fast launch)
+                    Loader {
                         id: settingsSheet
                         objectName: "settingsSheet"
                         parent: win.contentItem
                         anchors.fill: parent
                         z: 40
-                        visible: win.settingsOpen
-                        LayoutMirroring.enabled: win.rightToLeft
-                        LayoutMirroring.childrenInherit: true
+                        active: win.settingsOpen
+                        visible: active
+                        onActiveChanged: if (!active) win.settingsHexFocused = false
 
-                        onVisibleChanged: {
-                            if (visible && !backend.reducedMotion)
-                                settingsOpenAnim.restart()
-                        }
+                        sourceComponent: Item {
+                            anchors.fill: parent
+                            LayoutMirroring.enabled: win.rightToLeft
+                            LayoutMirroring.childrenInherit: true
+
+                            Component.onCompleted: {
+                                if (!backend.reducedMotion)
+                                    settingsOpenAnim.restart()
+                            }
 
                         ParallelAnimation {
                             id: settingsOpenAnim
@@ -3278,6 +3307,7 @@ ApplicationWindow {
                                                             implicitHeight: 30
                                                             topPadding: 4
                                                             bottomPadding: 4
+                                                            onActiveFocusChanged: win.settingsHexFocused = activeFocus
                                                             placeholderText: "#1db954"
                                                             text: backend.customAccent
                                                             font.pixelSize: 12
@@ -4059,34 +4089,77 @@ ApplicationWindow {
                                                         onToggled: backend.setReducedMotion(checked)
                                                     }
                                                 }
+
+                                                Rectangle { Layout.fillWidth: true; height: 1; color: win.borderColor }
+
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    ColumnLayout {
+                                                        Layout.fillWidth: true
+                                                        spacing: 2
+                                                        Label { text: qsTr("Setup walkthrough"); color: win.appForeground; font.bold: true }
+                                                        Label {
+                                                            text: qsTr("Re-open the quick setup wizard for library, privacy, and theme defaults")
+                                                            color: win.mutedColor
+                                                            font.pixelSize: 12
+                                                            wrapMode: Text.WordWrap
+                                                            Layout.fillWidth: true
+                                                        }
+                                                    }
+                                                    SleekButton {
+                                                        variant: "subtle"
+                                                        text: qsTr("Run setup walkthrough")
+                                                        implicitHeight: 32
+                                                        cornerRadius: 8
+                                                        fontSize: 12
+                                                        boldText: true
+                                                        accentColor: win.appAccent
+                                                        accentForeground: win.appAccentForeground
+                                                        foregroundColor: win.appForeground
+                                                        mutedColor: win.mutedColor
+                                                        reducedMotion: backend.reducedMotion
+                                                        onClicked: {
+                                                            win.settingsOpen = false
+                                                            win.onboardingOpen = true
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
+                        }
                     }
                 }
 
-                // Now Playing Detail Pane (Spotify-style right panel)
-                NowPlayingPane {
-                    id: nowPlayingPaneItem
-                    visible: win.nowPlayingOpen && !win.fullscreenVisualizer
+                // Now Playing Detail Pane (lazily instantiated on demand)
+                Loader {
+                    id: nowPlayingPaneLoader
+                    objectName: "nowPlayingPane"
+                    active: win.nowPlayingOpen && !win.fullscreenVisualizer
+                    visible: active
                     Layout.preferredWidth: win.rightPaneWidth
                     Layout.fillHeight: true
-                    panelColor: win.panelColor
-                    surfaceColor: win.surfaceColor
-                    borderColor: win.borderColor
-                    appAccent: win.appAccent
-                    appForeground: win.appForeground
-                    mutedColor: win.mutedColor
-                    onVisibleChanged: if (visible && !backend.reducedMotion) npFadeAnim.restart()
-                    NumberAnimation { id: npFadeAnim; target: nowPlayingPaneItem; property: "opacity"; from: 0.0; to: 1.0; duration: 160; easing.type: Easing.OutCubic }
                     Behavior on Layout.preferredWidth { NumberAnimation { duration: win.uiAnimMs; easing.type: Easing.OutCubic } }
-                    onCloseRequested: win.nowPlayingOpen = false
-                    onOpenLyricsRequested: win.toggleLyrics()
-                    onOpenEqRequested: eqPopup.open()
-                    onOpenInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
+
+                    sourceComponent: NowPlayingPane {
+                        id: nowPlayingPaneItem
+                        anchors.fill: parent
+                        panelColor: win.panelColor
+                        surfaceColor: win.surfaceColor
+                        borderColor: win.borderColor
+                        appAccent: win.appAccent
+                        appForeground: win.appForeground
+                        mutedColor: win.mutedColor
+                        Component.onCompleted: if (!backend.reducedMotion) npFadeAnim.restart()
+                        NumberAnimation { id: npFadeAnim; target: nowPlayingPaneItem; property: "opacity"; from: 0.0; to: 1.0; duration: 160; easing.type: Easing.OutCubic }
+                        onCloseRequested: win.nowPlayingOpen = false
+                        onOpenLyricsRequested: win.toggleLyrics()
+                        onOpenEqRequested: eqPopup.open()
+                        onOpenInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
+                    }
                 }
 
                 // Queue side pane
@@ -5112,35 +5185,70 @@ ApplicationWindow {
         }
     }
 
-    // Private local Listening Stats sheet (shortcut: S)
-    StatsSheet {
+    // Private local Listening Stats sheet (lazily instantiated on demand; shortcut: S)
+    Loader {
+        id: statsSheetLoader
+        objectName: "statsSheet"
         parent: win.contentItem
         anchors.fill: parent
         z: 42
-        open: win.statsOpen
-        appLight: win.appLight
-        appBackground: win.appBackground
-        panelColor: win.panelColor
-        surfaceColor: win.surfaceColor
-        borderColor: win.borderColor
-        appAccent: win.appAccent
-        appAccentForeground: win.appAccentForeground
-        appForeground: win.appForeground
-        mutedColor: win.mutedColor
-        selectionColor: win.selectionColor
-        rightToLeft: win.rightToLeft
-        onCloseRequested: win.statsOpen = false
-        onPlayTrackRequested: trackId => {
-            win.statsOpen = false
-            backend.playTrack(trackId)
+        active: win.statsOpen
+        visible: active
+
+        sourceComponent: StatsSheet {
+            anchors.fill: parent
+            open: win.statsOpen
+            appLight: win.appLight
+            appBackground: win.appBackground
+            panelColor: win.panelColor
+            surfaceColor: win.surfaceColor
+            borderColor: win.borderColor
+            appAccent: win.appAccent
+            appAccentForeground: win.appAccentForeground
+            appForeground: win.appForeground
+            mutedColor: win.mutedColor
+            selectionColor: win.selectionColor
+            rightToLeft: win.rightToLeft
+            onCloseRequested: win.statsOpen = false
+            onPlayTrackRequested: trackId => {
+                win.statsOpen = false
+                backend.playTrack(trackId)
+            }
+            onOpenArtistRequested: artistName => {
+                win.statsOpen = false
+                win.goToArtist(artistName)
+            }
+            onOpenAlbumRequested: (albumTitle, albumArtist) => {
+                win.statsOpen = false
+                win.goToAlbum(albumTitle, albumArtist)
+            }
         }
-        onOpenArtistRequested: artistName => {
-            win.statsOpen = false
-            win.goToArtist(artistName)
-        }
-        onOpenAlbumRequested: (albumTitle, albumArtist) => {
-            win.statsOpen = false
-            win.goToAlbum(albumTitle, albumArtist)
+    }
+
+    // First-run Setup Walkthrough (shown automatically before first setup, or re-run from Settings)
+    Loader {
+        id: onboardingSheetLoader
+        objectName: "onboardingSheet"
+        parent: win.contentItem
+        anchors.fill: parent
+        z: 45
+        active: win.onboardingOpen
+        visible: active
+
+        sourceComponent: OnboardingSheet {
+            anchors.fill: parent
+            appLight: win.appLight
+            appBackground: win.appBackground
+            panelColor: win.panelColor
+            surfaceColor: win.surfaceColor
+            borderColor: win.borderColor
+            appAccent: win.appAccent
+            appAccentForeground: win.appAccentForeground
+            appForeground: win.appForeground
+            mutedColor: win.mutedColor
+            selectionColor: win.selectionColor
+            rightToLeft: win.rightToLeft
+            onFinished: win.onboardingOpen = false
         }
     }
 
@@ -5171,15 +5279,19 @@ ApplicationWindow {
 
         Item {
             implicitWidth: 520
-            implicitHeight: popupEqPanel.implicitHeight
+            implicitHeight: eqPopupLoader.item ? eqPopupLoader.item.implicitHeight : 220
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
 
-            EqualizerPanel {
-                id: popupEqPanel
+            Loader {
+                id: eqPopupLoader
                 anchors.fill: parent
-                appAccent: win.appAccent
-                mutedColor: win.mutedColor
+                active: eqPopup.opened
+                sourceComponent: EqualizerPanel {
+                    anchors.fill: parent
+                    appAccent: win.appAccent
+                    mutedColor: win.mutedColor
+                }
             }
         }
     }
@@ -5273,32 +5385,36 @@ ApplicationWindow {
         Material.background: win.appBackground
         Material.foreground: win.appForeground
 
-        MiniPlayerView {
+        Loader {
             anchors.fill: parent
-            appBackground: win.appBackground
-            appForeground: win.appForeground
-            appAccent: win.appAccent
-            appAccentForeground: win.appAccentForeground
-            mutedColor: win.mutedColor
-            selectionColor: win.selectionColor
-            activeWindow: miniWindow.visible
-            LayoutMirroring.enabled: win.rightToLeft
-            LayoutMirroring.childrenInherit: true
-            onExpandRequested: win.exitMiniPlayer()
-            onVisualizerRequested: {
-                win.exitMiniPlayer()
-                win.visualizerOpen = true
-            }
+            active: miniWindow.visible
+            sourceComponent: MiniPlayerView {
+                anchors.fill: parent
+                appBackground: win.appBackground
+                appForeground: win.appForeground
+                appAccent: win.appAccent
+                appAccentForeground: win.appAccentForeground
+                mutedColor: win.mutedColor
+                selectionColor: win.selectionColor
+                activeWindow: miniWindow.visible
+                LayoutMirroring.enabled: win.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                onExpandRequested: win.exitMiniPlayer()
+                onVisualizerRequested: {
+                    win.exitMiniPlayer()
+                    win.visualizerOpen = true
+                }
 
-            Shortcut { sequence: "Space"; enabled: miniWindow.visible; onActivated: backend.togglePlayback() }
-            Shortcut { sequence: "Left"; enabled: miniWindow.visible; onActivated: backend.seekRelative(-5) }
-            Shortcut { sequence: "Right"; enabled: miniWindow.visible; onActivated: backend.seekRelative(5) }
-            Shortcut { sequence: "Ctrl+Left"; enabled: miniWindow.visible; onActivated: backend.previousTrack() }
-            Shortcut { sequence: "Ctrl+Right"; enabled: miniWindow.visible; onActivated: backend.nextTrack() }
-            Shortcut { sequence: "Ctrl+M"; enabled: miniWindow.visible; onActivated: backend.toggleMute() }
-            Shortcut { sequence: "M"; enabled: miniWindow.visible; onActivated: win.exitMiniPlayer() }
-            Shortcut { sequence: "Escape"; enabled: miniWindow.visible; onActivated: win.exitMiniPlayer() }
-            Shortcut { sequence: "Q"; enabled: miniWindow.visible; onActivated: Qt.quit() }
+                Shortcut { sequence: "Space"; enabled: miniWindow.visible; onActivated: backend.togglePlayback() }
+                Shortcut { sequence: "Left"; enabled: miniWindow.visible; onActivated: backend.seekRelative(-5) }
+                Shortcut { sequence: "Right"; enabled: miniWindow.visible; onActivated: backend.seekRelative(5) }
+                Shortcut { sequence: "Ctrl+Left"; enabled: miniWindow.visible; onActivated: backend.previousTrack() }
+                Shortcut { sequence: "Ctrl+Right"; enabled: miniWindow.visible; onActivated: backend.nextTrack() }
+                Shortcut { sequence: "Ctrl+M"; enabled: miniWindow.visible; onActivated: backend.toggleMute() }
+                Shortcut { sequence: "M"; enabled: miniWindow.visible; onActivated: win.exitMiniPlayer() }
+                Shortcut { sequence: "Escape"; enabled: miniWindow.visible; onActivated: win.exitMiniPlayer() }
+                Shortcut { sequence: "Q"; enabled: miniWindow.visible; onActivated: Qt.quit() }
+            }
         }
     }
 }

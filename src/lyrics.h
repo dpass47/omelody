@@ -19,6 +19,8 @@ class LyricsParser {
 public:
     static LoadedLyrics parseText(const QString &rawText, const QString &sourceLabel = {});
     static LoadedLyrics loadForAudioFile(const QString &audioPath, const QString &cacheDir = {});
+    static LoadedLyrics loadFastLocalOrCached(const QString &audioPath, const QString &cacheDir = {});
+    static LoadedLyrics loadSlowEmbeddedOrFallback(const QString &audioPath);
     static QString cacheFilePath(const QString &cacheDir, const QString &audioPath);
     static bool saveCachedLyrics(const QString &cacheDir, const QString &audioPath, const QString &rawText);
     static bool hasLocalOrCachedLyrics(const QString &audioPath, const QString &cacheDir);

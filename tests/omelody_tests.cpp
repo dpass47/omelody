@@ -25,6 +25,7 @@
 #include "lyrics.h"
 #include "lyricsfetcher.h"
 #include "metadatamatcher.h"
+#include "netguard.h"
 #include "playlistio.h"
 #include "scanner.h"
 #include "theme.h"
@@ -641,16 +642,20 @@ private slots:
         QCOMPARE(updated.year, 2001);
         QCOMPARE(updated.trackNumber, 3);
 
-        // autoFetchLyrics and autoFetchMissingOnLaunch settings persist cleanly across Backend restarts.
+        // autoFetchLyrics, autoFetchMissingOnLaunch, and onboardingCompleted default to opt-in (false)
+        // and persist cleanly across Backend restarts.
         QTemporaryDir backendDir;
         {
             Backend b(backendDir.path(), true, false, new FakeFilePicker({}));
-            QCOMPARE(b.autoFetchLyrics(), true);
-            QCOMPARE(b.autoFetchMissingOnLaunch(), true);
-            b.setAutoFetchLyrics(false);
-            b.setAutoFetchMissingOnLaunch(false);
             QCOMPARE(b.autoFetchLyrics(), false);
             QCOMPARE(b.autoFetchMissingOnLaunch(), false);
+            QCOMPARE(b.onboardingCompleted(), false);
+            b.setAutoFetchLyrics(true);
+            b.setAutoFetchMissingOnLaunch(true);
+            b.completeOnboarding();
+            QCOMPARE(b.autoFetchLyrics(), true);
+            QCOMPARE(b.autoFetchMissingOnLaunch(), true);
+            QCOMPARE(b.onboardingCompleted(), true);
 
             // Launch summary detects unknown albums cleanly without network calls.
             QString dbErr;
@@ -660,8 +665,9 @@ private slots:
             QCOMPARE(summary.value("missingArtwork").toInt(), 0);
         }
         Backend b2(backendDir.path(), true, false, new FakeFilePicker({}));
-        QCOMPARE(b2.autoFetchLyrics(), false);
-        QCOMPARE(b2.autoFetchMissingOnLaunch(), false);
+        QCOMPARE(b2.autoFetchLyrics(), true);
+        QCOMPARE(b2.autoFetchMissingOnLaunch(), true);
+        QCOMPARE(b2.onboardingCompleted(), true);
 
         // Recently-unavailable marker suppresses repeated automatic lyrics retries until cleared.
         const QString missAudio = dir.filePath("instrumental.opus");
@@ -670,6 +676,46 @@ private slots:
         QVERIFY(LyricsParser::wasRecentlyUnavailable(lyricsCache, missAudio));
         QVERIFY(LyricsParser::saveCachedLyrics(lyricsCache, missAudio, "[00:01.00]Found later\n"));
         QVERIFY(!LyricsParser::wasRecentlyUnavailable(lyricsCache, missAudio));
+    }
+
+    void securityHardeningUrlValidatorImageFormatsAndDebouncedFlush() {
+        // 1. Remote artwork URL allowlist blocks SSRF, plaintext HTTP, file://, credentials, and non-CDN hosts.
+        QVERIFY(NetGuard::isSafeArtworkUrl(QUrl("https://is1-ssl.mzstatic.com/image/thumb/cover/600x600bb.jpg")));
+        QVERIFY(NetGuard::isSafeArtworkUrl(QUrl("https://e-cdns-images.dzcdn.net/images/cover/abc/1000x1000.jpg")));
+        QVERIFY(!NetGuard::isSafeArtworkUrl(QUrl("http://is1-ssl.mzstatic.com/image/thumb/cover.jpg")));
+        QVERIFY(!NetGuard::isSafeArtworkUrl(QUrl("file:///etc/passwd")));
+        QVERIFY(!NetGuard::isSafeArtworkUrl(QUrl("https://127.0.0.1/cover.jpg")));
+        QVERIFY(!NetGuard::isSafeArtworkUrl(QUrl("https://169.254.169.254/latest/meta-data")));
+        QVERIFY(!NetGuard::isSafeArtworkUrl(QUrl("https://user:pass@is1-ssl.mzstatic.com/cover.jpg")));
+        QVERIFY(!NetGuard::isSafeArtworkUrl(QUrl("https://is1-ssl.mzstatic.com:8443/cover.jpg")));
+        QVERIFY(!NetGuard::isSafeArtworkUrl(QUrl("https://evil.example.com/cover.jpg")));
+
+        // 2. ArtworkCache rejects SVG payloads even when remote Content-Type claims JPEG.
+        QTemporaryDir dir;
+        ArtworkCache cache(dir.filePath("art"));
+        const QByteArray fakeSvg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\"></svg>";
+        const ArtworkResult rejected = cache.storeRemote(fakeSvg, QStringLiteral("image/jpeg"));
+        QVERIFY(rejected.path.isEmpty());
+
+        // 3. LyricsParser rejects oversized cache writes (>512 KB).
+        const QString hugeLyrics(600 * 1024, QLatin1Char('A'));
+        QVERIFY(!LyricsParser::saveCachedLyrics(dir.filePath("lyrics"), dir.filePath("song.flac"), hugeLyrics));
+
+        // 4. Non-finite volume/seek inputs are ignored safely, and debounced slider writes flush on shutdown.
+        QTemporaryDir dataDir;
+        {
+            Backend b(dataDir.path(), true, false, new FakeFilePicker({}));
+            b.setVolume(0.42);
+            b.setVolume(std::numeric_limits<double>::quiet_NaN());
+            b.setVolume(std::numeric_limits<double>::infinity());
+            QVERIFY(qAbs(b.volume() - 0.42) < 0.001);
+            b.setEqBand(0, 3.5);
+            b.setVisualizerSensitivity(1.4);
+        }
+        Backend b2(dataDir.path(), true, false, new FakeFilePicker({}));
+        QVERIFY(qAbs(b2.volume() - 0.42) < 0.001);
+        QVERIFY(qAbs(b2.eqBands().at(0).toDouble() - 3.5) < 0.001);
+        QVERIFY(qAbs(b2.visualizerSensitivity() - 1.4) < 0.001);
     }
 
     // --- Milestone 1: DSP, Gapless, Resume Position & Play History ---
@@ -1118,6 +1164,15 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(window));
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
+
+        // Fresh profile opens the First-Run Setup Walkthrough; Escape completes and dismisses it.
+        auto *onboardingSheet = item(window->contentItem(), "onboardingSheet");
+        QVERIFY(onboardingSheet);
+        QTRY_VERIFY(onboardingSheet->isVisible());
+        QCOMPARE(backend.onboardingCompleted(), false);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!onboardingSheet->isVisible());
+        QCOMPARE(backend.onboardingCompleted(), true);
 
         // Trigger folder pick via injected FakeFilePicker and wait for background scan.
         backend.chooseFolder();

@@ -25,12 +25,14 @@ bool PlaylistIO::exportM3u8(const QString &filePath, const QVector<Track> &track
     out << "#EXTM3U\n";
     for (const Track &t : tracks) {
         const int dur = t.durationSeconds >= 0 ? t.durationSeconds : -1;
-        const QString display = t.artist.isEmpty() ? t.title : (t.artist + QStringLiteral(" - ") + t.title);
+        QString display = t.artist.isEmpty() ? t.title : (t.artist + QStringLiteral(" - ") + t.title);
+        display.replace('\r', ' ').replace('\n', ' ');
         out << "#EXTINF:" << dur << ',' << display << '\n';
 
         const QString rel = baseDir.relativeFilePath(t.path);
         // Prefer relative path when it stays reasonably local; otherwise use absolute.
-        const QString writtenPath = (!rel.isEmpty() && !rel.startsWith(QStringLiteral("../../../../"))) ? rel : t.path;
+        QString writtenPath = (!rel.isEmpty() && !rel.startsWith(QStringLiteral("../../../../"))) ? rel : t.path;
+        writtenPath.remove('\r').remove('\n');
         out << writtenPath << '\n';
     }
     out.flush();
@@ -45,9 +47,15 @@ bool PlaylistIO::exportM3u8(const QString &filePath, const QVector<Track> &track
 
 M3uImportReport PlaylistIO::importM3u8(const QString &filePath, Database &database) {
     M3uImportReport report;
+    constexpr qint64 kMaxPlaylistBytes = 10 * 1024 * 1024;
+    constexpr int kMaxPlaylistLines = 50000;
     const QFileInfo inInfo(filePath);
     if (!inInfo.exists() || !inInfo.isFile()) {
         report.error = QStringLiteral("Playlist file does not exist.");
+        return report;
+    }
+    if (inInfo.size() > kMaxPlaylistBytes) {
+        report.error = QStringLiteral("Playlist file is too large to import.");
         return report;
     }
 
@@ -80,7 +88,9 @@ M3uImportReport PlaylistIO::importM3u8(const QString &filePath, Database &databa
 
     const QDir baseDir(inInfo.absolutePath());
     QTextStream in(&file);
-    while (!in.atEnd()) {
+    int linesRead = 0;
+    while (!in.atEnd() && linesRead < kMaxPlaylistLines) {
+        ++linesRead;
         QString line = in.readLine().trimmed();
         if (line.isEmpty() || line.startsWith('#'))
             continue;

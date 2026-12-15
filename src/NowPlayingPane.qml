@@ -6,7 +6,6 @@ import QtQuick.Layouts
 // Spotify-inspired Now Playing right-side detail pane.
 Rectangle {
     id: root
-    objectName: "nowPlayingPane"
 
     property color panelColor: theme.background
     property color surfaceColor: theme.background

@@ -5,7 +5,6 @@ import QtQuick.Layouts
 // Private, 100% local Listening Stats modal sheet ("Your Wrapped, Anytime").
 Item {
     id: root
-    objectName: "statsSheet"
 
     property bool open: false
     property bool appLight: theme.light
@@ -49,6 +48,14 @@ Item {
     visible: root.open
     LayoutMirroring.enabled: root.rightToLeft
     LayoutMirroring.childrenInherit: true
+
+    Component.onCompleted: {
+        if (visible) {
+            backend.loadListeningStats(backend.statsRange)
+            if (!backend.reducedMotion)
+                openAnim.restart()
+        }
+    }
 
     onVisibleChanged: {
         if (visible) {

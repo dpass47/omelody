@@ -7,6 +7,8 @@
 #include <QUrl>
 #include <QWindow>
 
+#include <cmath>
+
 #include "backend.h"
 
 namespace {
@@ -133,7 +135,9 @@ double MprisPlayerAdaptor::volume() const {
 }
 
 void MprisPlayerAdaptor::setVolume(double v) {
-    m_backend->setVolume(v);
+    if (!std::isfinite(v))
+        return;
+    m_backend->setVolume(qBound(0.0, v, 1.0));
 }
 
 qlonglong MprisPlayerAdaptor::position() const {
@@ -165,12 +169,26 @@ void MprisPlayerAdaptor::Play() {
 }
 
 void MprisPlayerAdaptor::Seek(qlonglong offsetMicros) {
-    const double target = m_backend->positionSeconds() + static_cast<double>(offsetMicros) / 1000000.0;
-    m_backend->seekPlayback(qMax(0.0, target));
+    const double delta = static_cast<double>(offsetMicros) / 1000000.0;
+    if (!std::isfinite(delta))
+        return;
+    const double dur = m_backend->durationSeconds();
+    const double maxPos = dur > 0.0 ? dur : 86400.0 * 30.0;
+    const double target = qBound(0.0, m_backend->positionSeconds() + delta, maxPos);
+    m_backend->seekPlayback(target);
 }
 
-void MprisPlayerAdaptor::SetPosition(const QDBusObjectPath &, qlonglong positionMicros) {
-    m_backend->seekPlayback(qMax(0.0, static_cast<double>(positionMicros) / 1000000.0));
+void MprisPlayerAdaptor::SetPosition(const QDBusObjectPath &trackId, qlonglong positionMicros) {
+    const qint64 curId = m_backend->currentTrackId();
+    if (curId <= 0 || trackId.path() != QStringLiteral("/org/omelody/track/%1").arg(curId))
+        return;
+    if (positionMicros < 0)
+        return;
+    const double target = static_cast<double>(positionMicros) / 1000000.0;
+    const double dur = m_backend->durationSeconds();
+    if (!std::isfinite(target) || (dur > 0.0 && target > dur + 1.0))
+        return;
+    m_backend->seekPlayback(qBound(0.0, target, dur > 0.0 ? dur : 86400.0 * 30.0));
 }
 
 void MprisPlayerAdaptor::OpenUri(const QString &) {}

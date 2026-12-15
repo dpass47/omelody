@@ -1,24 +1,27 @@
 #include "lyricsfetcher.h"
 
+#include <QFutureWatcher>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QUrl>
 #include <QUrlQuery>
+#include <QtConcurrent>
 
 #include <cmath>
 
 #include "artworkfetcher.h"
 #include "lyrics.h"
+#include "netguard.h"
 
 namespace {
 
 constexpr int kBatchConcurrency = 6;
 constexpr int kMaxBatchTracks = 500;
-constexpr char kUserAgent[] = "Omelody/0.7.0 (https://github.com/omacom/omarchy)";
 
 QString cleanTrackTitle(const QString &title) {
     QString s = title.trimmed();
@@ -39,6 +42,22 @@ QString cleanTrackTitle(const QString &title) {
 
 LyricsFetcher::LyricsFetcher(QString cacheDir, QObject *parent)
     : QObject(parent), m_cacheDir(std::move(cacheDir)) {}
+
+LyricsFetcher::~LyricsFetcher() = default;
+
+void LyricsFetcher::setNetworkProvider(std::function<QNetworkAccessManager *()> provider) {
+    m_networkProvider = std::move(provider);
+}
+
+QNetworkAccessManager &LyricsFetcher::network() {
+    if (m_networkProvider) {
+        if (QNetworkAccessManager *shared = m_networkProvider())
+            return *shared;
+    }
+    if (!m_ownedNetwork)
+        m_ownedNetwork = std::make_unique<QNetworkAccessManager>();
+    return *m_ownedNetwork;
+}
 
 QString LyricsFetcher::selectBestCandidate(const QVector<QVariantMap> &candidates, const Track &wanted,
                                            bool *outSynced) {
@@ -131,39 +150,70 @@ void LyricsFetcher::startBatch(const QVector<Track> &tracks, bool skipRecentlyUn
 
     m_pending.clear();
     m_report = LyricsFetchReport{};
-    for (const Track &t : tracks) {
-        if (m_pending.size() >= kMaxBatchTracks)
-            break;
-        if (t.title.trimmed().isEmpty() || t.artist.trimmed().isEmpty()
-            || t.artist == QStringLiteral("Unknown artist")) {
-            continue;
-        }
-        if (LyricsParser::hasLocalOrCachedLyrics(t.path, m_cacheDir))
-            continue;
-        if (skipRecentlyUnavailable && LyricsParser::wasRecentlyUnavailable(m_cacheDir, t.path))
-            continue;
-        m_pending.append(t);
-    }
-
     m_nextIndex = 0;
     m_inFlight = 0;
     m_progressCurrent = 0;
-    m_progressTotal = static_cast<int>(m_pending.size());
+    m_progressTotal = 0;
     m_batchCancel = false;
     m_batchRunning = true;
+    m_batchPreparing = true;
+    const quint64 gen = ++m_batchGeneration;
     emit batchProgressChanged();
 
-    if (m_pending.isEmpty()) {
-        finishBatch(false);
-        return;
-    }
-    pumpBatch();
+    // Filter candidates off the GUI thread so sidecar/embedded lyric checks never freeze the UI.
+    const QString cacheDir = m_cacheDir;
+    auto *watcher = new QFutureWatcher<QVector<Track>>(this);
+    connect(watcher, &QFutureWatcher<QVector<Track>>::finished, this, [this, watcher, gen] {
+        QVector<Track> pending = watcher->result();
+        watcher->deleteLater();
+        if (gen != m_batchGeneration)
+            return;
+        m_batchPreparing = false;
+        if (m_batchCancel) {
+            finishBatch(true);
+            return;
+        }
+        m_pending = std::move(pending);
+        m_progressTotal = static_cast<int>(m_pending.size());
+        emit batchProgressChanged();
+        if (m_pending.isEmpty()) {
+            finishBatch(false);
+            return;
+        }
+        pumpBatch();
+    });
+
+    watcher->setFuture(QtConcurrent::run([tracks, cacheDir, skipRecentlyUnavailable]() {
+        QVector<Track> pending;
+        pending.reserve(qMin(static_cast<int>(tracks.size()), kMaxBatchTracks));
+        for (const Track &t : tracks) {
+            if (pending.size() >= kMaxBatchTracks)
+                break;
+            if (t.title.trimmed().isEmpty() || t.artist.trimmed().isEmpty()
+                || t.artist == QStringLiteral("Unknown artist")) {
+                continue;
+            }
+            // Fast stat check first before inspecting sidecars or audio tags.
+            if (skipRecentlyUnavailable && LyricsParser::wasRecentlyUnavailable(cacheDir, t.path))
+                continue;
+            if (LyricsParser::hasLocalOrCachedLyrics(t.path, cacheDir))
+                continue;
+            pending.append(t);
+        }
+        return pending;
+    }));
 }
 
 void LyricsFetcher::cancelBatch() {
     if (!m_batchRunning)
         return;
     m_batchCancel = true;
+    if (m_batchPreparing) {
+        ++m_batchGeneration;
+        m_batchPreparing = false;
+        finishBatch(true);
+        return;
+    }
     const QList<QNetworkReply *> replies = m_batchReplies.values();
     for (QNetworkReply *reply : replies)
         reply->abort();
@@ -236,11 +286,10 @@ void LyricsFetcher::queryGetApi(const Track &track, bool isBatch) {
         query.addQueryItem(QStringLiteral("duration"), QString::number(track.durationSeconds));
     url.setQuery(query);
 
-    QNetworkRequest req(url);
-    req.setTransferTimeout(9000);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(kUserAgent));
+    QNetworkRequest req = NetGuard::prepareRequest(url, 9000);
 
-    QNetworkReply *reply = m_network.get(req);
+    QNetworkReply *reply = network().get(req);
+    NetGuard::enforceResponseSizeCap(reply, NetGuard::kMaxJsonResponseBytes);
     if (isBatch)
         m_batchReplies.insert(reply);
     else
@@ -260,7 +309,9 @@ void LyricsFetcher::queryGetApi(const Track &track, bool isBatch) {
         }
 
         if (reply->error() == QNetworkReply::NoError) {
-            const QJsonObject obj = QJsonDocument::fromJson(reply->readAll()).object();
+            bool overflow = false;
+            const QByteArray payload = NetGuard::readBounded(reply, NetGuard::kMaxJsonResponseBytes, &overflow);
+            const QJsonObject obj = overflow ? QJsonObject{} : QJsonDocument::fromJson(payload).object();
             const QString synced = obj.value(QStringLiteral("syncedLyrics")).toString().trimmed();
             const QString plain = obj.value(QStringLiteral("plainLyrics")).toString().trimmed();
             if (!synced.isEmpty() || !plain.isEmpty()) {
@@ -310,11 +361,10 @@ void LyricsFetcher::querySearchApi(const Track &track, bool isBatch) {
     query.addQueryItem(QStringLiteral("q"), artist + QLatin1Char(' ') + title);
     url.setQuery(query);
 
-    QNetworkRequest req(url);
-    req.setTransferTimeout(9000);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(kUserAgent));
+    QNetworkRequest req = NetGuard::prepareRequest(url, 9000);
 
-    QNetworkReply *reply = m_network.get(req);
+    QNetworkReply *reply = network().get(req);
+    NetGuard::enforceResponseSizeCap(reply, NetGuard::kMaxJsonResponseBytes);
     if (isBatch)
         m_batchReplies.insert(reply);
     else
@@ -343,7 +393,9 @@ void LyricsFetcher::querySearchApi(const Track &track, bool isBatch) {
             return;
         }
 
-        const QJsonArray arr = QJsonDocument::fromJson(reply->readAll()).array();
+        bool overflow = false;
+        const QByteArray payload = NetGuard::readBounded(reply, NetGuard::kMaxJsonResponseBytes, &overflow);
+        const QJsonArray arr = overflow ? QJsonArray{} : QJsonDocument::fromJson(payload).array();
         QVector<QVariantMap> candidates;
         candidates.reserve(arr.size());
         for (const QJsonValue &v : arr)

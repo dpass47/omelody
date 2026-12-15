@@ -23,10 +23,11 @@ signals:
 private:
     void onDirectoryChanged(const QString &path);
     void flushPending();
-    void watchRecursively(qint64 sourceId, const QString &rootPath);
+    void scheduleAsyncWalk(const QStringList &roots);
 
     QFileSystemWatcher m_watcher;
     QHash<qint64, QString> m_sources;
     QSet<qint64> m_pending;
     QTimer m_debounce;
+    quint64 m_generation = 0;
 };

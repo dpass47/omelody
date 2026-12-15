@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <QSaveFile>
 
 #include <algorithm>
 #include <taglib/fileref.h>
@@ -13,14 +14,37 @@
 
 namespace {
 
-QString findSidecarLrc(const QString &audioPath) {
+constexpr qint64 kMaxLyricsBytes = 512 * 1024;
+
+QString readBoundedUtf8File(const QString &path) {
+    const QFileInfo info(path);
+    if (!info.exists() || !info.isFile() || info.size() <= 0 || info.size() > kMaxLyricsBytes)
+        return {};
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
+        return {};
+    const QByteArray raw = f.read(kMaxLyricsBytes + 1);
+    if (raw.size() > kMaxLyricsBytes)
+        return {};
+    return QString::fromUtf8(raw);
+}
+
+QString findDirectSidecarLrc(const QString &audioPath) {
     const QFileInfo info(audioPath);
     if (!info.exists())
         return {};
-
     const QString direct = info.absolutePath() + QLatin1Char('/') + info.completeBaseName() + QStringLiteral(".lrc");
-    if (QFileInfo::exists(direct))
+    return QFileInfo::exists(direct) ? direct : QString{};
+}
+
+QString findSidecarLrc(const QString &audioPath) {
+    const QString direct = findDirectSidecarLrc(audioPath);
+    if (!direct.isEmpty())
         return direct;
+
+    const QFileInfo info(audioPath);
+    if (!info.exists())
+        return {};
 
     // Case-insensitive stem fallback
     const QString wantedStem = info.completeBaseName().toLower();
@@ -67,14 +91,21 @@ bool LyricsParser::saveCachedLyrics(const QString &cacheDir, const QString &audi
     const QString trimmed = rawText.trimmed();
     if (cacheDir.isEmpty() || audioPath.isEmpty() || trimmed.isEmpty())
         return false;
+    const QByteArray utf8 = trimmed.toUtf8();
+    if (utf8.size() > kMaxLyricsBytes)
+        return false;
     QDir().mkpath(cacheDir);
     const QString path = cacheFilePath(cacheDir, audioPath);
     QFile::remove(path + QStringLiteral(".miss"));
-    QFile f(path);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+    QSaveFile f(path);
+    f.setDirectWriteFallback(false);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Text))
         return false;
-    const QByteArray utf8 = trimmed.toUtf8();
-    return f.write(utf8) == utf8.size();
+    if (f.write(utf8) != utf8.size()) {
+        f.cancelWriting();
+        return false;
+    }
+    return f.commit();
 }
 
 bool LyricsParser::hasLocalOrCachedLyrics(const QString &audioPath, const QString &cacheDir) {
@@ -91,9 +122,10 @@ void LyricsParser::markLyricsUnavailable(const QString &cacheDir, const QString 
     if (cacheDir.isEmpty() || audioPath.isEmpty())
         return;
     QDir().mkpath(cacheDir);
-    QFile f(cacheFilePath(cacheDir, audioPath) + QStringLiteral(".miss"));
-    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
-        f.close();
+    QSaveFile f(cacheFilePath(cacheDir, audioPath) + QStringLiteral(".miss"));
+    f.setDirectWriteFallback(false);
+    if (f.open(QIODevice::WriteOnly))
+        f.commit();
 }
 
 bool LyricsParser::wasRecentlyUnavailable(const QString &cacheDir, const QString &audioPath, int maxAgeDays) {
@@ -178,18 +210,40 @@ LoadedLyrics LyricsParser::parseText(const QString &rawText, const QString &sour
     return out;
 }
 
-LoadedLyrics LyricsParser::loadForAudioFile(const QString &audioPath, const QString &cacheDir) {
+LoadedLyrics LyricsParser::loadFastLocalOrCached(const QString &audioPath, const QString &cacheDir) {
     if (audioPath.isEmpty())
         return {};
 
-    const QString sidecar = findSidecarLrc(audioPath);
-    if (!sidecar.isEmpty()) {
-        QFile f(sidecar);
-        if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            LoadedLyrics parsed = parseText(QString::fromUtf8(f.readAll()), QStringLiteral("sidecar"));
+    // Fast path 1: exact <stem>.lrc sidecar (single stat).
+    const QString directSidecar = findDirectSidecarLrc(audioPath);
+    if (!directSidecar.isEmpty()) {
+        LoadedLyrics parsed = parseText(readBoundedUtf8File(directSidecar), QStringLiteral("sidecar"));
+        if (!parsed.lines.isEmpty())
+            return parsed;
+    }
+
+    // Fast path 2: cached LRCLIB lyrics (single stat; avoids directory scan and TagLib open).
+    if (!cacheDir.isEmpty()) {
+        const QString cached = cacheFilePath(cacheDir, audioPath);
+        if (QFileInfo::exists(cached)) {
+            LoadedLyrics parsed = parseText(readBoundedUtf8File(cached), QStringLiteral("lrclib"));
             if (!parsed.lines.isEmpty())
                 return parsed;
         }
+    }
+    return {};
+}
+
+LoadedLyrics LyricsParser::loadSlowEmbeddedOrFallback(const QString &audioPath) {
+    if (audioPath.isEmpty())
+        return {};
+
+    const QString directSidecar = findDirectSidecarLrc(audioPath);
+    const QString sidecar = findSidecarLrc(audioPath);
+    if (!sidecar.isEmpty() && sidecar != directSidecar) {
+        LoadedLyrics parsed = parseText(readBoundedUtf8File(sidecar), QStringLiteral("sidecar"));
+        if (!parsed.lines.isEmpty())
+            return parsed;
     }
 
     const QString embedded = extractEmbeddedLyrics(audioPath);
@@ -198,19 +252,14 @@ LoadedLyrics LyricsParser::loadForAudioFile(const QString &audioPath, const QStr
         if (!parsed.lines.isEmpty())
             return parsed;
     }
-
-    if (!cacheDir.isEmpty()) {
-        const QString cached = cacheFilePath(cacheDir, audioPath);
-        if (QFileInfo::exists(cached)) {
-            QFile f(cached);
-            if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
-                LoadedLyrics parsed = parseText(QString::fromUtf8(f.readAll()), QStringLiteral("lrclib"));
-                if (!parsed.lines.isEmpty())
-                    return parsed;
-            }
-        }
-    }
     return {};
+}
+
+LoadedLyrics LyricsParser::loadForAudioFile(const QString &audioPath, const QString &cacheDir) {
+    LoadedLyrics fast = loadFastLocalOrCached(audioPath, cacheDir);
+    if (!fast.lines.isEmpty())
+        return fast;
+    return loadSlowEmbeddedOrFallback(audioPath);
 }
 
 LyricsModel::LyricsModel(QObject *parent) : QAbstractListModel(parent) {}

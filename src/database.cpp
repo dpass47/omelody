@@ -110,18 +110,18 @@ QByteArray trackOrderClause(const QString &sortBy, bool ascending, const char *p
     const QByteArray dir = ascending ? " ASC" : " DESC";
     const QByteArray p(prefix);
     if (sortBy == QStringLiteral("artist"))
-        return "lower(COALESCE(NULLIF(" + p + "artist, ''), 'zzz'))" + dir + ", lower(" + p + "title) ASC, " + p + "id ASC";
+        return "COALESCE(NULLIF(" + p + "artist, ''), 'zzz') COLLATE NOCASE" + dir + ", " + p + "title COLLATE NOCASE ASC, " + p + "id ASC";
     if (sortBy == QStringLiteral("album"))
-        return "lower(COALESCE(NULLIF(" + p + "album, ''), 'zzz'))" + dir + ", " + p + "disc_number ASC, " + p + "track_number ASC, lower(" + p + "title) ASC";
+        return "COALESCE(NULLIF(" + p + "album, ''), 'zzz') COLLATE NOCASE" + dir + ", " + p + "disc_number ASC, " + p + "track_number ASC, " + p + "title COLLATE NOCASE ASC";
     if (sortBy == QStringLiteral("year"))
-        return p + "year" + dir + ", lower(" + p + "title) ASC";
+        return p + "year" + dir + ", " + p + "title COLLATE NOCASE ASC";
     if (sortBy == QStringLiteral("duration"))
-        return "COALESCE(" + p + "duration_seconds, 0)" + dir + ", lower(" + p + "title) ASC";
+        return "COALESCE(" + p + "duration_seconds, 0)" + dir + ", " + p + "title COLLATE NOCASE ASC";
     if (sortBy == QStringLiteral("added"))
         return p + "indexed_at" + dir + ", " + p + "id" + dir;
     if (sortBy == QStringLiteral("plays"))
-        return p + "play_count" + dir + ", lower(" + p + "title) ASC";
-    return "lower(" + p + "title)" + dir + ", " + p + "id ASC";
+        return p + "play_count" + dir + ", " + p + "title COLLATE NOCASE ASC";
+    return p + "title COLLATE NOCASE" + dir + ", " + p + "id ASC";
 }
 
 Album readAlbum(const Stmt &stmt) {
@@ -198,11 +198,15 @@ bool Database::open(const QString &path, QString *error) {
         return false;
     }
     m_path = path;
+    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     sqlite3_busy_timeout(m_db, 5000);
 
     if (!exec("PRAGMA journal_mode = WAL;"
               "PRAGMA synchronous = NORMAL;"
-              "PRAGMA foreign_keys = ON;",
+              "PRAGMA foreign_keys = ON;"
+              "PRAGMA temp_store = MEMORY;"
+              "PRAGMA cache_size = -16000;"
+              "PRAGMA mmap_size = 67108864;",
               error)) {
         return false;
     }
@@ -401,7 +405,7 @@ bool Database::migrate(QString *error) {
     if (version < 6) {
         const char *ddl6 = R"SQL(
             BEGIN IMMEDIATE;
-            ALTER TABLE playback_settings ADD COLUMN auto_fetch_lyrics INTEGER NOT NULL DEFAULT 1;
+            ALTER TABLE playback_settings ADD COLUMN auto_fetch_lyrics INTEGER NOT NULL DEFAULT 0;
             INSERT OR IGNORE INTO schema_migrations(version) VALUES (6);
             COMMIT;
         )SQL";
@@ -414,7 +418,7 @@ bool Database::migrate(QString *error) {
     if (version < 7) {
         const char *ddl7 = R"SQL(
             BEGIN IMMEDIATE;
-            ALTER TABLE playback_settings ADD COLUMN auto_fetch_missing_on_launch INTEGER NOT NULL DEFAULT 1;
+            ALTER TABLE playback_settings ADD COLUMN auto_fetch_missing_on_launch INTEGER NOT NULL DEFAULT 0;
             INSERT OR IGNORE INTO schema_migrations(version) VALUES (7);
             COMMIT;
         )SQL";
@@ -451,6 +455,25 @@ bool Database::migrate(QString *error) {
             COMMIT;
         )SQL";
         if (!exec(ddl9, error)) {
+            exec("ROLLBACK;");
+            return false;
+        }
+    }
+
+    if (version < 10) {
+        const char *ddl10 = R"SQL(
+            BEGIN IMMEDIATE;
+            ALTER TABLE playback_settings ADD COLUMN onboarding_completed INTEGER NOT NULL DEFAULT 0;
+            UPDATE playback_settings SET onboarding_completed = 1
+                WHERE id = 1 AND EXISTS(SELECT 1 FROM library_sources LIMIT 1);
+            CREATE INDEX IF NOT EXISTS idx_tracks_last_played ON tracks(last_played_at DESC) WHERE last_played_at IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS idx_tracks_play_count ON tracks(play_count DESC, last_played_at DESC) WHERE play_count > 0;
+            CREATE INDEX IF NOT EXISTS idx_tracks_indexed_at ON tracks(indexed_at DESC, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_playlist_tracks_pos ON playlist_tracks(playlist_id, position);
+            INSERT OR IGNORE INTO schema_migrations(version) VALUES (10);
+            COMMIT;
+        )SQL";
+        if (!exec(ddl10, error)) {
             exec("ROLLBACK;");
             return false;
         }
@@ -695,11 +718,24 @@ QStringList Database::readLegacySourcePaths(const QString &legacyDbPath) const {
     return paths;
 }
 
+int Database::trackCount() const {
+    QMutexLocker lock(&m_mutex);
+    if (!m_db)
+        return 0;
+    Stmt s(m_db, "SELECT COUNT(*) FROM tracks");
+    return (s.valid() && s.step() == SQLITE_ROW) ? s.colInt(0) : 0;
+}
+
 QVector<Track> Database::allTracks(const QString &sortBy, bool ascending) const {
     QMutexLocker lock(&m_mutex);
     QVector<Track> out;
     if (!m_db)
         return out;
+    {
+        Stmt c(m_db, "SELECT COUNT(*) FROM tracks");
+        if (c.valid() && c.step() == SQLITE_ROW)
+            out.reserve(c.colInt(0));
+    }
     const QByteArray sql =
         QByteArray("SELECT ") + kTrackColumns + " FROM tracks ORDER BY " + trackOrderClause(sortBy, ascending);
     Stmt s(m_db, sql.constData());
@@ -867,14 +903,18 @@ SearchResults Database::search(const QString &query) const {
     if (!m_db || trimmed.isEmpty())
         return out;
 
-    const QString needle = QStringLiteral("%") + trimmed + QStringLiteral("%");
+    QString escaped = trimmed;
+    escaped.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
+    escaped.replace(QLatin1Char('%'), QStringLiteral("\\%"));
+    escaped.replace(QLatin1Char('_'), QStringLiteral("\\_"));
+    const QString needle = QStringLiteral("%") + escaped + QStringLiteral("%");
 
     {
         const QByteArray sql =
             QByteArray("SELECT ") + kTrackColumns
-            + " FROM tracks WHERE title LIKE ?1 COLLATE NOCASE OR artist LIKE ?1 COLLATE NOCASE "
-              "OR album_artist LIKE ?1 COLLATE NOCASE OR album LIKE ?1 COLLATE NOCASE "
-              "ORDER BY lower(title) LIMIT 80";
+            + " FROM tracks WHERE title LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
+              "OR album_artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR album LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
+              "ORDER BY title COLLATE NOCASE LIMIT 80";
         Stmt s(m_db, sql.constData());
         s.bindText(1, needle);
         while (s.valid() && s.step() == SQLITE_ROW)
@@ -884,9 +924,9 @@ SearchResults Database::search(const QString &query) const {
         const QByteArray sql =
             QByteArray("SELECT ") + kAlbumTitleExpr + ", " + kAlbumArtistExpr
             + ", COUNT(*), COALESCE(SUM(duration_seconds), 0), MIN(artwork_path), MIN(artwork_accent) "
-              "FROM tracks WHERE album LIKE ?1 COLLATE NOCASE OR artist LIKE ?1 COLLATE NOCASE "
-              "OR album_artist LIKE ?1 COLLATE NOCASE GROUP BY "
-            + kAlbumTitleExpr + ", " + kAlbumArtistExpr + " ORDER BY lower(" + kAlbumTitleExpr + ") LIMIT 24";
+              "FROM tracks WHERE album LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
+              "OR album_artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE GROUP BY "
+            + kAlbumTitleExpr + ", " + kAlbumArtistExpr + " ORDER BY " + kAlbumTitleExpr + " COLLATE NOCASE LIMIT 24";
         Stmt s(m_db, sql.constData());
         s.bindText(1, needle);
         while (s.valid() && s.step() == SQLITE_ROW)
@@ -895,9 +935,9 @@ SearchResults Database::search(const QString &query) const {
     {
         const QByteArray sql =
             QByteArray("SELECT ") + kAlbumArtistExpr + ", COUNT(DISTINCT " + kAlbumTitleExpr
-            + "), COUNT(*) FROM tracks WHERE artist LIKE ?1 COLLATE NOCASE OR album_artist LIKE ?1 COLLATE NOCASE "
+            + "), COUNT(*) FROM tracks WHERE artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR album_artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
               "GROUP BY "
-            + kAlbumArtistExpr + " ORDER BY lower(" + kAlbumArtistExpr + ") LIMIT 24";
+            + kAlbumArtistExpr + " ORDER BY " + kAlbumArtistExpr + " COLLATE NOCASE LIMIT 24";
         Stmt s(m_db, sql.constData());
         s.bindText(1, needle);
         while (s.valid() && s.step() == SQLITE_ROW)
@@ -1047,33 +1087,77 @@ bool Database::toggleFavorite(qint64 trackId, bool *isNowFavorite, QString *erro
     return true;
 }
 
+int Database::setTracksFavorite(const QVector<qint64> &trackIds, bool favorite, QString *error) {
+    QMutexLocker lock(&m_mutex);
+    if (!m_db || trackIds.isEmpty())
+        return 0;
+    if (!exec("BEGIN IMMEDIATE;", error))
+        return 0;
+
+    int changed = 0;
+    Stmt mutate(m_db, favorite ? "INSERT OR IGNORE INTO favorites(track_id) VALUES (?1)"
+                               : "DELETE FROM favorites WHERE track_id = ?1");
+    for (qint64 id : trackIds) {
+        if (id <= 0)
+            continue;
+        mutate.reset();
+        mutate.bindInt64(1, id);
+        if (mutate.step() != SQLITE_DONE) {
+            if (error)
+                *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+            exec("ROLLBACK;");
+            return 0;
+        }
+        if (sqlite3_changes(m_db) > 0)
+            ++changed;
+    }
+    if (!exec("COMMIT;", error)) {
+        exec("ROLLBACK;");
+        return 0;
+    }
+    return changed;
+}
+
 QVector<Playlist> Database::playlists() const {
     QMutexLocker lock(&m_mutex);
     QVector<Playlist> out;
     if (!m_db)
         return out;
+    QHash<qint64, int> indexById;
     {
         Stmt s(m_db,
                "SELECT p.id, p.name, COUNT(pt.track_id) "
                "FROM playlists p LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id "
-               "GROUP BY p.id ORDER BY lower(p.name), p.id");
+               "GROUP BY p.id ORDER BY p.name COLLATE NOCASE, p.id");
         while (s.valid() && s.step() == SQLITE_ROW) {
             Playlist p;
             p.id = s.colInt64(0);
             p.name = s.colText(1);
             p.trackCount = s.colInt(2);
-            out.append(p);
+            indexById.insert(p.id, static_cast<int>(out.size()));
+            out.append(std::move(p));
         }
     }
-    Stmt covers(m_db,
-                "SELECT DISTINCT t.artwork_path FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id "
-                "WHERE pt.playlist_id = ?1 AND t.artwork_path IS NOT NULL AND t.artwork_path != '' "
-                "ORDER BY pt.position LIMIT 4");
-    for (Playlist &p : out) {
-        covers.reset();
-        covers.bindInt64(1, p.id);
-        while (covers.valid() && covers.step() == SQLITE_ROW)
-            p.coverPaths << covers.colText(0);
+    if (!out.isEmpty()) {
+        // Fetch up to 4 distinct cover paths per playlist in a single query (eliminates N+1).
+        Stmt covers(
+            m_db,
+            "WITH unique_covers AS ("
+            "  SELECT pt.playlist_id, t.artwork_path, MIN(pt.position) AS first_pos "
+            "  FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id "
+            "  WHERE t.artwork_path IS NOT NULL AND t.artwork_path != '' "
+            "  GROUP BY pt.playlist_id, t.artwork_path"
+            "), ranked AS ("
+            "  SELECT playlist_id, artwork_path, "
+            "         ROW_NUMBER() OVER (PARTITION BY playlist_id ORDER BY first_pos) AS rn "
+            "  FROM unique_covers"
+            ") "
+            "SELECT playlist_id, artwork_path FROM ranked WHERE rn <= 4 ORDER BY playlist_id, rn");
+        while (covers.valid() && covers.step() == SQLITE_ROW) {
+            const auto it = indexById.constFind(covers.colInt64(0));
+            if (it != indexById.constEnd())
+                out[it.value()].coverPaths << covers.colText(1);
+        }
     }
     return out;
 }
@@ -1185,6 +1269,48 @@ bool Database::addToPlaylist(qint64 playlistId, qint64 trackId, QString *error) 
         return false;
     }
     return true;
+}
+
+int Database::addTracksToPlaylist(qint64 playlistId, const QVector<qint64> &trackIds, QString *error) {
+    QMutexLocker lock(&m_mutex);
+    if (!m_db || playlistId <= 0 || trackIds.isEmpty())
+        return 0;
+    if (!exec("BEGIN IMMEDIATE;", error))
+        return 0;
+
+    int pos = 0;
+    {
+        Stmt maxPos(m_db, "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks WHERE playlist_id = ?1");
+        maxPos.bindInt64(1, playlistId);
+        if (maxPos.step() == SQLITE_ROW)
+            pos = maxPos.colInt(0);
+    }
+
+    int added = 0;
+    Stmt ins(m_db, "INSERT OR IGNORE INTO playlist_tracks(playlist_id, track_id, position) VALUES (?1, ?2, ?3)");
+    for (qint64 trackId : trackIds) {
+        if (trackId <= 0)
+            continue;
+        ins.reset();
+        ins.bindInt64(1, playlistId);
+        ins.bindInt64(2, trackId);
+        ins.bindInt(3, pos);
+        if (ins.step() != SQLITE_DONE) {
+            if (error)
+                *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+            exec("ROLLBACK;");
+            return 0;
+        }
+        if (sqlite3_changes(m_db) > 0) {
+            ++pos;
+            ++added;
+        }
+    }
+    if (!exec("COMMIT;", error)) {
+        exec("ROLLBACK;");
+        return 0;
+    }
+    return added;
 }
 
 bool Database::removeFromPlaylist(qint64 playlistId, qint64 trackId, QString *error) {
@@ -1501,7 +1627,8 @@ StoredQueue Database::loadQueue() const {
                "eq_bands, output_device, notifications_enabled, reduced_motion, visualizer_mode, "
                "theme_mode, custom_accent, ambient_glow, auto_fetch_lyrics, auto_fetch_missing_on_launch, "
                "visualizer_palette, visualizer_custom_color, visualizer_sensitivity, visualizer_bar_style, "
-               "visualizer_peak_caps, visualizer_show_grid, visualizer_bloom_spin, visualizer_lyrics_overlay "
+               "visualizer_peak_caps, visualizer_show_grid, visualizer_bloom_spin, visualizer_lyrics_overlay, "
+               "onboarding_completed "
                "FROM playback_settings WHERE id = 1");
         if (s.valid() && s.step() == SQLITE_ROW) {
             out.settings.currentQueueItemId = s.colIsNull(0) ? 0 : s.colInt64(0);
@@ -1542,6 +1669,7 @@ StoredQueue Database::loadQueue() const {
             out.settings.visualizerShowGrid = s.colInt(27) != 0;
             out.settings.visualizerBloomSpin = s.colInt(28) != 0;
             out.settings.visualizerLyricsOverlay = s.colInt(29) != 0;
+            out.settings.onboardingCompleted = s.colInt(30) != 0;
         }
     }
     {
@@ -1572,7 +1700,7 @@ bool Database::saveSettings(const PlaybackSettings &settings, QString *error) {
            "auto_fetch_lyrics = ?21, auto_fetch_missing_on_launch = ?22, "
            "visualizer_palette = ?23, visualizer_custom_color = ?24, visualizer_sensitivity = ?25, "
            "visualizer_bar_style = ?26, visualizer_peak_caps = ?27, visualizer_show_grid = ?28, "
-           "visualizer_bloom_spin = ?29, visualizer_lyrics_overlay = ?30 WHERE id = 1");
+           "visualizer_bloom_spin = ?29, visualizer_lyrics_overlay = ?30, onboarding_completed = ?31 WHERE id = 1");
     if (settings.currentQueueItemId > 0)
         s.bindInt64(1, settings.currentQueueItemId);
     else
@@ -1606,6 +1734,7 @@ bool Database::saveSettings(const PlaybackSettings &settings, QString *error) {
     s.bindInt(28, settings.visualizerShowGrid ? 1 : 0);
     s.bindInt(29, settings.visualizerBloomSpin ? 1 : 0);
     s.bindInt(30, settings.visualizerLyricsOverlay ? 1 : 0);
+    s.bindInt(31, settings.onboardingCompleted ? 1 : 0);
     if (s.step() != SQLITE_DONE) {
         if (error)
             *error = QString::fromUtf8(sqlite3_errmsg(m_db));
@@ -1702,6 +1831,76 @@ qint64 Database::insertQueueItem(qint64 trackId, int position, QString *error) {
         return 0;
     }
     return id;
+}
+
+QVector<QueueItem> Database::insertQueueItems(const QVector<qint64> &trackIds, int position, QString *error) {
+    QMutexLocker lock(&m_mutex);
+    QVector<QueueItem> inserted;
+    if (!m_db || trackIds.isEmpty())
+        return inserted;
+    if (!exec("BEGIN IMMEDIATE;", error))
+        return inserted;
+
+    QHash<qint64, Track> tracksById;
+    {
+        const QByteArray sql = QByteArray("SELECT ") + kTrackColumns + " FROM tracks WHERE id = ?1";
+        Stmt sel(m_db, sql.constData());
+        for (qint64 tid : trackIds) {
+            if (tid <= 0 || tracksById.contains(tid))
+                continue;
+            sel.reset();
+            sel.bindInt64(1, tid);
+            if (sel.step() == SQLITE_ROW)
+                tracksById.insert(tid, readTrack(sel));
+        }
+    }
+
+    QVector<Track> validTracks;
+    validTracks.reserve(trackIds.size());
+    for (qint64 tid : trackIds) {
+        const auto it = tracksById.constFind(tid);
+        if (it != tracksById.constEnd())
+            validTracks.append(it.value());
+    }
+    if (validTracks.isEmpty()) {
+        exec("ROLLBACK;");
+        return inserted;
+    }
+
+    {
+        Stmt shift(m_db, "UPDATE queue_items SET position = position + ?1 WHERE position >= ?2");
+        shift.bindInt(1, static_cast<int>(validTracks.size()));
+        shift.bindInt(2, position);
+        if (shift.step() != SQLITE_DONE) {
+            if (error)
+                *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+            exec("ROLLBACK;");
+            return {};
+        }
+    }
+
+    inserted.reserve(validTracks.size());
+    {
+        Stmt ins(m_db, "INSERT INTO queue_items(track_id, position) VALUES (?1, ?2)");
+        for (int i = 0; i < validTracks.size(); ++i) {
+            ins.reset();
+            ins.bindInt64(1, validTracks[i].id);
+            ins.bindInt(2, position + i);
+            if (ins.step() != SQLITE_DONE) {
+                if (error)
+                    *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+                exec("ROLLBACK;");
+                return {};
+            }
+            inserted.append({sqlite3_last_insert_rowid(m_db), validTracks[i]});
+        }
+    }
+
+    if (!exec("COMMIT;", error)) {
+        exec("ROLLBACK;");
+        return {};
+    }
+    return inserted;
 }
 
 bool Database::removeQueueItem(qint64 queueItemId, QString *error) {
