@@ -11,6 +11,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -237,6 +238,61 @@ class OmelodyTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void youtubeImportIndexesCompletedDownloadsInOrder() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(QDir().mkpath(dir.filePath("bin")));
+        QVERIFY(QDir().mkpath(dir.filePath("music")));
+        QVERIFY(writeSineWav(dir.filePath("fixture.wav")));
+        QVERIFY(writeSineWav(dir.filePath("music/unrelated.wav")));
+        const QString downloader = dir.filePath("bin/yt-dlp");
+        const QByteArray script = "#!/bin/sh\n"
+            "while [ \"$#\" -gt 0 ]; do\n"
+            "  if [ \"$1\" = \"-o\" ]; then shift; output=\"$1\"; fi\n"
+            "  shift\n"
+            "done\n"
+            "folder=\"${output%/*}\"\n"
+            "if [ -n \"$OMED_TEST_FAIL\" ]; then echo 'ERROR: unavailable' >&2; exit 1; fi\n"
+            "/bin/cp \"$OMED_TEST_WAV\" \"$folder/000002-second.wav\"\n"
+            "/bin/cp \"$OMED_TEST_WAV\" \"$folder/000001-first.wav\"\n"
+            "printf 'OMED_PATH:\"%s/000001-first.wav\"\\n' \"$folder\"\n"
+            "printf 'OMED_PATH:\"%s/000002-second.wav\"\\n' \"$folder\"\n"
+            "exit 1\n";
+        QVERIFY(write(downloader, script));
+        const QString ffmpeg = dir.filePath("bin/ffmpeg");
+        QVERIFY(write(ffmpeg, "#!/bin/sh\nexit 0\n"));
+        QVERIFY(QFile::setPermissions(downloader, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        QVERIFY(QFile::setPermissions(ffmpeg, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        const QByteArray oldPath = qgetenv("PATH");
+        qputenv("PATH", QFile::encodeName(dir.filePath("bin")) + ":" + oldPath);
+        qputenv("OMED_TEST_WAV", QFile::encodeName(dir.filePath("fixture.wav")));
+        const auto cleanup = qScopeGuard([&] { qputenv("PATH", oldPath); qunsetenv("OMED_TEST_WAV"); });
+        Backend backend(dir.filePath("data"), true, false);
+        qputenv("OMED_TEST_FAIL", "1");
+        backend.importYoutubePlaylist("https://www.youtube.com/playlist?list=example", "Failed", dir.filePath("music"), "playlist");
+        QTRY_VERIFY_WITH_TIMEOUT(!backend.youtubeImporting(), 15000);
+        QVERIFY(backend.database().playlists().isEmpty());
+        QVERIFY(backend.errorMessage().contains("unavailable"));
+        qunsetenv("OMED_TEST_FAIL");
+        backend.importYoutubePlaylist("https://evil.example/playlist?list=x", "Test", dir.filePath("music"));
+        QVERIFY(!backend.youtubeImporting());
+        QVERIFY(!backend.errorMessage().isEmpty());
+        backend.importYoutubePlaylist("https://www.youtube.com/playlist?list=example", "Test", dir.filePath("music"), "playlist");
+        QVERIFY(backend.youtubeImporting());
+        QTRY_VERIFY_WITH_TIMEOUT(!backend.youtubeImporting(), 15000);
+        const auto playlists = backend.database().playlists();
+        QCOMPARE(playlists.size(), 1);
+        const auto tracks = backend.database().playlistTracks(playlists.first().id);
+        QCOMPARE(tracks.size(), 2);
+        QVERIFY(tracks[0].path.endsWith("000001-first.wav"));
+        QVERIFY(tracks[1].path.endsWith("000002-second.wav"));
+        QVERIFY(backend.errorMessage().contains("failed"));
+        backend.importYoutubePlaylist("https://youtu.be/example", "", dir.filePath("music"));
+        QVERIFY(backend.youtubeImporting());
+        QTRY_VERIFY_WITH_TIMEOUT(!backend.youtubeImporting(), 15000);
+        QCOMPARE(backend.database().playlists().size(), 1);
+        QCOMPARE(backend.database().trackCount(), 3);
+    }
     void initTestCase() {
         QQuickStyle::setStyle("Material");
         qmlRegisterType<VisualizerItem>("Omelody", 1, 0, "VisualizerView");

@@ -274,7 +274,7 @@ ApplicationWindow {
     // Single-key shortcuts are disabled while typing in search, theme hex input, or dialogs.
     readonly property bool typing: searchField.activeFocus || win.settingsHexFocused || win.vizHexFocused
                                    || win.onboardingOpen
-                                   || newPlaylistDialog.opened || renamePlaylistDialog.opened
+                                   || newPlaylistDialog.opened || renamePlaylistDialog.opened || youtubeImportDialog.opened
                                    || playlistPickerPopup.opened || eqPopup.opened || trackInfoDialog.opened
 
     readonly property int effectivePage: {
@@ -368,7 +368,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Escape"
-        enabled: !helpPopup.opened && !newPlaylistDialog.opened && !renamePlaylistDialog.opened
+        enabled: !helpPopup.opened && !newPlaylistDialog.opened && !renamePlaylistDialog.opened && !youtubeImportDialog.opened
                  && !playlistPickerPopup.opened && !eqPopup.opened && !trackInfoDialog.opened
         onActivated: {
             if (win.onboardingOpen) {
@@ -916,6 +916,24 @@ ApplicationWindow {
                                 }
                             }
 
+                            SleekButton {
+                                text: backend.youtubeImporting ? qsTr("Cancel import") : qsTr("Import")
+                                tooltipText: backend.youtubeImporting ? backend.youtubeImportProgress : qsTr("Import from YouTube")
+                                implicitHeight: 36
+                                fontSize: 12
+                                accentColor: win.appAccent
+                                accentForeground: win.appAccentForeground
+                                foregroundColor: win.appForeground
+                                mutedColor: win.mutedColor
+                                reducedMotion: backend.reducedMotion
+                                onClicked: {
+                                    if (backend.youtubeImporting)
+                                        backend.cancelYoutubeImport()
+                                    else
+                                        youtubeImportDialog.open()
+                                }
+                            }
+
                             // Pill search box
                             Rectangle {
                                 Layout.preferredWidth: Math.max(190, Math.min(340, win.width * 0.30))
@@ -978,6 +996,17 @@ ApplicationWindow {
                                     }
                                 }
                             }
+                        }
+
+                        Label {
+                            visible: !win.fullscreenVisualizer && backend.youtubeImporting
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 24
+                            Layout.rightMargin: 24
+                            Layout.bottomMargin: 8
+                            text: backend.youtubeImportProgress
+                            color: win.mutedColor
+                            elide: Text.ElideRight
                         }
 
                         // Status / error banners
@@ -5229,6 +5258,199 @@ ApplicationWindow {
                     mutedColor: win.mutedColor
                     reducedMotion: backend.reducedMotion
                     onClicked: playlistPickerPopup.close()
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: youtubeImportDialog
+        objectName: "youtubeImportDialog"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        padding: 24
+        Material.roundedScale: theme.radius
+        background: Rectangle {
+            color: win.appBackground
+            border.color: win.borderColor
+            border.width: 1
+            radius: Math.max(16, theme.radius)
+        }
+        onOpened: {
+            youtubeUrlField.text = ""
+            youtubeNameField.text = ""
+            youtubeFolderField.text = backend.defaultMusicDirectory
+            youtubeCreatePlaylist.checked = false
+            youtubeUrlField.forceActiveFocus()
+        }
+        onAccepted: backend.importYoutubePlaylist(youtubeUrlField.text, youtubeNameField.text, youtubeFolderField.text,
+                                                  youtubeCreatePlaylist.visible && youtubeCreatePlaylist.checked ? "playlist" : "songs")
+        Connections {
+            target: backend
+            function onYoutubeDestinationChanged() {
+                if (youtubeImportDialog.opened)
+                    youtubeFolderField.text = backend.youtubeDestination
+            }
+        }
+        ColumnLayout {
+            implicitWidth: Math.max(280, Math.min(480, win.width - 100))
+            spacing: 12
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                Rectangle {
+                    Layout.preferredWidth: 42
+                    Layout.preferredHeight: 42
+                    radius: 13
+                    color: Qt.alpha(win.appAccent, 0.15)
+                    Icon {
+                        anchors.centerIn: parent
+                        name: "music"
+                        size: 21
+                        color: win.appAccent
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Label {
+                        text: qsTr("Import from YouTube")
+                        color: win.appForeground
+                        font.pixelSize: 19
+                        font.bold: true
+                    }
+                    Label {
+                        text: qsTr("Make it part of your library")
+                        color: win.mutedColor
+                        font.pixelSize: 12
+                    }
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Download audio using yt-dlp and ffmpeg. Tracks are grouped using their embedded metadata.")
+                wrapMode: Text.Wrap
+                color: win.mutedColor
+                font.pixelSize: 12
+                Layout.bottomMargin: 4
+            }
+            Label {
+                text: qsTr("YouTube URL")
+                color: win.appForeground
+                font.pixelSize: 12
+                font.bold: true
+            }
+            TextField {
+                id: youtubeUrlField
+                Layout.fillWidth: true
+                placeholderText: qsTr("YouTube URL")
+                color: win.appForeground
+                selectByMouse: true
+                background: Rectangle {
+                    radius: 8
+                    color: win.surfaceColor
+                    border.color: youtubeUrlField.activeFocus ? win.appAccent : win.borderColor
+                }
+            }
+            CheckBox {
+                id: youtubeCreatePlaylist
+                Layout.fillWidth: true
+                visible: /[?&]list=[^&#]+/.test(youtubeUrlField.text)
+                text: qsTr("Also create a playlist")
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: youtubeCreatePlaylist.visible
+                text: qsTr("This link includes a collection; all available tracks will be downloaded.")
+                wrapMode: Text.Wrap
+                color: win.mutedColor
+                font.pixelSize: 12
+            }
+            TextField {
+                id: youtubeNameField
+                Layout.fillWidth: true
+                visible: youtubeCreatePlaylist.visible && youtubeCreatePlaylist.checked
+                placeholderText: qsTr("Playlist name (optional)")
+                color: win.appForeground
+                selectByMouse: true
+                background: Rectangle {
+                    radius: 8
+                    color: win.surfaceColor
+                    border.color: youtubeNameField.activeFocus ? win.appAccent : win.borderColor
+                }
+            }
+            Label {
+                text: qsTr("Destination folder")
+                color: win.appForeground
+                font.pixelSize: 12
+                font.bold: true
+                Layout.topMargin: 4
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                TextField {
+                    id: youtubeFolderField
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Destination folder")
+                    color: win.appForeground
+                    selectByMouse: true
+                    background: Rectangle {
+                        radius: 8
+                        color: win.surfaceColor
+                        border.color: youtubeFolderField.activeFocus ? win.appAccent : win.borderColor
+                    }
+                }
+                SleekButton {
+                    text: qsTr("Browse")
+                    implicitHeight: 40
+                    accentColor: win.appAccent
+                    accentForeground: win.appAccentForeground
+                    foregroundColor: win.appForeground
+                    mutedColor: win.mutedColor
+                    reducedMotion: backend.reducedMotion
+                    onClicked: backend.chooseYoutubeDestination()
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Audio files are saved directly in this folder.")
+                color: win.mutedColor
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.topMargin: 8
+                Layout.bottomMargin: 4
+                implicitHeight: 1
+                color: win.borderColor
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                SleekButton {
+                    text: qsTr("Cancel")
+                    variant: "ghost"
+                    implicitHeight: 38
+                    accentColor: win.appAccent
+                    accentForeground: win.appAccentForeground
+                    foregroundColor: win.appForeground
+                    mutedColor: win.mutedColor
+                    reducedMotion: backend.reducedMotion
+                    onClicked: youtubeImportDialog.reject()
+                }
+                SleekButton {
+                    text: qsTr("Download audio")
+                    variant: "primary"
+                    implicitHeight: 38
+                    enabled: youtubeUrlField.text.trim() !== "" && youtubeFolderField.text.trim() !== ""
+                    accentColor: win.appAccent
+                    accentForeground: win.appAccentForeground
+                    foregroundColor: win.appForeground
+                    mutedColor: win.mutedColor
+                    reducedMotion: backend.reducedMotion
+                    onClicked: youtubeImportDialog.accept()
                 }
             }
         }

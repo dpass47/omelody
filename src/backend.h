@@ -3,6 +3,7 @@
 #include <QEventLoopLocker>
 #include <QFutureWatcher>
 #include <QObject>
+#include <QProcess>
 #include <QSet>
 #include <QString>
 #include <QTimer>
@@ -109,6 +110,10 @@ class Backend : public QObject {
     Q_PROPERTY(qint64 activeSourceId READ activeSourceId NOTIFY libraryChanged)
     Q_PROPERTY(QString activeSourceName READ activeSourceName NOTIFY libraryChanged)
     Q_PROPERTY(bool scanning READ scanning NOTIFY busyChanged)
+    Q_PROPERTY(bool youtubeImporting READ youtubeImporting NOTIFY youtubeImportChanged)
+    Q_PROPERTY(QString youtubeImportProgress READ youtubeImportProgress NOTIFY youtubeImportChanged)
+    Q_PROPERTY(QString defaultMusicDirectory READ defaultMusicDirectory CONSTANT)
+    Q_PROPERTY(QString youtubeDestination READ youtubeDestination NOTIFY youtubeDestinationChanged)
     Q_PROPERTY(bool fetchingArtwork READ fetchingArtwork NOTIFY busyChanged)
     Q_PROPERTY(int artworkProgressCurrent READ artworkProgressCurrent NOTIFY artworkProgressChanged)
     Q_PROPERTY(int artworkProgressTotal READ artworkProgressTotal NOTIFY artworkProgressChanged)
@@ -215,6 +220,10 @@ public:
     bool visualizerLyricsOverlay() const { return m_settings.visualizerLyricsOverlay; }
 
     int totalTrackCount() const { return m_totalTrackCount; }
+    bool youtubeImporting() const { return m_youtubeImporting; }
+    QString youtubeImportProgress() const { return m_youtubeImportProgress; }
+    QString defaultMusicDirectory() const;
+    QString youtubeDestination() const { return m_youtubeDestination; }
     QString trackSortBy() const { return m_trackSortBy; }
     bool trackSortAscending() const { return m_trackSortAscending; }
     QString smartFilter() const { return m_smartFilter; }
@@ -367,6 +376,10 @@ public:
     Q_INVOKABLE void movePlaylistTrack(qint64 playlistId, qint64 trackId, int toIndex);
     Q_INVOKABLE void chooseImportPlaylist();
     Q_INVOKABLE void importPlaylistFile(const QString &filePath);
+    Q_INVOKABLE void importYoutubePlaylist(const QString &url, const QString &name, const QString &directory,
+                                           const QString &type = QStringLiteral("songs"));
+    Q_INVOKABLE void cancelYoutubeImport();
+    Q_INVOKABLE void chooseYoutubeDestination();
     Q_INVOKABLE void chooseExportPlaylist(qint64 playlistId);
     Q_INVOKABLE void exportPlaylistFile(qint64 playlistId, const QString &filePath);
 
@@ -388,6 +401,8 @@ signals:
     void playlistSelectionChanged();
     void inspectedTrackChanged();
     void statsChanged();
+    void youtubeImportChanged();
+    void youtubeDestinationChanged();
 
 private:
     void reloadLibrary();
@@ -414,14 +429,17 @@ private:
     void pushMprisStatus();
     void pushMprisMetadata();
     void pushMprisSettings();
-    void startScanJob(const QString &folderPath, qint64 existingSourceId, bool announceResult);
+    void startScanJob(const QString &folderPath, qint64 existingSourceId, bool announceResult, bool youtubeImport = false);
     void startNextPendingScan();
+    void readYoutubeOutput();
     void advanceLaunchEnrichment(int stage);
+    void finishYoutubeScan(const ScanOutcome &outcome, const QString &error);
 
     struct PendingScan {
         QString folderPath;
         qint64 existingSourceId = 0;
         bool announceResult = true;
+        bool youtubeImport = false;
     };
 
     Database m_database;
@@ -506,4 +524,17 @@ private:
     QFutureWatcher<ScanOutcome> m_scanWatcher;
     std::unique_ptr<QEventLoopLocker> m_scanLocker;
     PendingScan m_activeScan;
+    QProcess m_youtubeProcess;
+    bool m_youtubeImporting = false;
+    bool m_youtubeCanceled = false;
+    bool m_youtubeFailed = false;
+    QString m_youtubeFolder;
+    QString m_youtubeName;
+    QString m_youtubeType;
+    QString m_youtubeImportProgress;
+    QString m_youtubeDestination;
+    bool m_choosingYoutubeDestination = false;
+    QByteArray m_youtubeOutput;
+    QString m_youtubeError;
+    QStringList m_youtubePaths;
 };

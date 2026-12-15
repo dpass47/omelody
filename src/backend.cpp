@@ -5,15 +5,23 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QUrl>
+#include <QUrlQuery>
 #include <QtConcurrent/QtConcurrent>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+
+#ifdef Q_OS_UNIX
+#include <signal.h>
+#include <unistd.h>
+#endif
 
 #include "playlistio.h"
 #include "portalfilepicker.h"
@@ -123,7 +131,16 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
     connect(&m_settingsSaveTimer, &QTimer::timeout, this, &Backend::persistSettings);
 
     // Portal picker
-    connect(m_picker, &FilePicker::directoryChosen, this, &Backend::scanFolder);
+    connect(m_picker, &FilePicker::directoryChosen, this, [this](const QString &path) {
+        if (m_choosingYoutubeDestination) {
+            m_choosingYoutubeDestination = false;
+            m_youtubeDestination = path;
+            emit youtubeDestinationChanged();
+        } else {
+            scanFolder(path);
+        }
+    });
+    connect(m_picker, &FilePicker::canceled, this, [this] { m_choosingYoutubeDestination = false; });
     connect(m_picker, &FilePicker::fileChosen, this, [this](const QString &purpose, const QString &path) {
         if (purpose == QStringLiteral("import_m3u")) {
             importPlaylistFile(path);
@@ -136,7 +153,46 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
             m_pendingCoverAlbumArtist.clear();
         }
     });
-    connect(m_picker, &FilePicker::failed, this, &Backend::setError);
+    connect(m_picker, &FilePicker::failed, this, [this](const QString &error) {
+        m_choosingYoutubeDestination = false;
+        setError(error);
+    });
+
+    m_youtubeProcess.setProcessChannelMode(QProcess::SeparateChannels);
+#ifdef Q_OS_UNIX
+    m_youtubeProcess.setChildProcessModifier([] { ::setsid(); });
+#endif
+    connect(&m_youtubeProcess, &QProcess::readyReadStandardOutput, this, &Backend::readYoutubeOutput);
+    connect(&m_youtubeProcess, &QProcess::readyReadStandardError, this, [this] {
+        m_youtubeError.append(QString::fromUtf8(m_youtubeProcess.readAllStandardError()));
+        m_youtubeError = m_youtubeError.right(4096);
+    });
+    connect(&m_youtubeProcess, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart && m_youtubeImporting) {
+            m_youtubeImporting = false;
+            setError(tr("Could not start yt-dlp. Check that it is installed."));
+            emit youtubeImportChanged();
+        }
+    });
+    connect(&m_youtubeProcess, &QProcess::finished, this, [this](int exitCode, QProcess::ExitStatus status) {
+        readYoutubeOutput();
+        m_youtubeError.append(QString::fromUtf8(m_youtubeProcess.readAllStandardError()));
+        m_youtubeFailed = exitCode != 0 || status != QProcess::NormalExit;
+        if (m_youtubePaths.isEmpty()) {
+            m_youtubeImporting = false;
+            m_youtubeImportProgress.clear();
+            emit youtubeImportChanged();
+            if (m_youtubeCanceled)
+                setStatus(tr("Import canceled; no tracks were downloaded."));
+            else
+                setError(tr("Download failed; no tracks were imported. %1")
+                             .arg(m_youtubeError.trimmed().section('\n', -1).left(500)));
+            return;
+        }
+        m_youtubeImportProgress = tr("Indexing downloaded tracks…");
+        emit youtubeImportChanged();
+        startScanJob(m_youtubeFolder, 0, false, true);
+    });
 
     // Search debounce
     m_searchTimer.setSingleShot(true);
@@ -151,13 +207,19 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
 
         if (!outcome.ok) {
             setError(outcome.error);
+            if (finished.youtubeImport && m_youtubeImporting)
+                finishYoutubeScan(outcome, outcome.error);
         } else {
             QString err;
             m_database.reconcileSource(finished.folderPath, outcome.tracks, &err);
             if (!err.isEmpty()) {
                 setError(err);
+                if (finished.youtubeImport && m_youtubeImporting)
+                    finishYoutubeScan(outcome, err);
             } else {
                 reloadLibrary();
+                if (finished.youtubeImport && m_youtubeImporting)
+                    finishYoutubeScan(outcome, {});
                 if (!m_pendingOpenFilePath.isEmpty()) {
                     bool found = false;
                     const Track pending = m_database.trackByPath(m_pendingOpenFilePath, &found);
@@ -399,6 +461,14 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
 }
 
 Backend::~Backend() {
+    if (m_youtubeProcess.state() != QProcess::NotRunning) {
+        m_youtubeProcess.disconnect(this);
+#ifdef Q_OS_UNIX
+        ::kill(-static_cast<pid_t>(m_youtubeProcess.processId()), SIGKILL);
+#endif
+        m_youtubeProcess.kill();
+        m_youtubeProcess.waitForFinished();
+    }
     m_positionSaveTimer.stop();
     const bool hadPendingSettings = m_settingsSaveTimer.isActive();
     m_settingsSaveTimer.stop();
@@ -735,12 +805,12 @@ void Backend::rescanSource(qint64 sourceId) {
     startScanJob(src.path, src.id, true);
 }
 
-void Backend::startScanJob(const QString &folderPath, qint64 existingSourceId, bool announceResult) {
+void Backend::startScanJob(const QString &folderPath, qint64 existingSourceId, bool announceResult, bool youtubeImport) {
     for (const PendingScan &pending : m_pendingScans) {
-        if (pending.folderPath == folderPath)
+        if (!youtubeImport && !pending.youtubeImport && pending.folderPath == folderPath)
             return;
     }
-    m_pendingScans.append({folderPath, existingSourceId, announceResult});
+    m_pendingScans.append({folderPath, existingSourceId, announceResult, youtubeImport});
     if (!m_scanning)
         startNextPendingScan();
 }
@@ -2465,6 +2535,171 @@ void Backend::movePlaylistTrack(qint64 playlistId, qint64 trackId, int toIndex) 
 void Backend::chooseImportPlaylist() {
     clearError();
     m_picker->chooseOpenFile(QStringLiteral("import_m3u"), tr("Import M3U playlist"));
+}
+
+QString Backend::defaultMusicDirectory() const {
+    const QString music = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
+    return music.isEmpty() ? QDir::homePath() : music;
+}
+
+void Backend::chooseYoutubeDestination() {
+    m_choosingYoutubeDestination = true;
+    m_picker->chooseDirectory(tr("Choose download folder"));
+}
+
+void Backend::readYoutubeOutput() {
+    m_youtubeOutput += m_youtubeProcess.readAllStandardOutput();
+    int newline;
+    while ((newline = m_youtubeOutput.indexOf('\n')) >= 0) {
+        const QByteArray line = m_youtubeOutput.left(newline).trimmed();
+        m_youtubeOutput.remove(0, newline + 1);
+        if (line.startsWith("OMED_PATH:")) {
+            const auto doc = QJsonDocument::fromJson("[" + line.mid(10) + "]");
+            if (doc.isArray() && doc.array().size() == 1 && doc.array().at(0).isString()) {
+                const QFileInfo file(doc.array().at(0).toString());
+                const QString canonical = file.canonicalFilePath();
+                if (!canonical.isEmpty() && file.isFile()
+                    && QFileInfo(canonical).absolutePath() == m_youtubeFolder
+                    && LibraryScanner::isSupportedExtension(canonical))
+                    m_youtubePaths.append(canonical);
+            }
+        } else if (!line.isEmpty()) {
+            m_youtubeImportProgress = QString::fromUtf8(line).right(300);
+            emit youtubeImportChanged();
+        }
+    }
+    if (m_youtubeOutput.size() > 65536)
+        m_youtubeOutput.clear();
+}
+
+void Backend::importYoutubePlaylist(const QString &url, const QString &name, const QString &directory,
+                                    const QString &type) {
+    if (m_youtubeImporting)
+        return;
+    const QUrl parsed(url.trimmed(), QUrl::StrictMode);
+    const QString host = parsed.host().toLower();
+    if (!parsed.isValid() || parsed.scheme() != QStringLiteral("https")
+        || (host != QStringLiteral("youtube.com") && host != QStringLiteral("www.youtube.com")
+            && host != QStringLiteral("music.youtube.com") && host != QStringLiteral("m.youtube.com")
+            && host != QStringLiteral("youtu.be") && host != QStringLiteral("www.youtu.be"))
+        || !parsed.userInfo().isEmpty() || parsed.port() != -1) {
+        setError(tr("Enter an HTTPS YouTube video, album, or playlist URL."));
+        return;
+    }
+    const QString trimmedName = name.trimmed();
+    const QFileInfo parentInfo(directory.trimmed());
+    if (type != QStringLiteral("songs") && type != QStringLiteral("playlist")) {
+        setError(tr("Choose a valid import type."));
+        return;
+    }
+    if (type == QStringLiteral("playlist")
+        && QUrlQuery(parsed).queryItemValue(QStringLiteral("list")).isEmpty()) {
+        setError(tr("Enter a YouTube URL containing a list ID to create a playlist."));
+        return;
+    }
+    if (!parentInfo.isDir() || !parentInfo.isWritable()) {
+        setError(tr("Choose an existing writable download folder."));
+        return;
+    }
+    const QString executable = QStandardPaths::findExecutable(QStringLiteral("yt-dlp"));
+    if (executable.isEmpty() || QStandardPaths::findExecutable(QStringLiteral("ffmpeg")).isEmpty()) {
+        setError(tr("YouTube import requires yt-dlp and ffmpeg to be installed."));
+        return;
+    }
+    const QString folder = parentInfo.canonicalFilePath();
+    clearError();
+    m_youtubeFolder = folder;
+    m_youtubeName = trimmedName.isEmpty() ? tr("Imported playlist") : trimmedName;
+    m_youtubeType = type;
+    m_youtubeCanceled = false;
+    m_youtubeFailed = false;
+    m_youtubePaths.clear();
+    m_youtubeError.clear();
+    m_youtubeOutput.clear();
+    m_youtubeImporting = true;
+    m_youtubeImportProgress = tr("Starting download…");
+    emit youtubeImportChanged();
+    m_youtubeProcess.start(executable, {
+        QStringLiteral("--ignore-config"), QStringLiteral("--no-cache-dir"),
+        QStringLiteral("--yes-playlist"), QStringLiteral("--ignore-errors"),
+        QStringLiteral("--no-overwrites"), QStringLiteral("--newline"), QStringLiteral("--progress"),
+        QStringLiteral("--extract-audio"), QStringLiteral("--audio-format"), QStringLiteral("mp3"),
+        QStringLiteral("--embed-metadata"),
+        QStringLiteral("--print"), QStringLiteral("after_move:OMED_PATH:%(filepath)j"),
+        QStringLiteral("-o"), QDir(folder).filePath(QStringLiteral("%(title).160B [%(id)s].%(ext)s")),
+        QStringLiteral("--"), parsed.toString(QUrl::FullyEncoded)
+    });
+}
+
+void Backend::cancelYoutubeImport() {
+    if (m_youtubeImporting && m_youtubeProcess.state() != QProcess::NotRunning) {
+        m_youtubeCanceled = true;
+        m_youtubeImportProgress = tr("Stopping download…");
+        emit youtubeImportChanged();
+#ifdef Q_OS_UNIX
+        const auto pid = m_youtubeProcess.processId();
+        if (pid > 0)
+            ::kill(-static_cast<pid_t>(pid), SIGKILL);
+#endif
+        m_youtubeProcess.kill();
+    }
+}
+
+void Backend::finishYoutubeScan(const ScanOutcome &outcome, const QString &error) {
+    m_youtubeImporting = false;
+    m_youtubeImportProgress.clear();
+    emit youtubeImportChanged();
+    if (!error.isEmpty())
+        return;
+    QSet<QString> scanned;
+    for (const Track &track : outcome.tracks)
+        scanned.insert(track.path);
+    QVector<qint64> ids;
+    for (const QString &path : m_youtubePaths) {
+        if (!scanned.contains(path))
+            continue;
+        bool found = false;
+        const Track indexed = m_database.trackByPath(path, &found);
+        if (found)
+            ids.append(indexed.id);
+    }
+    if (ids.isEmpty()) {
+        setError(tr("No downloaded tracks could be imported. Files are in %1").arg(m_youtubeFolder));
+        return;
+    }
+    if (m_youtubeType != QStringLiteral("playlist")) {
+        setStatus(tr("Imported %Ln tracks into your library", "", static_cast<int>(ids.size())));
+        if (m_youtubeCanceled)
+            setError(tr("Download canceled; completed tracks were imported. Files are in %1").arg(m_youtubeFolder));
+        else if (m_youtubeFailed)
+            setError(tr("Some downloads failed; completed tracks were imported. Files are in %1").arg(m_youtubeFolder));
+        return;
+    }
+    QString err;
+    Playlist playlist = m_database.createPlaylist(m_youtubeName, &err);
+    for (int suffix = 2; playlist.id <= 0 && suffix <= 50; ++suffix) {
+        err.clear();
+        playlist = m_database.createPlaylist(QStringLiteral("%1 (%2)").arg(m_youtubeName).arg(suffix), &err);
+    }
+    if (playlist.id <= 0) {
+        setError(tr("Tracks were indexed, but the playlist could not be created: %1").arg(err));
+        return;
+    }
+    const int added = m_database.addTracksToPlaylist(playlist.id, ids, &err);
+    if (added == 0) {
+        m_database.deletePlaylist(playlist.id);
+        setError(tr("Could not add downloaded tracks to the playlist: %1").arg(err));
+        return;
+    }
+    reloadPlaylistsOnly();
+    selectPlaylist(playlist.id);
+    setStatus(tr("Imported %Ln tracks into playlist", "", added));
+    if (!err.isEmpty())
+        setError(tr("Could not add all tracks: %1").arg(err));
+    else if (m_youtubeCanceled)
+        setError(tr("Download canceled; completed tracks were imported. Files are in %1").arg(m_youtubeFolder));
+    else if (m_youtubeFailed)
+        setError(tr("Some downloads failed; completed tracks were imported. Files are in %1").arg(m_youtubeFolder));
 }
 
 void Backend::importPlaylistFile(const QString &filePath) {

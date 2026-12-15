@@ -18,6 +18,10 @@ depends=(
   'taglib'
   'sqlite'
 )
+optdepends=(
+  'yt-dlp: import YouTube audio'
+  'ffmpeg: convert YouTube audio'
+)
 makedepends=(
   'cmake'
   'pkgconf'
