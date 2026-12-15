@@ -242,8 +242,8 @@ Rectangle {
 
                     SmoothWheelScroll {
                         flickable: npQueueList
-                        stepSize: 104
-                        duration: 240
+                        stepSize: 196
+                        duration: 165
                         reducedMotion: backend.reducedMotion
                     }
                     delegate: Rectangle {

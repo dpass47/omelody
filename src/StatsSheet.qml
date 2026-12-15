@@ -186,8 +186,8 @@ Item {
 
                 SmoothWheelScroll {
                     flickable: statsFlickable
-                    stepSize: 128
-                    duration: 260
+                    stepSize: 220
+                    duration: 165
                     reducedMotion: backend.reducedMotion
                 }
 

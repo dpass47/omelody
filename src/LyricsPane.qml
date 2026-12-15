@@ -347,8 +347,8 @@ Rectangle {
                     SmoothWheelScroll {
                         id: lyricsScroll
                         flickable: lyricsList
-                        stepSize: 124
-                        duration: 270
+                        stepSize: 210
+                        duration: 170
                         reducedMotion: backend.reducedMotion
                     }
 

@@ -194,6 +194,7 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
+            interactive: false
             model: root.model
             bottomMargin: root.selectedIds.length > 1 ? 64 : 8
             boundsBehavior: Flickable.StopAtBounds
@@ -201,8 +202,8 @@ Item {
 
             SmoothWheelScroll {
                 flickable: list
-                stepSize: 120
-                duration: 250
+                stepSize: 224
+                duration: 165
                 reducedMotion: backend.reducedMotion
             }
 
@@ -288,6 +289,7 @@ Item {
                             id: rowMouse
                             anchors.fill: parent
                             acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            preventStealing: true
                             cursorShape: dragging ? Qt.ClosedHandCursor : Qt.PointingHandCursor
 
                             property real pressX: 0

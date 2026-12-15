@@ -592,8 +592,8 @@ ApplicationWindow {
 
                             SmoothWheelScroll {
                                 flickable: sidebarPlaylistsList
-                                stepSize: 80
-                                duration: 220
+                                stepSize: 150
+                                duration: 155
                                 reducedMotion: backend.reducedMotion
                             }
 
@@ -691,8 +691,8 @@ ApplicationWindow {
 
                             SmoothWheelScroll {
                                 flickable: sidebarSourcesList
-                                stepSize: 84
-                                duration: 220
+                                stepSize: 150
+                                duration: 155
                                 reducedMotion: backend.reducedMotion
                             }
                             delegate: Rectangle {
@@ -1185,8 +1185,8 @@ ApplicationWindow {
                                                 SmoothWheelScroll {
                                                     flickable: srAlbumsList
                                                     orientation: Qt.Horizontal
-                                                    stepSize: 160
-                                                    duration: 240
+                                                    stepSize: 240
+                                                    duration: 165
                                                     reducedMotion: backend.reducedMotion
                                                 }
                                                 delegate: Rectangle {
@@ -1274,8 +1274,8 @@ ApplicationWindow {
                                                 SmoothWheelScroll {
                                                     flickable: srArtistsList
                                                     orientation: Qt.Horizontal
-                                                    stepSize: 140
-                                                    duration: 240
+                                                    stepSize: 220
+                                                    duration: 165
                                                     reducedMotion: backend.reducedMotion
                                                 }
                                                 delegate: SleekButton {
@@ -1502,8 +1502,8 @@ ApplicationWindow {
 
                                             SmoothWheelScroll {
                                                 flickable: albumGrid
-                                                stepSize: 136
-                                                duration: 260
+                                                stepSize: 240
+                                                duration: 165
                                                 reducedMotion: backend.reducedMotion
                                             }
 
@@ -1807,8 +1807,8 @@ ApplicationWindow {
 
                                             SmoothWheelScroll {
                                                 flickable: artistGrid
-                                                stepSize: 132
-                                                duration: 260
+                                                stepSize: 240
+                                                duration: 165
                                                 reducedMotion: backend.reducedMotion
                                             }
 
@@ -2115,8 +2115,8 @@ ApplicationWindow {
 
                                             SmoothWheelScroll {
                                                 flickable: playlistsList
-                                                stepSize: 108
-                                                duration: 240
+                                                stepSize: 200
+                                                duration: 165
                                                 reducedMotion: backend.reducedMotion
                                             }
                                             delegate: Rectangle {
@@ -3111,8 +3111,8 @@ ApplicationWindow {
 
                                     SmoothWheelScroll {
                                         flickable: settingsFlickable
-                                        stepSize: 128
-                                        duration: 260
+                                        stepSize: 220
+                                        duration: 165
                                         reducedMotion: backend.reducedMotion
                                     }
 
@@ -4251,6 +4251,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             clip: true
+                            interactive: false
                             boundsBehavior: Flickable.StopAtBounds
                             model: backend.queueModel
                             spacing: 2
@@ -4258,8 +4259,8 @@ ApplicationWindow {
 
                             SmoothWheelScroll {
                                 flickable: queueList
-                                stepSize: 108
-                                duration: 240
+                                stepSize: 200
+                                duration: 165
                                 reducedMotion: backend.reducedMotion
                             }
 
@@ -4317,6 +4318,7 @@ ApplicationWindow {
                                         MouseArea {
                                             id: qRowMouse
                                             anchors.fill: parent
+                                            preventStealing: true
                                             cursorShape: dragging ? Qt.ClosedHandCursor : Qt.PointingHandCursor
                                             property real pressX: 0
                                             property real pressY: 0
@@ -4882,8 +4884,8 @@ ApplicationWindow {
 
                 SmoothWheelScroll {
                     flickable: pickPlaylistList
-                    stepSize: 96
-                    duration: 220
+                    stepSize: 180
+                    duration: 160
                     reducedMotion: backend.reducedMotion
                 }
                 delegate: SleekButton {

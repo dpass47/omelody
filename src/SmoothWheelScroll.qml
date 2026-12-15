@@ -1,20 +1,23 @@
 import QtQuick
 
-// Silky inertial wheel & touchpad scrolling for Flickable, ListView, and GridView.
-// Accumulates rapid mouse-wheel notches into a single velvet OutQuart glide,
-// keeps precision touchpad pixel scrolling crisp and responsive, stops immediately
-// on scrollbar/touch drag, and snaps cleanly when reducedMotion is enabled.
+// Silky, responsive inertial wheel & touchpad scrolling for Flickable, ListView, and GridView.
+// Distinguishes precision touchpads from discrete mouse wheels via PointerDevice.TouchPad
+// (avoiding Wayland's small mouse pixelDelta trap), accelerates cleanly on rapid wheel spins,
+// stops immediately on scrollbar/touch drag, and snaps cleanly when reducedMotion is enabled.
 WheelHandler {
     id: root
 
     required property Flickable flickable
     property int orientation: Qt.Vertical
-    property real stepSize: 112
-    property int duration: 250
+    property real stepSize: 224
+    property int duration: 165
     property bool reducedMotion: backend ? backend.reducedMotion : false
 
     property real targetPos: 0
     property bool animatingScroll: false
+    property double lastWheelMs: 0
+    property int lastWheelDir: 0
+    property int spinStreak: 0
 
     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
     target: null
@@ -50,6 +53,7 @@ WheelHandler {
         if (scrollAnim.running)
             scrollAnim.stop()
         root.animatingScroll = false
+        root.spinStreak = 0
         root.targetPos = currentPos()
     }
 
@@ -87,7 +91,7 @@ WheelHandler {
         target: root.flickable
         property: root.isHorizontal ? "contentX" : "contentY"
         duration: root.duration
-        easing.type: Easing.OutQuart
+        easing.type: Easing.OutCubic
         onStopped: root.animatingScroll = false
     }
 
@@ -115,10 +119,25 @@ WheelHandler {
             return
         }
 
-        const isPrecisionTouchpad = pixelRaw !== 0
-        const delta = isPrecisionTouchpad
-                      ? pixelRaw * 1.15
-                      : (angleRaw / 120.0) * root.stepSize
+        const isPrecisionTouchpad = Boolean(event.device && event.device.type === PointerDevice.TouchPad)
+        let delta = 0
+        if (isPrecisionTouchpad) {
+            root.spinStreak = 0
+            delta = pixelRaw !== 0 ? (pixelRaw * 1.45) : ((angleRaw / 120.0) * root.stepSize)
+        } else {
+            const rawNotches = angleRaw !== 0 ? (angleRaw / 120.0) : (pixelRaw / 24.0)
+            const dir = rawNotches > 0 ? 1 : (rawNotches < 0 ? -1 : 0)
+            const now = Date.now()
+            if (dir !== 0 && dir === root.lastWheelDir && (now - root.lastWheelMs) < 140)
+                root.spinStreak = Math.min(root.spinStreak + 1, 6)
+            else
+                root.spinStreak = 0
+            root.lastWheelDir = dir
+            root.lastWheelMs = now
+
+            const accel = 1.0 + root.spinStreak * 0.20
+            delta = rawNotches * root.stepSize * accel
+        }
 
         // Start from targetPos while a smooth glide is already active so rapid wheel notches
         // accumulate seamlessly; otherwise sync from the actual viewport position.
@@ -136,10 +155,10 @@ WheelHandler {
             root.targetPos = nextPos
             setPos(nextPos)
         } else if (isPrecisionTouchpad) {
-            // Precision touchpad: ultra-responsive short glide (85ms) for silk without lag.
-            scrollTo(nextPos, 85)
+            // Precision touchpad: ultra-responsive short glide (70ms) for silk without lag.
+            scrollTo(nextPos, 70)
         } else {
-            // Discrete mouse wheel: smooth velvet OutQuart deceleration.
+            // Discrete mouse wheel: snappy OutCubic deceleration.
             scrollTo(nextPos, root.duration)
         }
         event.accepted = true
