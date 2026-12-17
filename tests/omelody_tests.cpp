@@ -837,6 +837,15 @@ private slots:
         QTemporaryDir musicDir;
         QVERIFY(writeSineWav(musicDir.filePath("a.wav"), 330.0, 20.0));
         Backend backend(dataDir.path(), true, false, new FakeFilePicker({}));
+        QVariantMap prefs = backend.homePreferences();
+        QVariantList prefsSections = prefs["sections"].toList();
+        for (QVariant &entry : prefsSections) {
+            QVariantMap section = entry.toMap();
+            if (section["id"] == "milestones") section["visible"] = true;
+            entry = section;
+        }
+        prefs["sections"] = prefsSections;
+        QVERIFY(backend.setHomePreferences(prefs));
         backend.scanFolder(musicDir.path());
         QTRY_COMPARE_WITH_TIMEOUT(backend.totalTrackCount(), 1, 5000);
         const qint64 track = backend.tracksModel()->trackIdAt(0);
@@ -2020,6 +2029,11 @@ private slots:
             QVERIFY2(db.open(path, &error), qPrintable(error));
             defaults = db.homePreferences();
             QCOMPARE(defaults.value("version").toInt(), 2);
+            QStringList visible;
+            for (const QVariant &entry : defaults.value("sections").toList())
+                if (entry.toMap().value("visible").toBool())
+                    visible << entry.toMap().value("id").toString();
+            QCOMPARE(visible, (QStringList{"continue", "recent", "added", "dailyMix", "discover"}));
             QVariantMap changed = defaults;
             QVariantList sections = changed.value("sections").toList();
             QVariantMap first = sections.takeFirst().toMap();
@@ -2046,6 +2060,11 @@ private slots:
             QCOMPARE(migrated.value("version").toInt(), 2);
             QCOMPARE(migrated.value("density").toString(), QString("compact"));
             QCOMPARE(migrated.value("sections").toList().size(), oldSections.size() + 3);
+            for (const QVariant &entry : migrated.value("sections").toList()) {
+                const QVariantMap section = entry.toMap();
+                if (section.value("id") == "dailyMix" || section.value("id").toString().endsWith("Albums"))
+                    QVERIFY(section.value("visible").toBool());
+            }
             QVariantList hidden = defaults.value("sections").toList();
             for (QVariant &entry : hidden) {
                 QVariantMap section = entry.toMap();
@@ -2082,6 +2101,63 @@ private slots:
         Database db;
         QVERIFY2(db.open(path, &error), qPrintable(error));
         QCOMPARE(db.homePreferences(), defaults);
+    }
+
+    void homeWorkerQueriesOnlyVisibleSections() {
+        QTemporaryDir dir;
+        Backend backend(dir.path(), true, false);
+        const QVariantMap defaults = backend.homePreferences();
+        const int queueSize = backend.queueModel()->rowCount();
+        sqlite3 *sql = nullptr;
+        QCOMPARE(sqlite3_open(backend.database().path().toUtf8().constData(), &sql), SQLITE_OK);
+        QCOMPARE(sqlite3_exec(sql, "ALTER TABLE favorites RENAME TO hidden_favorites", nullptr, nullptr, nullptr), SQLITE_OK);
+        backend.requestHomeRecommendations();
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        const QVariantMap focused = backend.homeRecommendations();
+        for (const QString key : {"recent", "added", "added_today", "added_week", "added_month", "dailyMix", "discover"})
+            QVERIFY2(focused.contains(key), qPrintable(key));
+        for (const QString key : {"favorites", "forgotten", "rotation", "onThisDay", "unplayedAlbums", "favoriteAlbums", "genres", "milestones"})
+            QVERIFY2(!focused.contains(key), qPrintable(key));
+
+        QVariantMap prefs = defaults;
+        QVariantList sections = prefs["sections"].toList();
+        for (QVariant &entry : sections) {
+            QVariantMap section = entry.toMap();
+            section["visible"] = section["id"] == "favorites";
+            entry = section;
+        }
+        prefs["sections"] = sections;
+        QVERIFY(backend.setHomePreferences(prefs));
+        backend.requestHomeRecommendations();
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("error"));
+        QVERIFY(backend.setHomePreferences(defaults));
+        backend.requestHomeRecommendations();
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        QVERIFY(!backend.homeRecommendations().contains("favorites"));
+        QVERIFY(backend.errorMessage().isEmpty());
+
+        // A preference change while a job is in flight must discard its result.
+        backend.requestHomeRecommendations();
+        QVERIFY(backend.setHomePreferences(prefs));
+        QVERIFY(backend.setHomePreferences(defaults));
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        QVERIFY(backend.homeRecommendations().contains("dailyMix"));
+        QVERIFY(!backend.homeRecommendations().contains("favorites"));
+        for (QVariant &entry : sections) {
+            QVariantMap section = entry.toMap();
+            section["visible"] = false;
+            entry = section;
+        }
+        prefs["sections"] = sections;
+        QVERIFY(backend.setHomePreferences(prefs));
+        backend.requestHomeRecommendations();
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        for (const QString key : {"recent", "added", "added_today", "dailyMix", "discover", "milestones", "genres"})
+            QVERIFY(!backend.homeRecommendations().contains(key));
+        QCOMPARE(backend.queueModel()->rowCount(), queueSize);
+        backend.resetHomePreferences();
+        QCOMPARE(backend.homePreferences(), defaults);
+        sqlite3_close(sql);
     }
 
     void englishCatalogListsEveryString() {
@@ -2362,6 +2438,15 @@ private slots:
         Theme theme(dir.path());
         Backend backend(dir.path() + "/data", true /* fakeAudio */, false /* noMpris */,
                         new FakeFilePicker(musicDir.path()));
+        QVariantMap fullPreferences = backend.homePreferences();
+        QVariantList fullSections = fullPreferences["sections"].toList();
+        for (QVariant &entry : fullSections) {
+            QVariantMap section = entry.toMap();
+            section["visible"] = true;
+            entry = section;
+        }
+        fullPreferences["sections"] = fullSections;
+        QVERIFY(backend.setHomePreferences(fullPreferences));
 
         QQmlApplicationEngine engine;
         QStringList warnings;
@@ -2554,8 +2639,7 @@ private slots:
         QTRY_VERIFY(item(window->contentItem(), "homeSectionVisible_continue")->hasActiveFocus());
         QVERIFY(!backend.hasCurrentTrack());
         backend.resetHomePreferences();
-        QCOMPARE(backend.homePreferences(), savedPreferences);
-        QTRY_VERIFY(item(window->contentItem(), "homeMilestones")->isVisible());
+        QCOMPARE(backend.homePreferences(), Database::defaultHomePreferences());
         QVERIFY(QMetaObject::invokeMethod(customize, "click"));
 
         // Favorite-change notifications refresh the asynchronous Home data.

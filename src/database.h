@@ -92,6 +92,7 @@ public:
     ListeningStats listeningStats(int days = 0) const;
     QVariantMap listeningMilestones(QString *error = nullptr, qint64 checkpointId = 0) const;
     QVariantMap homePreferences() const;
+    static QVariantMap defaultHomePreferences();
     QVariantList homeGenres(QString *error = nullptr) const;
     bool saveHomePreferences(const QVariantMap &preferences, QString *error = nullptr);
 

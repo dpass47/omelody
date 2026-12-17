@@ -12,17 +12,18 @@
 #include <QSet>
 #include <sqlite3.h>
 
-namespace {
-
-QVariantMap defaultHomePreferences() {
+QVariantMap Database::defaultHomePreferences() {
     QVariantList sections;
     for (const QString &id : {QStringLiteral("continue"), QStringLiteral("recent"),
-                              QStringLiteral("added"), QStringLiteral("onThisDay"), QStringLiteral("dailyMix"), QStringLiteral("favorites"),
-                              QStringLiteral("forgotten"), QStringLiteral("rotation"), QStringLiteral("discover"),
+                              QStringLiteral("added"), QStringLiteral("dailyMix"), QStringLiteral("discover"),
+                              QStringLiteral("onThisDay"), QStringLiteral("favorites"),
+                              QStringLiteral("forgotten"), QStringLiteral("rotation"),
                               QStringLiteral("unplayedAlbums"), QStringLiteral("favoriteAlbums"), QStringLiteral("milestones"), QStringLiteral("genres")})
-        sections.append(QVariantMap{{"id", id}, {"visible", true}, {"pinned", false}});
+        sections.append(QVariantMap{{"id", id}, {"visible", id == "continue" || id == "recent" || id == "added" || id == "dailyMix" || id == "discover"}, {"pinned", false}});
     return {{"version", 2}, {"density", "comfortable"}, {"sections", sections}};
 }
+
+namespace {
 
 bool validHomePreferences(const QJsonObject &object) {
     if ((object.value("version") != QJsonValue(1) && object.value("version") != QJsonValue(2)) || !object.value("density").isString())
@@ -653,8 +654,8 @@ QVariantMap Database::homePreferences() const {
     for (const QVariant &item : defaultHomePreferences().value("sections").toList()) {
         QVariantMap section = item.toMap();
         if (!existing.contains(section.value("id").toString())) {
-            if (allHidden || section.value("id").toString() == "milestones" || section.value("id").toString() == "genres")
-                section.insert("visible", false);
+            const QString id = section.value("id").toString();
+            section.insert("visible", !allHidden && id != "milestones" && id != "genres");
             sections.append(section);
         }
     }
@@ -2009,6 +2010,8 @@ QVector<Track> Database::homeRecommendationTracks(const QString &section, int li
             *error = queryError;
         return out;
     }
+    if (ids.isEmpty())
+        return out;
     const QByteArray sql = QByteArray("SELECT ") + kTrackColumns + " FROM tracks WHERE id = ?1";
     Stmt s(m_db, sql.constData());
     if (!s.valid()) {

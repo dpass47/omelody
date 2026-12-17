@@ -125,7 +125,8 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
             if (snapshotId > 0 && snapshotId == m_listeningHistoryId)
                 milestones[QStringLiteral("milliseconds")] = milestones.value(QStringLiteral("milliseconds")).toLongLong()
                     + qMax(qint64(0), m_savedListenedMs - checkpoint);
-            result.insert(QStringLiteral("milestones"), milestones);
+            if (result.contains(QStringLiteral("milestones")))
+                result.insert(QStringLiteral("milestones"), milestones);
             m_homeRecommendations = result;
             emit homeRecommendationsChanged();
             setHomeRecommendationsState(QStringLiteral("ready"));
@@ -1679,7 +1680,8 @@ void Backend::flushListeningTime() {
     if (m_database.saveListeningTime(m_listeningHistoryId, m_listenedMs, &error)) {
         const qint64 delta = m_listenedMs - m_savedListenedMs;
         m_savedListenedMs = m_listenedMs;
-        if (!m_homeRecommendationsInFlight && m_homeRecommendationsState == QStringLiteral("ready")) {
+        if (!m_homeRecommendationsInFlight && m_homeRecommendationsState == QStringLiteral("ready")
+            && m_homeRecommendations.contains(QStringLiteral("milestones"))) {
             QVariantMap milestones = m_homeRecommendations.value(QStringLiteral("milestones")).toMap();
             const qint64 previous = milestones.value(QStringLiteral("milliseconds")).toLongLong();
             const qint64 total = previous + delta;
@@ -1745,13 +1747,7 @@ bool Backend::setHomePreferences(const QVariantMap &preferences) {
 }
 
 void Backend::resetHomePreferences() {
-    QVariantList sections;
-    for (const QString &id : {QStringLiteral("continue"), QStringLiteral("recent"),
-                              QStringLiteral("added"), QStringLiteral("onThisDay"), QStringLiteral("dailyMix"), QStringLiteral("favorites"),
-                              QStringLiteral("forgotten"), QStringLiteral("rotation"), QStringLiteral("discover"),
-                              QStringLiteral("unplayedAlbums"), QStringLiteral("favoriteAlbums"), QStringLiteral("milestones"), QStringLiteral("genres")})
-        sections.append(QVariantMap{{"id", id}, {"visible", true}, {"pinned", false}});
-    setHomePreferences({{"version", 2}, {"density", "comfortable"}, {"sections", sections}});
+    setHomePreferences(Database::defaultHomePreferences());
 }
 
 QVariantList Backend::homeTracks(const QString &section) const {
@@ -1813,10 +1809,16 @@ void Backend::requestHomeRecommendations() {
     const QTimeZone zone = QTimeZone::systemTimeZone();
     const QDateTime localNow = QDateTime::fromSecsSinceEpoch(now, zone);
     const qint64 historyId = m_listeningHistoryId;
+    QSet<QString> visibleSections;
+    for (const QVariant &entry : m_database.homePreferences().value(QStringLiteral("sections")).toList()) {
+        const QVariantMap section = entry.toMap();
+        if (section.value(QStringLiteral("visible")).toBool())
+            visibleSections.insert(section.value(QStringLiteral("id")).toString());
+    }
     m_homeJobZone = zone;
     m_homeJobDate = localNow.date();
     m_homeJobUtcDay = now / 86400;
-    m_homeRecommendationsWatcher.setFuture(QtConcurrent::run([path, now, localNow, zone, historyId] {
+    m_homeRecommendationsWatcher.setFuture(QtConcurrent::run([path, now, localNow, zone, historyId, visibleSections] {
         QVariantMap result;
         result.insert(QStringLiteral("_day"), now / 86400);
         result.insert(QStringLiteral("_localDate"), localNow.date());
@@ -1826,16 +1828,22 @@ void Backend::requestHomeRecommendations() {
         QString error;
         if (!database.openReadOnly(path, &error) || !database.beginReadSnapshot(&error))
             return QVariantMap{{QStringLiteral("_error"), error}};
-        result.insert(QStringLiteral("milestones"), database.listeningMilestones(&error, historyId));
-        if (!error.isEmpty())
-            return QVariantMap{{QStringLiteral("_error"), error}};
-        result.insert(QStringLiteral("genres"), database.homeGenres(&error));
-        if (!error.isEmpty())
-            return QVariantMap{{QStringLiteral("_error"), error}};
+        if (visibleSections.contains(QStringLiteral("milestones"))) {
+            result.insert(QStringLiteral("milestones"), database.listeningMilestones(&error, historyId));
+            if (!error.isEmpty())
+                return QVariantMap{{QStringLiteral("_error"), error}};
+        }
+        if (visibleSections.contains(QStringLiteral("genres"))) {
+            result.insert(QStringLiteral("genres"), database.homeGenres(&error));
+            if (!error.isEmpty())
+                return QVariantMap{{QStringLiteral("_error"), error}};
+        }
         for (const QString &section : {QStringLiteral("recent"), QStringLiteral("added"),
                                        QStringLiteral("favorites"), QStringLiteral("forgotten"),
                                        QStringLiteral("rotation"), QStringLiteral("discover"), QStringLiteral("dailyMix"),
                                        QStringLiteral("onThisDay")}) {
+            if (!visibleSections.contains(section))
+                continue;
             QVector<Track> tracks;
             if (section == QStringLiteral("recent"))
                 tracks = database.recentlyPlayedTracks(24, &error);
@@ -1857,6 +1865,8 @@ void Backend::requestHomeRecommendations() {
             result.insert(section, entries);
         }
         for (const QString &section : {QStringLiteral("unplayedAlbums"), QStringLiteral("favoriteAlbums")}) {
+            if (!visibleSections.contains(section))
+                continue;
             const auto albums = database.homeRecommendationAlbums(section == QStringLiteral("favoriteAlbums"), 24, &error);
             if (!error.isEmpty())
                 return QVariantMap{{QStringLiteral("_error"), error}};
@@ -1869,6 +1879,8 @@ void Backend::requestHomeRecommendations() {
             result.insert(section, entries);
         }
         for (const QString &period : {QStringLiteral("today"), QStringLiteral("week"), QStringLiteral("month")}) {
+            if (!visibleSections.contains(QStringLiteral("added")))
+                break;
             const auto tracks = database.recentlyAddedTracksForPeriod(period, localNow, 48, &error);
             if (!error.isEmpty())
                 return QVariantMap{{QStringLiteral("_error"), error}};
