@@ -1,4 +1,5 @@
 #include "database.h"
+#include <QTimeZone>
 #include "homerecommendations.h"
 
 #include <QDateTime>
@@ -1964,6 +1965,11 @@ QVector<Track> Database::mostPlayedTracks(int limit) const {
 }
 
 QVector<Track> Database::recentlyAddedTracks(int limit, QString *error) const {
+    return recentlyAddedTracksForPeriod(QStringLiteral("all"), QDateTime(), limit, error);
+}
+
+QVector<Track> Database::recentlyAddedTracksForPeriod(const QString &period, const QDateTime &now,
+                                                      int limit, QString *error) const {
     QMutexLocker lock(&m_mutex);
     QVector<Track> out;
     if (error)
@@ -1973,10 +1979,28 @@ QVector<Track> Database::recentlyAddedTracks(int limit, QString *error) const {
             *error = QStringLiteral("No database connection");
         return out;
     }
-    const QByteArray sql =
-        QByteArray("SELECT ") + kTrackColumns + " FROM tracks WHERE added_at IS NOT NULL ORDER BY added_at DESC, id DESC LIMIT ?1";
+    const bool all = period == QStringLiteral("all");
+    if (!all && (!now.isValid() || (period != QStringLiteral("today")
+        && period != QStringLiteral("week") && period != QStringLiteral("month")))) {
+        if (error)
+            *error = QStringLiteral("Invalid recent additions period");
+        return out;
+    }
+    QDate start = now.date();
+    if (period == QStringLiteral("week"))
+        start = start.addDays(1 - start.dayOfWeek());
+    else if (period == QStringLiteral("month"))
+        start = QDate(start.year(), start.month(), 1);
+    const QByteArray sql = QByteArray("SELECT ") + kTrackColumns
+        + " FROM tracks WHERE added_at IS NOT NULL"
+        + (all ? "" : " AND added_at >= ?2 AND added_at <= ?3")
+        + " ORDER BY added_at DESC, id DESC LIMIT ?1";
     Stmt s(m_db, sql.constData());
     int rc = s.valid() ? sqlite3_bind_int(s.get(), 1, qMax(1, limit)) : sqlite3_errcode(m_db);
+    if (rc == SQLITE_OK && !all)
+        rc = sqlite3_bind_int64(s.get(), 2, start.startOfDay(now.timeZone()).toSecsSinceEpoch());
+    if (rc == SQLITE_OK && !all)
+        rc = sqlite3_bind_int64(s.get(), 3, now.toSecsSinceEpoch());
     while (rc == SQLITE_OK && (rc = s.step()) == SQLITE_ROW) {
         out.append(readTrack(s));
         rc = SQLITE_OK;

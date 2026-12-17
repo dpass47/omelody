@@ -14,6 +14,8 @@ Item {
     property bool reducedMotion: false
     property var recent: []
     property var added: []
+    // View-only: selecting a period never changes saved Home preferences.
+    property string addedPeriod: "all"
     property var discovery: []
     property var dailyMix: []
     property var favorites: []
@@ -138,7 +140,8 @@ Item {
                 forgottenReserved = true
             }
             if (s.visible && s.id !== "continue" && !(s.id === "forgotten" && forgottenReserved)) {
-                results[s.id] = unique(backend.homeRecommendations[s.id] || [], s.id === "discover" ? 8 : 6)
+                const key = s.id === "added" && addedPeriod !== "all" ? "added_" + addedPeriod : s.id
+                results[s.id] = unique(backend.homeRecommendations[key] || [], s.id === "discover" ? 8 : 6)
                 if (s.id === "forgotten")
                     forgottenReserved = true
             }
@@ -154,16 +157,20 @@ Item {
         favoriteAlbums = results.favoriteAlbums
     }
     Component.onCompleted: refresh()
+    onAddedPeriodChanged: applyRecommendations()
     Timer { id: refreshTimer; interval: 100; repeat: false; onTriggered: root.refresh() }
     Timer {
         interval: 60000
         repeat: true
         running: true
         property int utcDay: Math.floor(Date.now() / 86400000)
+        property string localDay: new Date().toDateString()
         onTriggered: {
             const day = Math.floor(Date.now() / 86400000)
-            if (day !== utcDay) {
+            const local = new Date().toDateString()
+            if (day !== utcDay || local !== localDay) {
                 utcDay = day
+                localDay = local
                 root.refresh()
             }
         }
@@ -262,7 +269,7 @@ Item {
                     required property var modelData
                     readonly property bool albumShelf: modelData.id === "unplayedAlbums" || modelData.id === "favoriteAlbums"
                     readonly property var items: modelData.id === "recent" ? root.recent : modelData.id === "added" ? root.added : modelData.id === "dailyMix" ? root.dailyMix : modelData.id === "favorites" ? root.favorites : modelData.id === "forgotten" ? root.forgotten : modelData.id === "rotation" ? root.rotationTracks : modelData.id === "discover" ? root.discovery : modelData.id === "unplayedAlbums" ? root.unplayedAlbums : modelData.id === "favoriteAlbums" ? root.favoriteAlbums : []
-                    visible: modelData.visible && (modelData.id === "continue" ? backend.hasCurrentTrack : items.length > 0)
+                    visible: modelData.visible && (modelData.id === "added" || (modelData.id === "continue" ? backend.hasCurrentTrack : items.length > 0))
                     Layout.fillWidth: true
                     spacing: 10
                     Rectangle {
@@ -285,7 +292,19 @@ Item {
                             Button { objectName: "homeResumeButton"; text: backend.playing ? qsTr("Pause") : qsTr("Resume"); onClicked: backend.playing ? backend.pausePlayback() : backend.resumePlayback() }
                         }
                     }
-                    Label { visible: modelData.id !== "continue"; text: root.sectionTitle(modelData.id); color: root.appForeground; font.pixelSize: 19; font.bold: true }
+                    RowLayout {
+                        visible: modelData.id !== "continue"
+                        Label { text: root.sectionTitle(modelData.id); color: root.appForeground; font.pixelSize: 19; font.bold: true }
+                        ComboBox {
+                            objectName: modelData.id === "added" ? "homeAddedPeriod" : ""
+                            visible: modelData.id === "added"
+                            model: [qsTr("All recent additions"), qsTr("Today"), qsTr("This week"), qsTr("This month")]
+                            currentIndex: ["all", "today", "week", "month"].indexOf(root.addedPeriod)
+                            Accessible.name: qsTr("Recently added period")
+                            onActivated: root.addedPeriod = ["all", "today", "week", "month"][currentIndex]
+                        }
+                    }
+                    Label { visible: modelData.id === "added" && items.length === 0; text: qsTr("No additions to show for this period."); color: root.mutedColor }
                     Label { visible: modelData.id !== "continue" && root.sectionDescription(modelData.id) !== ""; text: root.sectionDescription(modelData.id); color: root.mutedColor; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
                     GridLayout {
                         visible: modelData.id !== "continue"
@@ -340,6 +359,7 @@ Item {
             }
             Label {
                 visible: Object.keys(backend.homeRecommendations).length > 0
+                         && !root.displayedSections().some(s => s.id === "added" && s.visible)
                          && !(backend.hasCurrentTrack && root.displayedSections().some(s => s.id === "continue" && s.visible)) && root.recent.length === 0
                          && root.added.length === 0 && root.favorites.length === 0
                          && root.forgotten.length === 0 && root.rotationTracks.length === 0

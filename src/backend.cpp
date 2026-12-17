@@ -108,6 +108,11 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
             requestHomeRecommendations();
             return;
         }
+        if (result.contains(QStringLiteral("_localDate"))
+            && result.value(QStringLiteral("_localDate")).toDate() != QDate::currentDate()) {
+            requestHomeRecommendations();
+            return;
+        }
         if (result.contains(QStringLiteral("_error"))) {
             setError(tr("Could not load Home recommendations: %1").arg(result.value(QStringLiteral("_error")).toString()));
         } else {
@@ -1745,9 +1750,11 @@ void Backend::requestHomeRecommendations() {
     m_homeRecommendationsInFlight = true;
     m_homeRecommendationsJobGeneration = m_homeRecommendationsGeneration;
     const qint64 now = QDateTime::currentSecsSinceEpoch();
-    m_homeRecommendationsWatcher.setFuture(QtConcurrent::run([path, now] {
+    const QDateTime localNow = QDateTime::currentDateTime();
+    m_homeRecommendationsWatcher.setFuture(QtConcurrent::run([path, now, localNow] {
         QVariantMap result;
         result.insert(QStringLiteral("_day"), now / 86400);
+        result.insert(QStringLiteral("_localDate"), localNow.date());
         Database database;
         QString error;
         if (!database.openReadOnly(path, &error) || !database.beginReadSnapshot(&error))
@@ -1759,7 +1766,9 @@ void Backend::requestHomeRecommendations() {
             if (section == QStringLiteral("recent"))
                 tracks = database.recentlyPlayedTracks(24, &error);
             else if (section == QStringLiteral("added"))
-                tracks = database.recentlyAddedTracks(24, &error);
+                // Enough candidates to fill the shelf even if every track
+                // displayed by earlier track shelves has already been seen.
+                tracks = database.recentlyAddedTracks(48, &error);
             else
                 tracks = database.homeRecommendationTracks(section, 24, &error, now);
             if (!error.isEmpty())
@@ -1784,6 +1793,17 @@ void Backend::requestHomeRecommendations() {
                                                : QUrl::fromLocalFile(album.artworkPath).toString()},
                                            {"accent", album.artworkAccent}});
             result.insert(section, entries);
+        }
+        for (const QString &period : {QStringLiteral("today"), QStringLiteral("week"), QStringLiteral("month")}) {
+            const auto tracks = database.recentlyAddedTracksForPeriod(period, localNow, 48, &error);
+            if (!error.isEmpty())
+                return QVariantMap{{QStringLiteral("_error"), error}};
+            QVariantList entries;
+            for (const Track &track : tracks)
+                entries.append(QVariantMap{{"id", track.id}, {"title", track.title}, {"artist", track.artist},
+                    {"artwork", track.artworkPath.isEmpty() ? QString() : QUrl::fromLocalFile(track.artworkPath).toString()},
+                    {"accent", track.artworkAccent}});
+            result.insert(QStringLiteral("added_") + period, entries);
         }
         return result;
     }));

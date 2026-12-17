@@ -13,6 +13,7 @@
 #include <QRegularExpression>
 #include <QScopeGuard>
 #include <QTemporaryDir>
+#include <QTimeZone>
 #include <QtTest>
 
 #include <cmath>
@@ -509,6 +510,49 @@ private slots:
         QVERIFY(sqlite3_column_int64(stmt, 0) > 200);
         QCOMPARE(sqlite3_step(stmt), SQLITE_DONE);
         QCOMPARE(db.recentlyAddedTracks().size(), 1);
+    }
+
+    void recentAdditionPeriodsUseLocalCalendarBoundaries() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("periods.sqlite");
+        Database db;
+        QString error;
+        QVERIFY(db.open(path, &error));
+        QVector<Track> tracks;
+        for (int i = 0; i < 8; ++i) {
+            Track track;
+            track.path = QString("/music/%1.flac").arg(i);
+            track.title = QString::number(i);
+            tracks.append(track);
+        }
+        QVERIFY(db.reconcileSource("/music", tracks, &error).id > 0);
+        sqlite3 *sql = nullptr;
+        QCOMPARE(sqlite3_open(path.toUtf8().constData(), &sql), SQLITE_OK);
+        const auto closeSql = qScopeGuard([&] { sqlite3_close(sql); });
+        for (const QByteArray &zoneId : {QByteArray("Europe/Copenhagen"), QByteArray("America/New_York")}) {
+            const QTimeZone zone(zoneId);
+            QVERIFY(zone.isValid());
+            // March 31 crosses a DST transition in Copenhagen; the supplied
+            // zone, not the machine's zone, determines each midnight.
+            const QDateTime now(QDate(2024, 3, 31), QTime(12, 0), zone);
+            const qint64 today = QDate(2024, 3, 31).startOfDay(zone).toSecsSinceEpoch();
+            const qint64 week = QDate(2024, 3, 25).startOfDay(zone).toSecsSinceEpoch();
+            const qint64 month = QDate(2024, 3, 1).startOfDay(zone).toSecsSinceEpoch();
+            const QList<qint64> dates{today, today - 1, week, week - 1, month, month - 1, now.toSecsSinceEpoch() + 1};
+            for (int i = 0; i < dates.size(); ++i) {
+                const QByteArray statement = QString("UPDATE tracks SET added_at=%1 WHERE title='%2'")
+                                                 .arg(dates[i]).arg(i).toUtf8();
+                QCOMPARE(sqlite3_exec(sql, statement.constData(), nullptr, nullptr, nullptr), SQLITE_OK);
+            }
+            QCOMPARE(sqlite3_exec(sql, "UPDATE tracks SET added_at=NULL WHERE title='7'", nullptr, nullptr, nullptr), SQLITE_OK);
+            QCOMPARE(db.recentlyAddedTracksForPeriod("today", now, 100, &error).size(), 1);
+            QVERIFY(error.isEmpty());
+            QCOMPARE(db.recentlyAddedTracksForPeriod("week", now).size(), 3);
+            QCOMPARE(db.recentlyAddedTracksForPeriod("month", now).size(), 5);
+            QCOMPARE(db.recentlyAddedTracksForPeriod("all", now).size(), 7);
+            QVERIFY(db.recentlyAddedTracksForPeriod("invalid", now, 100, &error).isEmpty());
+            QVERIFY(!error.isEmpty());
+        }
     }
 
     void legacyImportDatesRemainUnknownAfterMigration() {
@@ -1856,6 +1900,95 @@ private slots:
 
     // --- Real Window UI Test ---
 
+    void homeRecentlyAddedDeduplicatesBeyondFirst24Candidates() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        QVERIFY(QDir().mkpath(dir.filePath("data")));
+        Database db;
+        QString error;
+        const QString path = dir.filePath("data/omelody.sqlite3");
+        QVERIFY2(db.open(path, &error), qPrintable(error));
+        QVector<Track> tracks;
+        for (int i = 1; i <= 25; ++i) {
+            Track track;
+            track.path = QString("/music/%1.flac").arg(i);
+            track.title = QString::number(i);
+            tracks.append(track);
+        }
+        QVERIFY2(db.reconcileSource("/music", tracks, &error).id > 0, qPrintable(error));
+
+        sqlite3 *sql = nullptr;
+        QCOMPARE(sqlite3_open(path.toUtf8().constData(), &sql), SQLITE_OK);
+        const auto closeSql = qScopeGuard([&] { sqlite3_close(sql); });
+        // Equal import times make descending IDs the deterministic candidate order.
+        // The four earlier shelves consume IDs 25..2, leaving ID 1 eligible.
+        const char *setup = R"SQL(
+            UPDATE tracks SET added_at = unixepoch(), last_played_at = NULL;
+            UPDATE tracks SET last_played_at = unixepoch() WHERE id BETWEEN 20 AND 25;
+            UPDATE tracks SET last_played_at = 1 WHERE id BETWEEN 14 AND 19;
+            INSERT INTO favorites(track_id) SELECT id FROM tracks WHERE id BETWEEN 8 AND 19;
+            INSERT INTO play_history(track_id, played_at)
+                SELECT id, unixepoch() FROM tracks WHERE id BETWEEN 2 AND 7;
+        )SQL";
+        QCOMPARE(sqlite3_exec(sql, setup, nullptr, nullptr, nullptr), SQLITE_OK);
+
+        Backend backend(dir.path() + "/data", true, false);
+        QVariantMap preferences = backend.homePreferences();
+        const QVariantList original = preferences.value("sections").toList();
+        QVariantList sections;
+        for (const QString &id : {QStringLiteral("recent"), QStringLiteral("forgotten"),
+                                  QStringLiteral("favorites"), QStringLiteral("rotation"),
+                                  QStringLiteral("added")}) {
+            for (const QVariant &entry : original) {
+                QVariantMap section = entry.toMap();
+                if (section.value("id").toString() == id) {
+                    section["visible"] = true;
+                    section["pinned"] = false;
+                    sections.append(section);
+                }
+            }
+        }
+        for (const QVariant &entry : original) {
+            QVariantMap section = entry.toMap();
+            const QString id = section.value("id").toString();
+            if (id != "recent" && id != "forgotten" && id != "favorites"
+                && id != "rotation" && id != "added") {
+                section["visible"] = false;
+                section["pinned"] = false;
+                sections.append(section);
+            }
+        }
+        preferences["sections"] = sections;
+        QVERIFY(backend.setHomePreferences(preferences));
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(5))));
+        QTRY_VERIFY(item(window->contentItem(), "homeView"));
+        auto *home = item(window->contentItem(), "homeView");
+        QTRY_VERIFY(backend.homeRecommendations().contains("added_today"));
+        QCOMPARE(backend.homeRecommendations().value("added_today").toList().size(), 25);
+        QCOMPARE(home->property("recent").toList().size(), 6);
+        QCOMPARE(home->property("forgotten").toList().size(), 6);
+        QCOMPARE(home->property("favorites").toList().size(), 6);
+        QCOMPARE(home->property("rotationTracks").toList().size(), 6);
+        for (const QString &period : {QStringLiteral("all"), QStringLiteral("today"),
+                                      QStringLiteral("week"), QStringLiteral("month")}) {
+            QVERIFY(home->setProperty("addedPeriod", period));
+            const QVariantList added = home->property("added").toList();
+            QCOMPARE(added.size(), 1);
+            QCOMPARE(added.first().toMap().value("title").toString(), QString("1"));
+        }
+    }
+
     void windowLoadsScansPlaysAndAnswersTheKeyboard() {
         QTemporaryDir dir;
         QTemporaryDir musicDir;
@@ -1901,6 +2034,14 @@ private slots:
         QTRY_COMPARE(home->property("recent").toList().size() + home->property("added").toList().size()
                          + home->property("discovery").toList().size(), 1);
         QTRY_COMPARE(home->property("dailyMix").toList().size(), 1);
+        auto *period = item(window->contentItem(), "homeAddedPeriod");
+        QVERIFY(period);
+        QVERIFY(period->isVisible());
+        QCOMPARE(period->property("currentIndex").toInt(), 0);
+        QVERIFY(home->setProperty("addedPeriod", "today"));
+        QCOMPARE(period->property("currentIndex").toInt(), 1);
+        QTRY_COMPARE(home->property("added").toList().size(), 1);
+        QVERIFY(home->setProperty("addedPeriod", "all"));
         const QVariantList initialMix = home->property("dailyMix").toList();
         QSignalSpy recommendationsChanged(&backend, &Backend::homeRecommendationsChanged);
         backend.requestHomeRecommendations();
@@ -1985,6 +2126,14 @@ private slots:
         QTRY_VERIFY(home->property("discovery").toList().isEmpty());
         const qint64 queueItem = backend.currentQueueItemId();
         const int queueSize = backend.queueModel()->rowCount();
+        period = item(window->contentItem(), "homeAddedPeriod");
+        QVERIFY(period);
+        QVERIFY(home->setProperty("addedPeriod", "week"));
+        QCOMPARE(period->property("currentIndex").toInt(), 2);
+        QVERIFY(home->property("added").toList().isEmpty()); // current track remains deduplicated
+        QCOMPARE(backend.currentQueueItemId(), queueItem);
+        QCOMPARE(backend.queueModel()->rowCount(), queueSize);
+        QCOMPARE(backend.playbackStatus(), QString("playing"));
         QSignalSpy refreshed(&backend, &Backend::homeRecommendationsChanged);
         backend.requestHomeRecommendations();
         QTRY_VERIFY(refreshed.count() > 0);

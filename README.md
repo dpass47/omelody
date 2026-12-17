@@ -36,6 +36,11 @@ stored the latest scan time instead. Those tracks remain in the library but are
 excluded from Recently Added and sort last when sorting by date added.
 Removing a track from all library sources and importing it again starts a new
 import date.
+Home's Recently added filter is view-only and resets to All recent additions when
+Home is recreated. Today starts at local midnight, This week on Monday at local
+midnight, and This month on the first at local midnight; each ends at the
+snapshot time. All recent additions has no date cutoff. Unknown dates are
+excluded from every filter. Home displays up to six tracks after deduplication.
 
 ## Measured listening time
 
