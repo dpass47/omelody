@@ -493,6 +493,19 @@ bool Database::migrate(QString *error) {
             return false;
         }
     }
+    if (version < 12) {
+        // NULL means unmeasured legacy history, not zero listening.
+        const char *ddl12 = R"SQL(
+            BEGIN IMMEDIATE;
+            ALTER TABLE play_history ADD COLUMN listened_ms INTEGER CHECK(listened_ms >= 0);
+            INSERT INTO schema_migrations(version) VALUES (12);
+            COMMIT;
+        )SQL";
+        if (!exec(ddl12, error)) {
+            exec("ROLLBACK;");
+            return false;
+        }
+    }
     return true;
 }
 
@@ -1419,9 +1432,10 @@ ListeningStats Database::listeningStats(int days) const {
     {
         Stmt s(m_db,
                "SELECT COUNT(*), "
-               "COALESCE(SUM(CASE WHEN t.duration_seconds > 0 THEN t.duration_seconds ELSE 0 END), 0), "
+               "COALESCE(SUM(h.listened_ms), 0) / 1000, "
                "COUNT(DISTINCT h.track_id), "
-               "COUNT(DISTINCT NULLIF(TRIM(COALESCE(NULLIF(t.album_artist, ''), t.artist, '')), '')) "
+               "COUNT(DISTINCT NULLIF(TRIM(COALESCE(NULLIF(t.album_artist, ''), t.artist, '')), '')), "
+               "SUM(h.listened_ms IS NULL) "
                "FROM play_history h "
                "JOIN tracks t ON t.id = h.track_id "
                "WHERE h.played_at >= ?1");
@@ -1431,6 +1445,7 @@ ListeningStats Database::listeningStats(int days) const {
             stats.totalSeconds = s.colInt64(1);
             stats.uniqueTracks = s.colInt(2);
             stats.uniqueArtists = s.colInt(3);
+            stats.unmeasuredPlays = s.colInt(4);
         }
     }
 
@@ -1440,7 +1455,7 @@ ListeningStats Database::listeningStats(int days) const {
                "SELECT t.id, t.title, COALESCE(t.artist, ''), COALESCE(t.album, ''), "
                "COALESCE(t.artwork_path, ''), COALESCE(t.artwork_accent, ''), "
                "COUNT(*) AS plays, "
-               "COALESCE(SUM(CASE WHEN t.duration_seconds > 0 THEN t.duration_seconds ELSE 0 END), 0) AS secs "
+               "COALESCE(SUM(h.listened_ms), 0) / 1000 AS secs "
                "FROM play_history h "
                "JOIN tracks t ON t.id = h.track_id "
                "WHERE h.played_at >= ?1 "
@@ -1467,7 +1482,7 @@ ListeningStats Database::listeningStats(int days) const {
         Stmt s(m_db,
                "SELECT TRIM(COALESCE(NULLIF(t.album_artist, ''), t.artist, '')) AS artist_name, "
                "COUNT(*) AS plays, "
-               "COALESCE(SUM(CASE WHEN t.duration_seconds > 0 THEN t.duration_seconds ELSE 0 END), 0) AS secs, "
+               "COALESCE(SUM(h.listened_ms), 0) / 1000 AS secs, "
                "MAX(COALESCE(t.artwork_path, '')), MAX(COALESCE(t.artwork_accent, '')) "
                "FROM play_history h "
                "JOIN tracks t ON t.id = h.track_id "
@@ -1494,7 +1509,7 @@ ListeningStats Database::listeningStats(int days) const {
                "SELECT TRIM(t.album) AS album_name, "
                "TRIM(COALESCE(NULLIF(t.album_artist, ''), t.artist, '')) AS artist_name, "
                "COUNT(*) AS plays, "
-               "COALESCE(SUM(CASE WHEN t.duration_seconds > 0 THEN t.duration_seconds ELSE 0 END), 0) AS secs, "
+               "COALESCE(SUM(h.listened_ms), 0) / 1000 AS secs, "
                "MAX(COALESCE(t.artwork_path, '')), MAX(COALESCE(t.artwork_accent, '')) "
                "FROM play_history h "
                "JOIN tracks t ON t.id = h.track_id "
@@ -1525,7 +1540,7 @@ ListeningStats Database::listeningStats(int days) const {
     {
         const qint64 barCutoff = QDateTime(firstBarDate, QTime(0, 0)).toSecsSinceEpoch();
         Stmt s(m_db,
-               "SELECT h.played_at, CASE WHEN t.duration_seconds > 0 THEN t.duration_seconds ELSE 0 END "
+               "SELECT h.played_at, COALESCE(h.listened_ms, 0) "
                "FROM play_history h "
                "JOIN tracks t ON t.id = h.track_id "
                "ORDER BY h.played_at DESC "
@@ -1550,7 +1565,7 @@ ListeningStats Database::listeningStats(int days) const {
         bar.label = (barDays == 7) ? d.toString(QStringLiteral("ddd")) : d.toString(QStringLiteral("M/d"));
         const auto entry = byDay.value(d);
         bar.plays = entry.first;
-        bar.seconds = entry.second;
+        bar.seconds = entry.second / 1000;
         stats.dailyActivity.append(std::move(bar));
     }
 
@@ -1563,14 +1578,18 @@ ListeningStats Database::listeningStats(int days) const {
     return stats;
 }
 
-bool Database::recordPlay(qint64 trackId, QString *error) {
+bool Database::recordPlay(qint64 trackId, QString *error, qint64 *measuredHistoryId) {
     QMutexLocker lock(&m_mutex);
+    if (measuredHistoryId)
+        *measuredHistoryId = 0;
     if (!m_db || trackId <= 0)
         return false;
     if (!exec("BEGIN IMMEDIATE;", error))
         return false;
     {
-        Stmt ins(m_db, "INSERT INTO play_history(track_id, played_at) VALUES (?1, unixepoch())");
+        Stmt ins(m_db, measuredHistoryId
+            ? "INSERT INTO play_history(track_id, played_at, listened_ms) VALUES (?1, unixepoch(), 0)"
+            : "INSERT INTO play_history(track_id, played_at) VALUES (?1, unixepoch())");
         ins.bindInt64(1, trackId);
         if (ins.step() != SQLITE_DONE) {
             if (error)
@@ -1579,6 +1598,7 @@ bool Database::recordPlay(qint64 trackId, QString *error) {
             return false;
         }
     }
+    const qint64 historyId = sqlite3_last_insert_rowid(m_db);
     {
         Stmt upd(m_db,
                  "UPDATE tracks SET play_count = play_count + 1, last_played_at = unixepoch() WHERE id = ?1");
@@ -1590,7 +1610,31 @@ bool Database::recordPlay(qint64 trackId, QString *error) {
             return false;
         }
     }
-    return exec("COMMIT;", error);
+    if (!exec("COMMIT;", error)) {
+        exec("ROLLBACK;");
+        return false;
+    }
+    if (measuredHistoryId)
+        *measuredHistoryId = historyId;
+    return true;
+}
+
+bool Database::saveListeningTime(qint64 historyId, qint64 milliseconds, QString *error) {
+    QMutexLocker lock(&m_mutex);
+    if (!m_db || historyId <= 0 || milliseconds < 0)
+        return false;
+    // Absolute, monotonic checkpoints make retries idempotent. Never convert
+    // an unmeasured historical record into a measured one.
+    Stmt update(m_db, "UPDATE play_history SET listened_ms = MAX(listened_ms, ?2) "
+                     "WHERE id = ?1 AND listened_ms IS NOT NULL");
+    update.bindInt64(1, historyId);
+    update.bindInt64(2, milliseconds);
+    if (update.step() != SQLITE_DONE) {
+        if (error)
+            *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+        return false;
+    }
+    return sqlite3_changes(m_db) == 1;
 }
 
 QVector<Track> Database::recentlyPlayedTracks(int limit) const {

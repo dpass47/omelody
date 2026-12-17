@@ -229,6 +229,7 @@ void fftInPlace1024(std::array<std::complex<float>, 1024> &data) {
 } // namespace
 
 AudioEngine::AudioEngine(bool useFakeSink, QObject *parent) : QObject(parent), m_useFakeSink(useFakeSink) {
+    m_listeningClock.start();
     m_positionTimer.setInterval(250);
     connect(&m_positionTimer, &QTimer::timeout, this, &AudioEngine::refreshTiming);
 
@@ -560,6 +561,7 @@ bool AudioEngine::playFile(const QString &filePath, int fallbackDurationSeconds,
     }
 
     resetAnalysisBuffers();
+    m_listeningProgress.reset();
     m_status = Status::Playing;
     m_positionSeconds = hasResumeSeek ? m_pendingSeekSeconds : 0.0;
     m_durationSeconds = fallbackDurationSeconds > 0 ? static_cast<double>(fallbackDurationSeconds) : 0.0;
@@ -582,6 +584,7 @@ bool AudioEngine::pause(QString *error) {
     m_positionTimer.stop();
     m_fadeTimer.stop();
     m_status = Status::Paused;
+    m_listeningProgress.reset();
     Q_EMIT statusChanged();
     return true;
 }
@@ -595,6 +598,7 @@ bool AudioEngine::resume(QString *error) {
         return false;
     }
     m_status = Status::Playing;
+    m_listeningProgress.reset();
     m_positionTimer.start();
     if (m_crossfadeSeconds > 0.1 || m_fadingIn)
         m_fadeTimer.start();
@@ -603,6 +607,7 @@ bool AudioEngine::resume(QString *error) {
 }
 
 void AudioEngine::stop() {
+    m_listeningProgress.reset();
     m_positionTimer.stop();
     m_fadeTimer.stop();
     m_gaplessQueued.store(false, std::memory_order_relaxed);
@@ -634,6 +639,7 @@ bool AudioEngine::seek(double positionSeconds, QString *error) {
     }
     resetAnalysisBuffers();
     m_crossfadeTriggered = false;
+    m_listeningProgress.reset();
     if (m_fadeVolume && !m_fadingIn)
         g_object_set(m_fadeVolume, "volume", 1.0, nullptr);
     m_positionSeconds = clamped;
@@ -750,6 +756,7 @@ void AudioEngine::applyEqualizerProperties() {
 }
 
 void AudioEngine::rebuildFilterAndRestore() {
+    m_listeningProgress.reset();
     if (!m_playbin)
         return;
     const Status prevStatus = m_status;
@@ -769,6 +776,7 @@ bool AudioEngine::setOutputDevice(const QString &deviceId, QString *error) {
     if (m_outputDeviceId == deviceId)
         return true;
     m_outputDeviceId = deviceId;
+    m_listeningProgress.reset();
 
     if (!m_playbin)
         return true;
@@ -815,6 +823,7 @@ void AudioEngine::handleAboutToFinish() {
 void AudioEngine::onBusStreamStart() {
     if (!m_gaplessQueued.exchange(false, std::memory_order_relaxed))
         return;
+    m_listeningProgress.reset();
     m_positionSeconds = 0.0;
     refreshTiming();
     Q_EMIT positionChanged();
@@ -827,6 +836,7 @@ void AudioEngine::onBusAsyncDone() {
         const bool shouldPlay = m_playAfterPendingSeek;
         m_pendingSeekSeconds = -1.0;
         m_playAfterPendingSeek = false;
+        m_listeningProgress.reset();
         const gint64 ns = static_cast<gint64>(qBound(0.0, target, 86400.0 * 30.0) * 1e9);
         gst_element_seek_simple(m_playbin, GST_FORMAT_TIME,
                                 static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT), ns);
@@ -881,6 +891,9 @@ void AudioEngine::refreshTiming() {
     gint64 pos = 0;
     if (gst_element_query_position(m_playbin, GST_FORMAT_TIME, &pos) && pos >= 0) {
         const double seconds = static_cast<double>(pos) / 1e9;
+        const qint64 listened = m_listeningProgress.sample(pos / GST_MSECOND, m_listeningClock.elapsed());
+        if (listened > 0)
+            Q_EMIT listeningProgress(listened);
         if (std::abs(seconds - m_positionSeconds) >= 0.05) {
             m_positionSeconds = seconds;
             Q_EMIT positionChanged();
@@ -916,6 +929,7 @@ void AudioEngine::onBusError(const QString &message) {
 void AudioEngine::onBusBuffering(int percent) {
     const Status next = percent < 100 ? Status::Buffering : Status::Playing;
     if (next != m_status) {
+        m_listeningProgress.reset();
         m_status = next;
         if (m_status == Status::Playing)
             m_positionTimer.start();

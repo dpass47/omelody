@@ -535,7 +535,8 @@ private slots:
         QCOMPARE(sqlite3_exec(sql,
             "DROP INDEX idx_tracks_added_at;"
             "ALTER TABLE tracks DROP COLUMN added_at;"
-            "DELETE FROM schema_migrations WHERE version = 11;"
+            "ALTER TABLE play_history DROP COLUMN listened_ms;"
+            "DELETE FROM schema_migrations WHERE version >= 11;"
             "UPDATE tracks SET indexed_at = 9999999999;",
             nullptr, nullptr, nullptr), SQLITE_OK);
         {
@@ -614,6 +615,163 @@ private slots:
         QCOMPARE(engine.status(), AudioEngine::Status::Playing);
         engine.stop();
         QCOMPARE(engine.status(), AudioEngine::Status::Stopped);
+    }
+
+    void listeningProgressRejectsSeeksStallsAndPausedIntervals() {
+        ListeningProgress progress;
+        QCOMPARE(progress.sample(0, 0), qint64(0));
+        QCOMPARE(progress.sample(250, 250), qint64(250));
+        QCOMPARE(progress.sample(250, 500), qint64(0)); // stalled pipeline
+        QCOMPARE(progress.sample(500, 750), qint64(250));
+        QCOMPARE(progress.sample(20000, 1000), qint64(0)); // unannounced jump
+        QCOMPARE(progress.sample(20250, 1250), qint64(250));
+        QCOMPARE(progress.sample(100, 1500), qint64(0)); // backwards seek
+        progress.reset(); // pause, buffering, explicit seek or track transition
+        QCOMPARE(progress.sample(100, 10000), qint64(0));
+        QCOMPARE(progress.sample(350, 10250), qint64(250));
+        // Position jitter cannot credit more than elapsed monotonic time.
+        QCOMPARE(progress.sample(650, 10500), qint64(250));
+        progress.reset();
+        QCOMPARE(progress.sample(9000, 11000), qint64(0)); // restored position
+        QCOMPARE(progress.sample(9250, 11250), qint64(250));
+    }
+
+    void measuredHistoryCheckpointsAndLegacyMigration() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("history.sqlite3");
+        QString error;
+        qint64 trackId = 0;
+        {
+            Database db;
+            QVERIFY2(db.open(path, &error), qPrintable(error));
+            Track track;
+            track.path = "/music/history.wav";
+            track.title = "History";
+            track.artist = "Artist";
+            track.album = "Album";
+            track.durationSeconds = 600;
+            QVERIFY(db.reconcileSource("/music", {track}, &error).id > 0);
+            trackId = db.allTracks()[0].id;
+            QVERIFY(db.recordPlay(trackId, &error));
+        }
+        sqlite3 *sql = nullptr;
+        QCOMPARE(sqlite3_open(path.toUtf8().constData(), &sql), SQLITE_OK);
+        const auto closeSql = qScopeGuard([&] { sqlite3_close(sql); });
+        // A real v11 schema has no measurement column.
+        QCOMPARE(sqlite3_exec(sql,
+            "ALTER TABLE play_history DROP COLUMN listened_ms;"
+            "DELETE FROM schema_migrations WHERE version = 12;",
+            nullptr, nullptr, nullptr), SQLITE_OK);
+        qint64 measuredId = 0;
+        {
+            Database db;
+            QVERIFY2(db.open(path, &error), qPrintable(error));
+            QCOMPARE(db.listeningStats().unmeasuredPlays, 1);
+            QCOMPARE(db.listeningStats().totalSeconds, qint64(0));
+            QVERIFY(db.recordPlay(trackId, &error, &measuredId));
+            QVERIFY(measuredId > 0);
+            QVERIFY(db.saveListeningTime(measuredId, 12500, &error));
+            QVERIFY(db.saveListeningTime(measuredId, 12500, &error)); // retry
+            QVERIFY(db.saveListeningTime(measuredId, 1000, &error)); // stale checkpoint
+            QVERIFY(!db.saveListeningTime(measuredId, -1, &error));
+            QVERIFY(!db.saveListeningTime(measuredId - 1, 1000, &error)); // legacy stays unknown
+            const auto stats = db.listeningStats();
+            QCOMPARE(stats.totalPlays, 2);
+            QCOMPARE(stats.unmeasuredPlays, 1);
+            QCOMPARE(stats.totalSeconds, qint64(12));
+            QCOMPARE(stats.topTracks[0].seconds, qint64(12));
+            QCOMPARE(stats.topArtists[0].seconds, qint64(12));
+            QCOMPARE(stats.topAlbums[0].seconds, qint64(12));
+            QCOMPARE(stats.dailyActivity.last().seconds, qint64(12));
+        }
+        Database reopened;
+        QVERIFY2(reopened.open(path, &error), qPrintable(error));
+        QCOMPARE(reopened.listeningStats().totalSeconds, qint64(12));
+        QCOMPARE(reopened.listeningStats().unmeasuredPlays, 1);
+        QCOMPARE(reopened.trackById(trackId).playCount, 2);
+        QVERIFY(reopened.saveListeningTime(measuredId, 15500, &error));
+        QCOMPARE(reopened.listeningStats(7).totalSeconds, qint64(15));
+    }
+
+    void backendMeasuresPlaybackWithoutCreditingPausesSeeksOrRestart() {
+        QTemporaryDir dataDir;
+        QTemporaryDir musicDir;
+        QVERIFY(writeSineWav(musicDir.filePath("a.wav"), 330.0, 20.0));
+        QVERIFY(writeSineWav(musicDir.filePath("b.wav"), 440.0, 20.0));
+        qint64 savedSeconds = 0;
+        qint64 firstId = 0;
+        {
+            Backend backend(dataDir.path(), true, false, new FakeFilePicker({}));
+            backend.scanFolder(musicDir.path());
+            QTRY_COMPARE_WITH_TIMEOUT(backend.totalTrackCount(), 2, 5000);
+            backend.setGapless(false);
+            firstId = backend.tracksModel()->trackIdAt(0);
+            backend.playLibraryTrack(firstId);
+            auto measuredSeconds = [&] {
+                backend.loadListeningStats("all");
+                return backend.statsData().value("totalSeconds").toLongLong();
+            };
+            // Query the database directly: this must persist through the
+            // periodic checkpoint, without opening Stats or pausing first.
+            QTRY_VERIFY_WITH_TIMEOUT(backend.database().listeningStats().totalSeconds >= 1, 6500);
+            backend.pausePlayback();
+            const qint64 paused = measuredSeconds();
+            QTest::qWait(400);
+            QCOMPARE(measuredSeconds(), paused);
+            backend.seekPlayback(10.0);
+            QCOMPARE(measuredSeconds(), paused);
+            backend.resumePlayback();
+            QTRY_VERIFY_WITH_TIMEOUT(measuredSeconds() > paused, 5000);
+            backend.seekPlayback(2.0);
+            const qint64 beforeForwardSeek = measuredSeconds();
+            backend.seekPlayback(15.0);
+            QCOMPARE(measuredSeconds(), beforeForwardSeek);
+            backend.nextTrack();
+            QVERIFY(backend.currentTrackId() != firstId);
+            const qint64 beforeSecond = measuredSeconds();
+            QTRY_VERIFY_WITH_TIMEOUT(measuredSeconds() > beforeSecond, 5000);
+            savedSeconds = measuredSeconds();
+            QVERIFY(savedSeconds < 15); // seeks / full durations aren't credited
+            // Destructor checkpoints active playback without an explicit stop.
+        }
+        Backend reopened(dataDir.path(), true, false, new FakeFilePicker({}));
+        QCOMPARE(reopened.database().listeningStats().totalSeconds, savedSeconds);
+        QTest::qWait(400);
+        QCOMPARE(reopened.database().listeningStats().totalSeconds, savedSeconds);
+        reopened.resumePlayback();
+        QTRY_VERIFY_WITH_TIMEOUT(reopened.positionSeconds() > 0.5, 5000);
+        reopened.stopPlayback();
+        const auto stats = reopened.database().listeningStats();
+        QVERIFY(stats.totalSeconds >= savedSeconds);
+        QVERIFY(stats.totalSeconds < savedSeconds + 5);
+        QCOMPARE(stats.totalPlays, 3);
+        QCOMPARE(stats.unmeasuredPlays, 0);
+    }
+
+    void gaplessListeningTimeBelongsToEachTrack() {
+        QTemporaryDir dataDir;
+        QTemporaryDir musicDir;
+        QVERIFY(writeSineWav(musicDir.filePath("a.wav"), 330.0, 2.0));
+        QVERIFY(writeSineWav(musicDir.filePath("b.wav"), 440.0, 2.0));
+        Backend backend(dataDir.path(), true, false, new FakeFilePicker({}));
+        backend.scanFolder(musicDir.path());
+        QTRY_COMPARE_WITH_TIMEOUT(backend.totalTrackCount(), 2, 5000);
+        backend.setGapless(true);
+        backend.setRepeatMode("off");
+        QSignalSpy transitions(&backend.audioEngine(), &AudioEngine::gaplessTransitioned);
+        backend.playLibraryTrack(backend.tracksModel()->trackIdAt(0));
+        QTRY_COMPARE_WITH_TIMEOUT(backend.playbackStatus(), QString("stopped"), 6500);
+        QCOMPARE(transitions.size(), 1);
+        const auto stats = backend.database().listeningStats();
+        QCOMPARE(stats.totalPlays, 2);
+        QCOMPARE(stats.topTracks.size(), 2);
+        for (const auto &track : stats.topTracks) {
+            QCOMPARE(track.plays, 1);
+            QVERIFY(track.seconds >= 1);
+            QVERIFY(track.seconds <= 2);
+        }
+        QVERIFY(stats.totalSeconds >= 2);
+        QVERIFY(stats.totalSeconds <= 4);
     }
 
     // --- Backend Shuffle & Missing-File Protection ---

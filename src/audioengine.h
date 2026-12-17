@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMutex>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
 #include <QTimer>
@@ -10,6 +11,7 @@
 #include <atomic>
 
 #include "models.h"
+#include "listeningprogress.h"
 
 struct _GstDeviceMonitor;
 struct _GstElement;
@@ -111,8 +113,11 @@ Q_SIGNALS:
     void gaplessTransitioned();
     void playbackError(const QString &message);
     void outputDevicesChanged();
+    void listeningProgress(qint64 milliseconds);
 
 private:
+    QElapsedTimer m_listeningClock;
+    ListeningProgress m_listeningProgress;
     bool ensurePipeline(QString *error);
     _GstElement *buildAudioFilterBin();
     _GstElement *createSinkForDevice(const QString &deviceId);

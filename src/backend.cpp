@@ -84,11 +84,17 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
         setError(tr("Could not open library database: %1").arg(dbError));
 
     // Audio signals
+    connect(&m_audio, &AudioEngine::listeningProgress, this, [this](qint64 milliseconds) {
+        if (m_listeningHistoryId > 0)
+            m_listenedMs += milliseconds;
+    });
     connect(&m_audio, &AudioEngine::statusChanged, this, [this] {
         if (m_audio.status() == AudioEngine::Status::Playing)
             m_positionSaveTimer.start();
-        else
+        else {
             m_positionSaveTimer.stop();
+            flushListeningTime();
+        }
         emit playbackChanged();
         pushMprisStatus();
     });
@@ -119,6 +125,7 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
     // Periodically save playback position while playing so restarts resume cleanly.
     m_positionSaveTimer.setInterval(5000);
     connect(&m_positionSaveTimer, &QTimer::timeout, this, [this] {
+        flushListeningTime();
         if (hasCurrentTrack() && m_audio.status() == AudioEngine::Status::Playing) {
             m_settings.positionSeconds = m_audio.positionSeconds();
             persistSettings();
@@ -461,6 +468,7 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
 }
 
 Backend::~Backend() {
+    flushListeningTime();
     if (m_youtubeProcess.state() != QProcess::NotRunning) {
         m_youtubeProcess.disconnect(this);
 #ifdef Q_OS_UNIX
@@ -1114,6 +1122,7 @@ void Backend::inspectTrack(qint64 trackId) {
 }
 
 void Backend::loadListeningStats(const QString &range) {
+    flushListeningTime();
     const QString clean =
         (range == QStringLiteral("week") || range == QStringLiteral("month")) ? range : QStringLiteral("all");
     m_statsRange = clean;
@@ -1189,6 +1198,7 @@ void Backend::loadListeningStats(const QString &range) {
     QVariantMap out;
     out.insert(QStringLiteral("totalPlays"), st.totalPlays);
     out.insert(QStringLiteral("totalSeconds"), st.totalSeconds);
+    out.insert(QStringLiteral("unmeasuredPlays"), st.unmeasuredPlays);
     out.insert(QStringLiteral("totalMinutes"), static_cast<int>(st.totalSeconds / 60));
     out.insert(QStringLiteral("uniqueTracks"), st.uniqueTracks);
     out.insert(QStringLiteral("uniqueArtists"), st.uniqueArtists);
@@ -1397,7 +1407,7 @@ void Backend::playCollection(QVector<Track> tracks, qint64 startTrackId) {
     m_queueModel.setItems(m_queue);
 
     if (audioStartedEarly) {
-        m_database.recordPlay(m_queue.first().track.id);
+        recordMeasuredPlay(m_queue.first().track.id);
         loadLyricsForCurrentTrack(true);
         syncGaplessNextTrack();
         emit playbackChanged();
@@ -1529,7 +1539,7 @@ void Backend::startCurrentTrack(double startPosition, bool fadeIn) {
 
     m_consecutiveErrors = 0;
     m_resumePositionSeconds = 0.0;
-    m_database.recordPlay(track.id);
+    recordMeasuredPlay(track.id);
     loadLyricsForCurrentTrack(true);
     syncGaplessNextTrack();
     emit playbackChanged();
@@ -1574,7 +1584,7 @@ void Backend::onGaplessTransitioned() {
     m_settings.currentQueueItemId = m_queue[m_currentIndex].id;
     m_settings.positionSeconds = 0.0;
     m_consecutiveErrors = 0;
-    m_database.recordPlay(m_queue[m_currentIndex].track.id);
+    recordMeasuredPlay(m_queue[m_currentIndex].track.id);
     persistSettings();
     loadLyricsForCurrentTrack(true);
     syncGaplessNextTrack();
@@ -1583,6 +1593,25 @@ void Backend::onGaplessTransitioned() {
     pushMprisStatus();
     pushMprisMetadata();
     notifyCurrentTrack();
+}
+
+void Backend::flushListeningTime() {
+    if (m_listeningHistoryId <= 0 || m_savedListenedMs == m_listenedMs)
+        return;
+    QString error;
+    if (m_database.saveListeningTime(m_listeningHistoryId, m_listenedMs, &error))
+        m_savedListenedMs = m_listenedMs;
+    else if (!error.isEmpty())
+        setError(error);
+}
+
+void Backend::recordMeasuredPlay(qint64 trackId) {
+    flushListeningTime();
+    m_listenedMs = 0;
+    m_savedListenedMs = 0;
+    QString error;
+    if (!m_database.recordPlay(trackId, &error, &m_listeningHistoryId) && !error.isEmpty())
+        setError(error);
 }
 
 void Backend::togglePlayback() {

@@ -100,6 +100,7 @@ struct DailyActivityStat {
 
 struct ListeningStats {
     int totalPlays = 0;
+    int unmeasuredPlays = 0;
     qint64 totalSeconds = 0;
     int uniqueTracks = 0;
     int uniqueArtists = 0;

@@ -36,6 +36,14 @@ excluded from Recently Added and sort last when sorting by date added.
 Removing a track from all library sources and importing it again starts a new
 import date.
 
+## Measured listening time
+
+Listening statistics now count observed playback progress, excluding pauses,
+buffering and skipped seek distances. Time is checkpointed every five seconds
+and on playback changes or normal shutdown. Older play history retains its play
+counts, but its listening time is unknown and excluded from time totals.
+See [measurement semantics](docs/discover/LISTENING_TIME.md) for details.
+
 ## CLI Control
 
 ```bash

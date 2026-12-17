@@ -413,6 +413,8 @@ private:
     void executeSearch();
     void playCollection(QVector<Track> tracks, qint64 startTrackId = 0);
     void startCurrentTrack(double startPosition = 0.0, bool fadeIn = false);
+    void recordMeasuredPlay(qint64 trackId);
+    void flushListeningTime();
     void advanceTrack(bool fromEos, bool fadeInNext = false);
     void syncGaplessNextTrack();
     void onGaplessTransitioned();
@@ -486,6 +488,9 @@ private:
     PlaybackSettings m_settings;
     int m_consecutiveErrors = 0;
     QTimer m_positionSaveTimer;
+    qint64 m_listeningHistoryId = 0;
+    qint64 m_listenedMs = 0;
+    qint64 m_savedListenedMs = 0;
     QTimer m_settingsSaveTimer;
 
     QSet<qint64> m_favoriteIds;

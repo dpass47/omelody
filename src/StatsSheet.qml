@@ -196,6 +196,15 @@ Item {
                     width: parent.width
                     spacing: 16
 
+                    Label {
+                        visible: (root.stats.unmeasuredPlays || 0) > 0
+                        Layout.fillWidth: true
+                        text: qsTr("Listening time includes measured playback only. Older plays remain in your history.")
+                        wrapMode: Text.WordWrap
+                        color: root.mutedColor
+                        font.pixelSize: 12
+                    }
+
                     // Empty state when no listening history yet
                     Rectangle {
                         visible: root.totalPlays === 0
