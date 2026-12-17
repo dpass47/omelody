@@ -1191,6 +1191,13 @@ ApplicationWindow {
                                     anchors.margins: 20
                                     spacing: 12
 
+                                    Label {
+                                        objectName: "searchGenreNotice"
+                                        text: qsTr("Search covers all genres and clears the genre filter.")
+                                        color: win.mutedColor
+                                        wrapMode: Text.WordWrap
+                                        Layout.fillWidth: true
+                                    }
                                     RowLayout {
                                         Layout.fillWidth: true
                                         visible: backend.searchAlbumsModel.count > 0 || backend.searchArtistsModel.count > 0
@@ -1417,6 +1424,14 @@ ApplicationWindow {
                                                 }
                                             }
 
+                                            SleekButton {
+                                                visible: backend.genreFilter !== ""
+                                                variant: "pill"
+                                                active: true
+                                                iconName: "close"
+                                                text: qsTr("Genre tag: %1").arg(backend.genreFilter)
+                                                onClicked: backend.setGenreFilter("")
+                                            }
                                             SleekButton {
                                                 visible: backend.activeSourceId > 0
                                                 variant: "pill"
@@ -2404,8 +2419,12 @@ ApplicationWindow {
                                     appAccentForeground: win.appAccentForeground
                                     reducedMotion: backend.reducedMotion
                                     onAlbumRequested: function(title, artist) { win.goToAlbum(title, artist) }
+                                    onGenreRequested: function(tag) {
+                                        win.selectView(0)
+                                        backend.browseGenre(tag)
+                                    }
                                     onBrowseRequested: {
-                                        backend.setSmartFilter("all")
+                                        backend.browseGenre("")
                                         win.selectView(0)
                                     }
                                 }

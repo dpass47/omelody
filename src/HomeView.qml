@@ -26,6 +26,7 @@ Item {
     property var favoriteAlbums: []
     signal browseRequested()
     signal albumRequested(string title, string artist)
+    signal genreRequested(string tag)
     property bool customizing: false
     readonly property var preferences: backend.homePreferences
     readonly property bool compact: preferences.density === "compact"
@@ -46,6 +47,7 @@ Item {
         case "unplayedAlbums": return qsTr("Albums with no recorded plays")
         case "favoriteAlbums": return qsTr("Albums containing favorites")
         case "milestones": return qsTr("Listening milestones")
+        case "genres": return qsTr("Explore your genres")
         }
         return ""
     }
@@ -59,6 +61,7 @@ Item {
         case "onThisDay": return qsTr("Recorded plays on this local calendar date in the previous 100 years.")
         case "unplayedAlbums": return qsTr("Every track in these album groups has no recorded plays.")
         case "favoriteAlbums": return qsTr("Album groups with at least one favorite track.")
+        case "genres": return qsTr("Exact genre tag groups from your library; combined tags are shown as stored.")
         }
         return ""
     }
@@ -94,6 +97,7 @@ Item {
         case "rotation": return qsTr("No tracks qualify based on recorded plays in the last 30 days.")
         case "unplayedAlbums": return qsTr("No album groups without recorded plays found.")
         case "favoriteAlbums": return qsTr("No album groups containing favorites found.")
+        case "genres": return qsTr("No genre tags found in your library.")
         }
         return ""
     }
@@ -161,7 +165,7 @@ Item {
                     results.dailyMix = (backend.homeRecommendations.dailyMix || []).slice(0, 8)
                 continue
             }
-            if (s.id === "milestones")
+            if (s.id === "milestones" || s.id === "genres")
                 continue
             if (s.id === "unplayedAlbums" || s.id === "favoriteAlbums") {
                 if (s.visible) {
@@ -311,7 +315,7 @@ Item {
                     required property var modelData
                     readonly property string shelfId: modelData.id
                     readonly property bool albumShelf: modelData.id === "unplayedAlbums" || modelData.id === "favoriteAlbums"
-                    readonly property var items: modelData.id === "recent" ? root.recent : modelData.id === "added" ? root.added : modelData.id === "onThisDay" ? root.onThisDay : modelData.id === "dailyMix" ? root.dailyMix : modelData.id === "favorites" ? root.favorites : modelData.id === "forgotten" ? root.forgotten : modelData.id === "rotation" ? root.rotationTracks : modelData.id === "discover" ? root.discovery : modelData.id === "unplayedAlbums" ? root.unplayedAlbums : modelData.id === "favoriteAlbums" ? root.favoriteAlbums : []
+                    readonly property var items: modelData.id === "genres" ? (backend.homeRecommendations.genres || []) : modelData.id === "recent" ? root.recent : modelData.id === "added" ? root.added : modelData.id === "onThisDay" ? root.onThisDay : modelData.id === "dailyMix" ? root.dailyMix : modelData.id === "favorites" ? root.favorites : modelData.id === "forgotten" ? root.forgotten : modelData.id === "rotation" ? root.rotationTracks : modelData.id === "discover" ? root.discovery : modelData.id === "unplayedAlbums" ? root.unplayedAlbums : modelData.id === "favoriteAlbums" ? root.favoriteAlbums : []
                     visible: modelData.visible
                     Layout.fillWidth: true
                     spacing: 10
@@ -397,13 +401,13 @@ Item {
                         ProgressBar { objectName: modelData.id === "milestones" ? "homeMilestoneTimeProgress" : ""; Layout.fillWidth: true; Accessible.name: timeLabel.text; from: 0; to: milestonePanel.target(milestonePanel.stats.milliseconds, [60000, 600000, 3600000, 36000000, 360000000]) / 60000; value: Math.min(to, milestonePanel.stats.milliseconds / 60000) }
                     }
                     GridLayout {
-                        visible: modelData.id !== "continue" && modelData.id !== "milestones" && backend.homeRecommendationsState === "ready"
+                        visible: modelData.id !== "continue" && modelData.id !== "milestones" && modelData.id !== "genres" && backend.homeRecommendationsState === "ready"
                         Layout.fillWidth: true
                         columns: Math.max(1, Math.floor(width / 220))
                         columnSpacing: 10
                         rowSpacing: 10
                         Repeater {
-                            model: items
+                            model: shelfId === "genres" ? [] : items
                             delegate: Rectangle {
                                 id: card
                                 required property var modelData
@@ -450,6 +454,21 @@ Item {
                                         Label { objectName: "homeCardReason"; text: card.reason; color: root.mutedColor; font.pixelSize: 10; elide: Text.ElideRight; Layout.fillWidth: true }
                                     }
                                 }
+                            }
+                        }
+                    }
+                    Flow {
+                        visible: modelData.id === "genres" && backend.homeRecommendationsState === "ready"
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Repeater {
+                            model: shelfId === "genres" ? items : []
+                            delegate: Button {
+                                required property var modelData
+                                objectName: "homeGenreCard"
+                                text: modelData.tag
+                                Accessible.name: qsTr("Browse genre tag: %1").arg(modelData.tag)
+                                onClicked: root.genreRequested(modelData.tag)
                             }
                         }
                     }

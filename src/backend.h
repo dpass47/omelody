@@ -107,6 +107,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString trackSortBy READ trackSortBy NOTIFY libraryChanged)
     Q_PROPERTY(bool trackSortAscending READ trackSortAscending NOTIFY libraryChanged)
     Q_PROPERTY(QString smartFilter READ smartFilter NOTIFY libraryChanged)
+    Q_PROPERTY(QString genreFilter READ genreFilter NOTIFY libraryChanged)
     Q_PROPERTY(QVariantMap homeRecommendations READ homeRecommendations NOTIFY homeRecommendationsChanged)
     Q_PROPERTY(QString homeRecommendationsState READ homeRecommendationsState NOTIFY homeRecommendationsStateChanged)
     Q_PROPERTY(qint64 activeSourceId READ activeSourceId NOTIFY libraryChanged)
@@ -230,6 +231,7 @@ public:
     QString trackSortBy() const { return m_trackSortBy; }
     bool trackSortAscending() const { return m_trackSortAscending; }
     QString smartFilter() const { return m_smartFilter; }
+    QString genreFilter() const { return m_genreFilter; }
     qint64 activeSourceId() const { return m_activeSourceId; }
     QString activeSourceName() const { return m_activeSourceName; }
     bool scanning() const { return m_scanning; }
@@ -320,6 +322,8 @@ public:
     Q_INVOKABLE void pausePlayback();
     Q_INVOKABLE void resumePlayback();
     Q_INVOKABLE QVariantList homeTracks(const QString &section) const;
+    Q_INVOKABLE void setGenreFilter(const QString &genre);
+    Q_INVOKABLE void browseGenre(const QString &genre);
     Q_INVOKABLE void requestHomeRecommendations();
     void checkHomeCalendar();
     QVariantMap homeRecommendations() const { return m_homeRecommendations; }
@@ -526,6 +530,7 @@ private:
     QString m_trackSortBy = QStringLiteral("title");
     bool m_trackSortAscending = true;
     QString m_smartFilter = QStringLiteral("all");
+    QString m_genreFilter;
     qint64 m_activeSourceId = 0;
     QString m_activeSourceName;
     QString m_activeSourcePath;

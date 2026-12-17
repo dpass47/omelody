@@ -1,4 +1,10 @@
 {
+  "Search covers all genres and clears the genre filter.": "Søgning omfatter alle genrer og fjerner genrefilteret.",
+  "Explore your genres": "Udforsk dine genrer",
+  "Exact genre tag groups from your library; combined tags are shown as stored.": "Præcise genregrupper fra dit bibliotek; kombinerede tags vises som gemt.",
+  "No genre tags found in your library.": "Ingen genretags fundet i dit bibliotek.",
+  "Browse genre tag: %1": "Gennemse genretag: %1",
+  "Genre tag: %1": "Genretag: %1",
   "Play starts: %1 — final milestone reached": "Startede afspilninger: %1 — sidste milepæl nået",
   "Measured minutes: %1 — final milestone reached": "Målte minutter: %1 — sidste milepæl nået",
   "Listening milestones": "Lyttemilepæle",

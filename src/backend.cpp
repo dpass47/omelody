@@ -787,7 +787,10 @@ void Backend::reloadLibrary() {
 
 void Backend::reloadTracksModel() {
     QVector<Track> list;
-    if (m_smartFilter == QStringLiteral("recent"))
+    if (!m_genreFilter.isEmpty() || (m_activeSourceId > 0 && !m_activeSourcePath.isEmpty()))
+        list = m_database.filteredTracks(m_genreFilter, m_activeSourcePath, m_smartFilter,
+                                         m_trackSortBy, m_trackSortAscending);
+    else if (m_smartFilter == QStringLiteral("recent"))
         list = m_database.recentlyPlayedTracks(100);
     else if (m_smartFilter == QStringLiteral("most_played"))
         list = m_database.mostPlayedTracks(100);
@@ -798,18 +801,6 @@ void Backend::reloadTracksModel() {
     else
         list = m_database.allTracks(m_trackSortBy, m_trackSortAscending);
 
-    if (m_activeSourceId > 0 && !m_activeSourcePath.isEmpty()) {
-        const QString prefix = m_activeSourcePath.endsWith(QLatin1Char('/'))
-                                   ? m_activeSourcePath
-                                   : (m_activeSourcePath + QLatin1Char('/'));
-        QVector<Track> filtered;
-        filtered.reserve(list.size());
-        for (Track &t : list) {
-            if (t.path.startsWith(prefix))
-                filtered.append(std::move(t));
-        }
-        list = std::move(filtered);
-    }
     m_tracksModel.setTracks(std::move(list));
 }
 
@@ -1103,6 +1094,26 @@ void Backend::toggleTrackSort(const QString &sortBy) {
         setTrackSort(sortBy, sortBy != QStringLiteral("plays") && sortBy != QStringLiteral("added"));
 }
 
+void Backend::setGenreFilter(const QString &genre) {
+    if (m_genreFilter == genre)
+        return;
+    m_genreFilter = genre;
+    reloadTracksModel();
+    emit libraryChanged();
+}
+
+void Backend::browseGenre(const QString &genre) {
+    if (m_genreFilter == genre && m_smartFilter == QStringLiteral("all") && m_activeSourceId == 0)
+        return;
+    m_genreFilter = genre;
+    m_smartFilter = QStringLiteral("all");
+    m_activeSourceId = 0;
+    m_activeSourceName.clear();
+    m_activeSourcePath.clear();
+    reloadTracksModel();
+    emit libraryChanged();
+}
+
 void Backend::setSmartFilter(const QString &filter) {
     if (m_smartFilter == filter)
         return;
@@ -1335,6 +1346,8 @@ void Backend::dismissMessages() {
 void Backend::setSearchQuery(const QString &query) {
     if (m_searchQuery == query)
         return;
+    if (!query.trimmed().isEmpty() && !m_genreFilter.isEmpty())
+        setGenreFilter({});
     m_searchQuery = query;
     emit searchChanged();
     if (m_searchQuery.trimmed().isEmpty()) {
@@ -1736,7 +1749,7 @@ void Backend::resetHomePreferences() {
     for (const QString &id : {QStringLiteral("continue"), QStringLiteral("recent"),
                               QStringLiteral("added"), QStringLiteral("onThisDay"), QStringLiteral("dailyMix"), QStringLiteral("favorites"),
                               QStringLiteral("forgotten"), QStringLiteral("rotation"), QStringLiteral("discover"),
-                              QStringLiteral("unplayedAlbums"), QStringLiteral("favoriteAlbums"), QStringLiteral("milestones")})
+                              QStringLiteral("unplayedAlbums"), QStringLiteral("favoriteAlbums"), QStringLiteral("milestones"), QStringLiteral("genres")})
         sections.append(QVariantMap{{"id", id}, {"visible", true}, {"pinned", false}});
     setHomePreferences({{"version", 2}, {"density", "comfortable"}, {"sections", sections}});
 }
@@ -1814,6 +1827,9 @@ void Backend::requestHomeRecommendations() {
         if (!database.openReadOnly(path, &error) || !database.beginReadSnapshot(&error))
             return QVariantMap{{QStringLiteral("_error"), error}};
         result.insert(QStringLiteral("milestones"), database.listeningMilestones(&error, historyId));
+        if (!error.isEmpty())
+            return QVariantMap{{QStringLiteral("_error"), error}};
+        result.insert(QStringLiteral("genres"), database.homeGenres(&error));
         if (!error.isEmpty())
             return QVariantMap{{QStringLiteral("_error"), error}};
         for (const QString &section : {QStringLiteral("recent"), QStringLiteral("added"),

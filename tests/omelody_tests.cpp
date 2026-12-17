@@ -989,6 +989,152 @@ private slots:
         QVERIFY(!error.isEmpty());
     }
 
+    void homeGenreGroupsAndBrowseAreReadOnly() {
+        QTemporaryDir dir;
+        QString error;
+        {
+            Database db;
+            QVERIFY(db.open(dir.filePath("omelody.sqlite3"), &error));
+            QVector<Track> tracks;
+            for (const auto &genre : {QString("Rock/Pop"), QString("Rock/Pop"), QString("Rock"), QString(""), QString("R&B; Soul")}) {
+                Track t;
+                t.path = QString("/music/%1").arg(tracks.size());
+                t.title = t.path;
+                t.genre = genre;
+                tracks.append(t);
+            }
+            QVERIFY(db.reconcileSource("/music", tracks, &error).id > 0);
+            const auto genres = db.homeGenres(&error);
+            QVERIFY2(error.isEmpty(), qPrintable(error));
+            QCOMPARE(genres.size(), 3);
+            QCOMPARE(genres[0].toMap().value("tag").toString(), QString("Rock/Pop"));
+            QCOMPARE(genres[0].toMap().value("count").toInt(), 2);
+            Database closed;
+            QVERIFY(closed.homeGenres(&error).isEmpty());
+            QVERIFY(!error.isEmpty());
+        }
+        Backend backend(dir.path(), true, false, new FakeFilePicker({}));
+        const int queueCount = backend.queueModel()->rowCount();
+        const auto currentId = backend.currentTrackId();
+        backend.requestHomeRecommendations();
+        QTRY_COMPARE_WITH_TIMEOUT(backend.homeRecommendationsState(), QString("ready"), 5000);
+        backend.setGenreFilter("Rock/Pop");
+        QCOMPARE(backend.tracksModel()->rowCount(), 2);
+        QCOMPARE(backend.queueModel()->rowCount(), queueCount);
+        QCOMPARE(backend.currentTrackId(), currentId);
+        backend.setGenreFilter("Rock");
+        QCOMPARE(backend.tracksModel()->rowCount(), 1);
+        backend.setGenreFilter("");
+        QCOMPARE(backend.tracksModel()->rowCount(), 5);
+        QCOMPARE(backend.queueModel()->rowCount(), queueCount);
+    }
+
+    void genreSmartFiltersPrecedeLimitsAndSearchClearsFilter() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("omelody.sqlite3");
+        QString error;
+        {
+            Database db;
+            QVERIFY(db.open(path, &error));
+            QVector<Track> tracks;
+            for (int i = 0; i < 125; ++i) {
+                Track t;
+                t.path = QString("/music/%1").arg(i);
+                t.title = QString("Song %1").arg(i);
+                t.genre = i < 5 ? "Rare 'genre/one" : "Common";
+                tracks.append(t);
+            }
+            QVERIFY(db.reconcileSource("/music", tracks, &error).id > 0);
+        }
+        sqlite3 *sql = nullptr;
+        QCOMPARE(sqlite3_open(path.toUtf8().constData(), &sql), SQLITE_OK);
+        QCOMPARE(sqlite3_exec(sql, "UPDATE tracks SET last_played_at=id, play_count=id, added_at=id",
+                              nullptr, nullptr, nullptr), SQLITE_OK);
+        sqlite3_close(sql);
+        Backend backend(dir.path(), true, false, new FakeFilePicker({}));
+        QSignalSpy resets(backend.tracksModel(), &QAbstractItemModel::modelReset);
+        QSignalSpy queueResets(backend.queueModel(), &QAbstractItemModel::modelReset);
+        const int queueCount = backend.queueModel()->rowCount();
+        const auto currentId = backend.currentTrackId();
+        backend.browseGenre("Rare 'genre/one");
+        QCOMPARE(resets.count(), 1);
+        for (const QString filter : {"recent", "most_played", "added"}) {
+            backend.setSmartFilter(filter);
+            QCOMPARE(backend.tracksModel()->rowCount(), 5);
+        }
+        backend.setSearchQuery("Song");
+        QVERIFY(backend.genreFilter().isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(backend.searchTracksModel()->rowCount() > 5, 5000);
+        backend.clearSearch();
+        backend.browseGenre("Rare 'genre/one");
+        backend.browseGenre("");
+        QCOMPARE(backend.smartFilter(), QString("all"));
+        QVERIFY(backend.genreFilter().isEmpty());
+        QCOMPARE(backend.tracksModel()->rowCount(), 125);
+        QCOMPARE(backend.queueModel()->rowCount(), queueCount);
+        QCOMPARE(backend.currentTrackId(), currentId);
+        QCOMPARE(queueResets.count(), 0);
+    }
+
+    void sourceAndGenreSmartFiltersPrecedeLimits() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("omelody.sqlite3");
+        const QString root = QStringLiteral("/music%_");
+        QString error;
+        qint64 sourceId = 0;
+        {
+            Database db;
+            QVERIFY(db.open(path, &error));
+            QVector<Track> inside;
+            for (int i = 0; i < 4; ++i) {
+                Track t;
+                t.path = root + QString("/%1").arg(i);
+                t.title = t.path;
+                t.genre = "Rock";
+                inside.append(t);
+            }
+            sourceId = db.reconcileSource(root, inside, &error).id;
+            QVERIFY(sourceId > 0);
+            // This nested track belongs only to the nested source, but the
+            // existing folder view includes all tracks below the chosen path.
+            Track nested;
+            nested.path = root + "/nested/one";
+            nested.title = nested.path;
+            nested.genre = "Rock";
+            QVERIFY(db.reconcileSource(root + "/nested", {nested}, &error).id > 0);
+            QVector<Track> outside;
+            for (int i = 0; i < 125; ++i) {
+                Track t;
+                t.path = root + QString("sibling/%1").arg(i);
+                t.title = t.path;
+                t.genre = "Rock";
+                outside.append(t);
+            }
+            QVERIFY(db.reconcileSource(root + "sibling", outside, &error).id > 0);
+        }
+        sqlite3 *sql = nullptr;
+        QCOMPARE(sqlite3_open(path.toUtf8().constData(), &sql), SQLITE_OK);
+        QCOMPARE(sqlite3_exec(sql, "UPDATE tracks SET last_played_at=id, play_count=id, added_at=id",
+                              nullptr, nullptr, nullptr), SQLITE_OK);
+        sqlite3_close(sql);
+        Backend backend(dir.path(), true, false, new FakeFilePicker({}));
+        QSignalSpy queueResets(backend.queueModel(), &QAbstractItemModel::modelReset);
+        const auto queueCount = backend.queueModel()->rowCount();
+        const auto currentId = backend.currentTrackId();
+        backend.openSourceFolder(sourceId);
+        QCOMPARE(backend.tracksModel()->rowCount(), 5);
+        for (const QString filter : {"recent", "most_played", "added"}) {
+            backend.setSmartFilter(filter);
+            QCOMPARE(backend.tracksModel()->rowCount(), 5);
+            backend.setGenreFilter("Rock");
+            QCOMPARE(backend.tracksModel()->rowCount(), 5);
+            backend.setGenreFilter("");
+        }
+        QCOMPARE(backend.queueModel()->rowCount(), queueCount);
+        QCOMPARE(backend.currentTrackId(), currentId);
+        QCOMPARE(queueResets.count(), 0);
+    }
+
     void completionThresholdRequiresMeaningfulMeasuredTime() {
         QVERIFY(!qualifiesAsCompleted(0, 0));
         QVERIFY(!qualifiesAsCompleted(300000, std::numeric_limits<double>::quiet_NaN()));
@@ -1907,18 +2053,22 @@ private slots:
                 entry = section;
             }
             for (int i = hidden.size() - 1; i >= 0; --i)
-                if (hidden[i].toMap().value("id") == "milestones")
+                if (hidden[i].toMap().value("id") == "milestones" || hidden[i].toMap().value("id") == "genres"
+                    || hidden[i].toMap().value("id") == "dailyMix")
                     hidden.removeAt(i);
             legacy["sections"] = hidden;
             QVERIFY(db.saveHomePreferences(legacy, &error));
             const auto migratedHidden = db.homePreferences().value("sections").toList();
             bool foundMilestones = false;
+            bool foundGenres = false;
             for (const QVariant &entry : migratedHidden) {
                 const auto section = entry.toMap();
                 if (section.value("id") == "milestones") foundMilestones = true;
+                if (section.value("id") == "genres") foundGenres = true;
                 QCOMPARE(section.value("visible").toBool(), false);
             }
             QVERIFY(foundMilestones);
+            QVERIFY(foundGenres);
         }
         {
             Database db;
@@ -2129,8 +2279,21 @@ private slots:
         const int queueSize = backend.queueModel()->rowCount();
         QSignalSpy queueInserts(backend.queueModel(), &QAbstractItemModel::rowsInserted);
         QSignalSpy queueRemovals(backend.queueModel(), &QAbstractItemModel::rowsRemoved);
+        backend.setGenreFilter("Rock");
+        QVERIFY(QMetaObject::invokeMethod(home, "browseRequested"));
+        QVERIFY(backend.genreFilter().isEmpty());
+        QCOMPARE(backend.smartFilter(), QString("all"));
+        backend.setGenreFilter("Rock");
+        backend.setSearchQuery("track");
+        QVERIFY(backend.genreFilter().isEmpty());
+        QTRY_VERIFY(item(window->contentItem(), "searchGenreNotice"));
+        QVERIFY(item(window->contentItem(), "searchGenreNotice")->isVisible());
+        backend.clearSearch();
+        QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(5))));
+        QTRY_VERIFY(item(window->contentItem(), "homeView"));
+        home = item(window->contentItem(), "homeView");
         QCOMPARE(backend.homeRecommendations().value("added_today").toList().size(), 25);
-        QCOMPARE(home->property("recent").toList().size(), 6);
+        QTRY_COMPARE_WITH_TIMEOUT(home->property("recent").toList().size(), 6, 5000);
         QCOMPARE(backend.homeRecommendations().value("onThisDay").toList().size(), 1);
         QCOMPARE(home->property("onThisDay").toList().size(), 0);
         auto *onThisDayEmpty = item(window->contentItem(), "homeEmpty_onThisDay");

@@ -38,6 +38,8 @@ public:
     // Library reads & smart views
     int trackCount() const;
     QVector<Track> allTracks(const QString &sortBy = QStringLiteral("title"), bool ascending = true) const;
+    QVector<Track> filteredTracks(const QString &genre, const QString &sourcePath, const QString &filter,
+                                  const QString &sortBy, bool ascending) const;
     Track trackById(qint64 id, bool *found = nullptr) const;
     Track trackByPath(const QString &canonicalPath, bool *found = nullptr) const;
     QVector<Album> albums() const;
@@ -90,6 +92,7 @@ public:
     ListeningStats listeningStats(int days = 0) const;
     QVariantMap listeningMilestones(QString *error = nullptr, qint64 checkpointId = 0) const;
     QVariantMap homePreferences() const;
+    QVariantList homeGenres(QString *error = nullptr) const;
     bool saveHomePreferences(const QVariantMap &preferences, QString *error = nullptr);
 
     // Queue & playback settings (stable queue_items IDs)

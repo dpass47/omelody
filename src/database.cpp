@@ -19,7 +19,7 @@ QVariantMap defaultHomePreferences() {
     for (const QString &id : {QStringLiteral("continue"), QStringLiteral("recent"),
                               QStringLiteral("added"), QStringLiteral("onThisDay"), QStringLiteral("dailyMix"), QStringLiteral("favorites"),
                               QStringLiteral("forgotten"), QStringLiteral("rotation"), QStringLiteral("discover"),
-                              QStringLiteral("unplayedAlbums"), QStringLiteral("favoriteAlbums"), QStringLiteral("milestones")})
+                              QStringLiteral("unplayedAlbums"), QStringLiteral("favoriteAlbums"), QStringLiteral("milestones"), QStringLiteral("genres")})
         sections.append(QVariantMap{{"id", id}, {"visible", true}, {"pinned", false}});
     return {{"version", 2}, {"density", "comfortable"}, {"sections", sections}};
 }
@@ -33,7 +33,7 @@ bool validHomePreferences(const QJsonObject &object) {
     if (!object.value("sections").isArray())
         return false;
     const QJsonArray sections = object.value("sections").toArray();
-    const QSet<QString> allowed = {"continue", "recent", "added", "onThisDay", "dailyMix", "favorites", "forgotten", "rotation", "discover", "unplayedAlbums", "favoriteAlbums", "milestones"};
+    const QSet<QString> allowed = {"continue", "recent", "added", "onThisDay", "dailyMix", "favorites", "forgotten", "rotation", "discover", "unplayedAlbums", "favoriteAlbums", "milestones", "genres"};
     QSet<QString> seen;
     for (const QJsonValue &value : sections) {
         if (!value.isObject())
@@ -645,18 +645,43 @@ QVariantMap Database::homePreferences() const {
     QVariantMap result = document.object().toVariantMap();
     QVariantList sections = result.value("sections").toList();
     QSet<QString> existing;
-    for (const QVariant &item : sections)
+    bool allHidden = true;
+    for (const QVariant &item : sections) {
         existing.insert(item.toMap().value("id").toString());
+        allHidden = allHidden && !item.toMap().value("visible").toBool();
+    }
     for (const QVariant &item : defaultHomePreferences().value("sections").toList()) {
         QVariantMap section = item.toMap();
         if (!existing.contains(section.value("id").toString())) {
-            if (section.value("id").toString() == "milestones")
+            if (allHidden || section.value("id").toString() == "milestones" || section.value("id").toString() == "genres")
                 section.insert("visible", false);
             sections.append(section);
         }
     }
     result.insert("sections", sections);
     result.insert("version", 2);
+    return result;
+}
+
+QVariantList Database::homeGenres(QString *error) const {
+    QMutexLocker lock(&m_mutex);
+    if (error) error->clear();
+    if (!m_db) {
+        if (error) *error = QStringLiteral("No database connection");
+        return {};
+    }
+    Stmt query(m_db, "SELECT genre, COUNT(*) AS n FROM tracks WHERE genre IS NOT NULL AND trim(genre) != '' "
+                     "GROUP BY genre ORDER BY n DESC, genre COLLATE NOCASE, genre LIMIT 12");
+    QVariantList result;
+    int rc = query.valid() ? query.step() : SQLITE_ERROR;
+    while (rc == SQLITE_ROW) {
+        result.append(QVariantMap{{"tag", query.colText(0)}, {"count", query.colInt64(1)}});
+        rc = query.step();
+    }
+    if (rc != SQLITE_DONE) {
+        if (error) *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+        return {};
+    }
     return result;
 }
 
@@ -943,6 +968,44 @@ QVector<Track> Database::allTracks(const QString &sortBy, bool ascending) const 
     const QByteArray sql =
         QByteArray("SELECT ") + kTrackColumns + " FROM tracks ORDER BY " + trackOrderClause(sortBy, ascending);
     Stmt s(m_db, sql.constData());
+    while (s.valid() && s.step() == SQLITE_ROW)
+        out.append(readTrack(s));
+    return out;
+}
+
+QVector<Track> Database::filteredTracks(const QString &genre, const QString &sourcePath, const QString &filter,
+                                        const QString &sortBy, bool ascending) const {
+    QMutexLocker lock(&m_mutex);
+    QVector<Track> out;
+    if (!m_db)
+        return out;
+    QByteArray sql = QByteArray("SELECT ") + kTrackColumns + " FROM tracks WHERE 1";
+    if (!genre.isEmpty())
+        sql += " AND genre = ?1";
+    if (!sourcePath.isEmpty())
+        // Preserve the folder view's case-sensitive path-prefix semantics, even
+        // for overlapping sources with independently reconciled memberships.
+        sql += " AND substr(path, 1, length(?2)) = ?2 COLLATE BINARY";
+    if (filter == QStringLiteral("recent"))
+        sql += " AND last_played_at IS NOT NULL ORDER BY last_played_at DESC, id LIMIT 100";
+    else if (filter == QStringLiteral("most_played"))
+        sql += " AND play_count > 0 ORDER BY play_count DESC, last_played_at DESC, lower(title) LIMIT 100";
+    else if (filter == QStringLiteral("added"))
+        sql += " AND added_at IS NOT NULL ORDER BY added_at DESC, id DESC LIMIT 100";
+    else if (filter == QStringLiteral("duplicates"))
+        sql += " AND (lower(title), lower(COALESCE(artist, ''))) IN ("
+               "SELECT lower(title), lower(COALESCE(artist, '')) FROM tracks "
+               "GROUP BY lower(title), lower(COALESCE(artist, '')) HAVING COUNT(*) > 1)"
+               " ORDER BY lower(title), lower(COALESCE(artist, '')), bitrate DESC, id";
+    else
+        sql += " ORDER BY " + trackOrderClause(sortBy, ascending);
+    Stmt s(m_db, sql.constData());
+    if (!genre.isEmpty())
+        s.bindText(1, genre);
+    if (!sourcePath.isEmpty()) {
+        const QString prefix = sourcePath.endsWith(QLatin1Char('/')) ? sourcePath : sourcePath + QLatin1Char('/');
+        s.bindText(2, prefix);
+    }
     while (s.valid() && s.step() == SQLITE_ROW)
         out.append(readTrack(s));
     return out;
