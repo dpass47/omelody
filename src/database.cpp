@@ -118,7 +118,7 @@ QByteArray trackOrderClause(const QString &sortBy, bool ascending, const char *p
     if (sortBy == QStringLiteral("duration"))
         return "COALESCE(" + p + "duration_seconds, 0)" + dir + ", " + p + "title COLLATE NOCASE ASC";
     if (sortBy == QStringLiteral("added"))
-        return p + "indexed_at" + dir + ", " + p + "id" + dir;
+        return p + "added_at" + dir + " NULLS LAST, " + p + "id" + dir;
     if (sortBy == QStringLiteral("plays"))
         return p + "play_count" + dir + ", " + p + "title COLLATE NOCASE ASC";
     return p + "title COLLATE NOCASE" + dir + ", " + p + "id ASC";
@@ -478,6 +478,21 @@ bool Database::migrate(QString *error) {
             return false;
         }
     }
+    if (version < 11) {
+        // Old indexed_at values are scan times, not recoverable import dates.
+        // Leave existing tracks unknown; only new imports receive added_at.
+        const char *ddl11 = R"SQL(
+            BEGIN IMMEDIATE;
+            ALTER TABLE tracks ADD COLUMN added_at INTEGER;
+            CREATE INDEX idx_tracks_added_at ON tracks(added_at DESC, id DESC);
+            INSERT INTO schema_migrations(version) VALUES (11);
+            COMMIT;
+        )SQL";
+        if (!exec(ddl11, error)) {
+            exec("ROLLBACK;");
+            return false;
+        }
+    }
     return true;
 }
 
@@ -534,8 +549,8 @@ LibrarySource Database::reconcileSource(const QString &rootPath, const QVector<T
             m_db,
             "INSERT INTO tracks(path, title, artist, album_artist, album, track_number, disc_number, "
             "duration_seconds, file_size, modified_at, artwork_path, artwork_accent, year, genre, "
-            "bitrate, sample_rate, codec) "
-            "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) "
+            "bitrate, sample_rate, codec, added_at) "
+            "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, unixepoch()) "
             "ON CONFLICT(path) DO UPDATE SET "
             "title = excluded.title, artist = excluded.artist, album_artist = excluded.album_artist, "
             "album = excluded.album, track_number = excluded.track_number, disc_number = excluded.disc_number, "
@@ -1614,7 +1629,7 @@ QVector<Track> Database::recentlyAddedTracks(int limit) const {
     if (!m_db)
         return out;
     const QByteArray sql =
-        QByteArray("SELECT ") + kTrackColumns + " FROM tracks ORDER BY indexed_at DESC, id DESC LIMIT ?1";
+        QByteArray("SELECT ") + kTrackColumns + " FROM tracks WHERE added_at IS NOT NULL ORDER BY added_at DESC, id DESC LIMIT ?1";
     Stmt s(m_db, sql.constData());
     s.bindInt(1, qMax(1, limit));
     while (s.valid() && s.step() == SQLITE_ROW)

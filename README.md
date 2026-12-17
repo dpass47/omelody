@@ -26,6 +26,16 @@ Omelody `v1.0.0` is a native, offline-first music player for Linux / Omarchy bui
 - **Private Local Listening Stats ("Your Wrapped, Anytime"):** Press `S` anytime for 100% offline listening time, daily activity charts, listening streaks, and clickable Top Tracks, Artists, and Albums across This Week, This Month, and All Time.
 - **Single-Instance CLI & Native Omarchy Shell Bar Plugin:** Fast headless D-Bus CLI control plus a reactive Quickshell bar widget (`plugin/dante.omelody`) that appears automatically only when Omelody is running.
 
+## Library import dates
+
+“Recently Added” uses the first import into the current library, preserved across
+rescans and overlapping source folders. Libraries upgraded from schema versions
+before 11 have unknown import dates for existing tracks, because earlier versions
+stored the latest scan time instead. Those tracks remain in the library but are
+excluded from Recently Added and sort last when sorting by date added.
+Removing a track from all library sources and importing it again starts a new
+import date.
+
 ## CLI Control
 
 ```bash

@@ -17,6 +17,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <sqlite3.h>
 
 #include "artworkfetcher.h"
 #include "audioengine.h"
@@ -443,6 +444,125 @@ private slots:
         QCOMPARE(afterRemove.items.size(), 2);
         QCOMPARE(afterRemove.items[0].id, id2);
         QCOMPARE(afterRemove.items[1].id, id1);
+    }
+
+    void importDatesSurviveRescansAndOverlappingSources() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("library.sqlite3");
+        Database db;
+        QString err;
+        QVERIFY2(db.open(path, &err), qPrintable(err));
+        Track older;
+        older.path = "/music/old.flac";
+        older.title = "Old";
+        Track newer;
+        newer.path = "/music/new.flac";
+        newer.title = "New";
+        const auto source = db.reconcileSource("/music", {older, newer}, &err);
+        QVERIFY2(source.id > 0, qPrintable(err));
+
+        sqlite3 *sql = nullptr;
+        QCOMPARE(sqlite3_open(path.toUtf8().constData(), &sql), SQLITE_OK);
+        const auto closeSql = qScopeGuard([&] { sqlite3_close(sql); });
+        // Deterministic historical imports, without sleeping for the wall clock.
+        QCOMPARE(sqlite3_exec(sql,
+            "UPDATE tracks SET added_at = CASE title WHEN 'Old' THEN 100 ELSE 200 END",
+            nullptr, nullptr, nullptr), SQLITE_OK);
+        const qint64 oldId = db.trackByPath(older.path).id;
+        const qint64 newId = db.trackByPath(newer.path).id;
+
+        older.title = "Updated title";
+        QVERIFY(db.reconcileSource("/music", {older, newer}, &err).id > 0);
+        const auto overlap = db.reconcileSource("/music/overlap", {older}, &err);
+        QVERIFY(overlap.id > 0);
+        auto recent = db.recentlyAddedTracks();
+        QCOMPARE(recent.size(), 2);
+        QCOMPARE(recent[0].id, newId);
+        QCOMPARE(recent[1].id, oldId);
+        QCOMPARE(recent[1].title, older.title);
+        QCOMPARE(db.allTracks("added", true)[0].id, oldId);
+        QCOMPARE(db.allTracks("added", false)[0].id, newId);
+
+        sqlite3_stmt *stmt = nullptr;
+        QCOMPARE(sqlite3_prepare_v2(sql, "SELECT added_at FROM tracks ORDER BY added_at",
+                                   -1, &stmt, nullptr), SQLITE_OK);
+        const auto finalize = qScopeGuard([&] { sqlite3_finalize(stmt); });
+        QCOMPARE(sqlite3_step(stmt), SQLITE_ROW);
+        QCOMPARE(sqlite3_column_int64(stmt, 0), sqlite3_int64(100));
+        QCOMPARE(sqlite3_step(stmt), SQLITE_ROW);
+        QCOMPARE(sqlite3_column_int64(stmt, 0), sqlite3_int64(200));
+        QCOMPARE(sqlite3_step(stmt), SQLITE_DONE);
+
+        // Removing one source preserves a shared track's original import date.
+        QVERIFY(db.removeSource(source.id, &err));
+        QCOMPARE(db.recentlyAddedTracks().size(), 1);
+        QCOMPARE(db.recentlyAddedTracks()[0].id, oldId);
+        // Once all memberships are removed the track is deleted. Reimport is
+        // a new library addition, not a reconstruction of lost historical data.
+        QVERIFY(db.removeSource(overlap.id, &err));
+        QCOMPARE(db.trackCount(), 0);
+        QVERIFY(db.reconcileSource("/music", {older}, &err).id > 0);
+        QCOMPARE(sqlite3_reset(stmt), SQLITE_OK);
+        QCOMPARE(sqlite3_step(stmt), SQLITE_ROW);
+        QVERIFY(sqlite3_column_int64(stmt, 0) > 200);
+        QCOMPARE(sqlite3_step(stmt), SQLITE_DONE);
+        QCOMPARE(db.recentlyAddedTracks().size(), 1);
+    }
+
+    void legacyImportDatesRemainUnknownAfterMigration() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("library.sqlite3");
+        QString err;
+        Track legacy;
+        legacy.path = "/music/legacy.flac";
+        legacy.title = "Legacy";
+        qint64 legacyId = 0;
+        qint64 playlistId = 0;
+        {
+            Database db;
+            QVERIFY2(db.open(path, &err), qPrintable(err));
+            QVERIFY(db.reconcileSource("/music", {legacy}, &err).id > 0);
+            legacyId = db.trackByPath(legacy.path).id;
+            QVERIFY(db.toggleFavorite(legacyId, nullptr, &err));
+            playlistId = db.createPlaylist("Keep me", &err).id;
+            QVERIFY(db.addToPlaylist(playlistId, legacyId, &err));
+        }
+        // Reconstitute the previous schema, including a misleading last-scan
+        // timestamp that the migration must not turn into an import date.
+        sqlite3 *sql = nullptr;
+        QCOMPARE(sqlite3_open(path.toUtf8().constData(), &sql), SQLITE_OK);
+        const auto closeSql = qScopeGuard([&] { sqlite3_close(sql); });
+        QCOMPARE(sqlite3_exec(sql,
+            "DROP INDEX idx_tracks_added_at;"
+            "ALTER TABLE tracks DROP COLUMN added_at;"
+            "DELETE FROM schema_migrations WHERE version = 11;"
+            "UPDATE tracks SET indexed_at = 9999999999;",
+            nullptr, nullptr, nullptr), SQLITE_OK);
+        {
+            Database db;
+            QVERIFY2(db.open(path, &err), qPrintable(err));
+            QCOMPARE(db.trackCount(), 1);
+            QCOMPARE(db.favoriteTracks()[0].id, legacyId);
+            QCOMPARE(db.playlistTracks(playlistId)[0].id, legacyId);
+            QVERIFY(db.recentlyAddedTracks().isEmpty());
+            QVERIFY(db.reconcileSource("/music", {legacy}, &err).id > 0);
+            QVERIFY(db.recentlyAddedTracks().isEmpty());
+
+            Track fresh;
+            fresh.path = "/music/fresh.flac";
+            fresh.title = "Fresh";
+            QVERIFY(db.reconcileSource("/music", {legacy, fresh}, &err).id > 0);
+            const auto recent = db.recentlyAddedTracks();
+            QCOMPARE(recent.size(), 1);
+            QCOMPARE(recent[0].title, fresh.title);
+            // Unknown dates sort last in either direction.
+            QCOMPARE(db.allTracks("added", true).last().id, legacyId);
+            QCOMPARE(db.allTracks("added", false).last().id, legacyId);
+        }
+        Database reopened;
+        QVERIFY2(reopened.open(path, &err), qPrintable(err));
+        QCOMPARE(reopened.recentlyAddedTracks().size(), 1);
+        QCOMPARE(reopened.favoriteTracks()[0].id, legacyId);
     }
 
     // --- GStreamer Playback & Logarithmic FFT ---
