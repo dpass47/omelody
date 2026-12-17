@@ -2412,6 +2412,7 @@ ApplicationWindow {
                                 active: win.effectivePage === 7
                                 sourceComponent: HomeView {
                                     appForeground: win.appForeground
+                                    appBackground: win.appBackground
                                     mutedColor: win.mutedColor
                                     panelColor: win.panelColor
                                     surfaceColor: win.surfaceColor

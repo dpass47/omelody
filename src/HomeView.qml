@@ -6,6 +6,7 @@ Item {
     id: root
     objectName: "homeView"
     property color appForeground
+    property color appBackground
     property color mutedColor
     property color panelColor
     property color surfaceColor
@@ -33,6 +34,47 @@ Item {
     readonly property bool compact: preferences.density === "compact"
     readonly property bool allSectionsHidden: !preferences.sections.some(s => s.visible)
     property var refreshedCurrentTrackId: 0
+    property bool showContinue: false
+    // Snapshot data can be absent, stale, loading or failed. Never make
+    // playback controls depend on recommendation availability.
+    readonly property bool continueAvailable: backend.hasCurrentTrack
+        && (backend.homeRecommendationsState !== "ready"
+            || refreshedCurrentTrackId !== backend.currentTrackId || showContinue)
+    // Preserve the theme's secondary hue where possible, but ensure body text
+    // remains readable against the actual surface on which it is drawn.
+    // Main's window background is opaque: theme files accept #RRGGBB only,
+    // and the built-in modes also use opaque colors. Cards are drawn directly
+    // over that background, not over another panel.
+    function overBackground(color) {
+        return Qt.rgba(color.r * color.a + appBackground.r * (1 - color.a),
+                       color.g * color.a + appBackground.g * (1 - color.a),
+                       color.b * color.a + appBackground.b * (1 - color.a), 1)
+    }
+    function readableSecondary(bg) {
+        function linear(c) { return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4) }
+        function luminance(c) { return 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b) }
+        function contrast(a, b) {
+            const x = luminance(a), y = luminance(b)
+            return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
+        }
+        const base = Qt.rgba(mutedColor.r * mutedColor.a + bg.r * (1 - mutedColor.a),
+                             mutedColor.g * mutedColor.a + bg.g * (1 - mutedColor.a),
+                             mutedColor.b * mutedColor.a + bg.b * (1 - mutedColor.a), 1)
+        if (contrast(base, bg) >= 4.5) return base
+        const black = Qt.rgba(0, 0, 0, 1), white = Qt.rgba(1, 1, 1, 1)
+        const target = contrast(black, bg) > contrast(white, bg) ? black : white
+        let low = 0, high = 1
+        for (let i = 0; i < 16; ++i) {
+            const t = (low + high) / 2
+            const color = Qt.rgba(base.r * (1 - t) + target.r * t, base.g * (1 - t) + target.g * t, base.b * (1 - t) + target.b * t, 1)
+            if (contrast(color, bg) >= 4.51) high = t
+            else low = t
+        }
+        return Qt.rgba(base.r * (1 - high) + target.r * high, base.g * (1 - high) + target.g * high, base.b * (1 - high) + target.b * high, 1)
+    }
+    readonly property color secondaryText: readableSecondary(appBackground)
+    readonly property color panelSecondaryText: readableSecondary(overBackground(panelColor))
+    readonly property color surfaceSecondaryText: readableSecondary(overBackground(surfaceColor))
 
     function sectionTitle(id) {
         switch (id) {
@@ -59,7 +101,7 @@ Item {
         case "forgotten": return qsTr("Favorites not played in over 30 days.")
         case "rotation": return qsTr("Most played in the last 30 days, based on recorded plays.")
         case "discover": return qsTr("A selection of tracks with few or no recorded plays.")
-        case "dailyMix": return qsTr("A daily selection from your local library, changing at midnight UTC.")
+        case "dailyMix": return qsTr("A daily selection from your local library, changing at midnight UTC. Tracks shown in earlier sections are omitted.")
         case "onThisDay": return qsTr("Recorded plays on this local calendar date in the previous 100 years.")
         case "unplayedAlbums": return qsTr("Every track in these album groups has no recorded plays.")
         case "favoriteAlbums": return qsTr("Album groups with at least one favorite track.")
@@ -144,8 +186,7 @@ Item {
         const seenAlbums = new Set()
         const sections = displayedSections()
         refreshedCurrentTrackId = backend.hasCurrentTrack ? backend.currentTrackId : 0
-        if (refreshedCurrentTrackId && sections.some(s => s.id === "continue" && s.visible))
-            seen[refreshedCurrentTrackId] = true
+        let continueShown = false
         function unique(items, maximum) {
             const result = []
             for (let i = 0; i < items.length && result.length < maximum; ++i) {
@@ -158,16 +199,16 @@ Item {
             return result
         }
         const results = { recent: [], added: [], dailyMix: [], onThisDay: [], favorites: [], forgotten: [], rotation: [], discover: [], unplayedAlbums: [], favoriteAlbums: [], suggestedAlbums: [] }
-        // Reserve forgotten favorites before the broader favorites shelf,
-        // even when the latter is displayed first.
-        let forgottenReserved = false
+        // Visible sections claim tracks in their actual pinned-first display order.
         for (let i = 0; i < sections.length; ++i) {
             const s = sections[i]
-            // The mix is a stable shelf in its own right, not a queue and not
-            // depleted by the other sections in small libraries.
-            if (s.id === "dailyMix") {
-                if (s.visible)
-                    results.dailyMix = (backend.homeRecommendations.dailyMix || []).slice(0, 8)
+            if (!s.visible)
+                continue
+            if (s.id === "continue") {
+                if (refreshedCurrentTrackId && !seen[refreshedCurrentTrackId]) {
+                    seen[refreshedCurrentTrackId] = true
+                    continueShown = true
+                }
                 continue
             }
             if (s.id === "milestones" || s.id === "genres")
@@ -185,18 +226,10 @@ Item {
                 }
                 continue
             }
-            if (s.visible && s.id === "favorites" && !forgottenReserved
-                    && sections.some(section => section.id === "forgotten" && section.visible)) {
-                results.forgotten = unique(backend.homeRecommendations.forgotten || [], 6)
-                forgottenReserved = true
-            }
-            if (s.visible && s.id !== "continue" && !(s.id === "forgotten" && forgottenReserved)) {
-                const key = s.id === "added" && addedPeriod !== "all" ? "added_" + addedPeriod : s.id
-                results[s.id] = unique(backend.homeRecommendations[key] || [], s.id === "discover" ? 8 : 6)
-                if (s.id === "forgotten")
-                    forgottenReserved = true
-            }
+            const key = s.id === "added" && addedPeriod !== "all" ? "added_" + addedPeriod : s.id
+            results[s.id] = unique(backend.homeRecommendations[key] || [], s.id === "discover" || s.id === "dailyMix" ? 8 : 6)
         }
+        showContinue = continueShown
         recent = results.recent
         added = results.added
         favorites = results.favorites
@@ -240,11 +273,9 @@ Item {
             y: 28
             width: Math.max(0, scroller.width - 56)
             spacing: 22
-            Label { text: qsTr("YOUR MUSIC"); color: root.mutedColor; font.pixelSize: 10; font.bold: true; font.letterSpacing: 1.2 }
-            GridLayout {
+            RowLayout {
                 Layout.fillWidth: true
-                columns: width < 420 ? 2 : 3
-                Label { text: qsTr("Home"); color: root.appForeground; font.pixelSize: 30; font.bold: true; Layout.fillWidth: true }
+                Item { Layout.fillWidth: true }
                 Button { objectName: "homeRefreshButton"; text: qsTr("Refresh"); onClicked: root.refresh() }
                 Button { objectName: "homeCustomizeButton"; text: root.customizing ? qsTr("Done") : qsTr("Customize"); onClicked: root.customizing = !root.customizing }
             }
@@ -255,7 +286,7 @@ Item {
                     if (event.key === Qt.Key_Space)
                         event.accepted = true
                 }
-                Label { text: qsTr("Pinned sections appear first. Reorder sections within each group."); color: root.mutedColor; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                Label { text: qsTr("Pinned sections appear first. Reorder sections within each group."); color: root.secondaryText; wrapMode: Text.Wrap; Layout.fillWidth: true }
                 Repeater {
                     id: sectionEditor
                     model: root.preferences.sections
@@ -304,14 +335,14 @@ Item {
             ColumnLayout {
                 visible: root.allSectionsHidden
                 Layout.fillWidth: true
-                Label { objectName: "homeAllHidden"; text: qsTr("All Home sections are hidden."); color: root.mutedColor; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                Label { objectName: "homeAllHidden"; text: qsTr("All Home sections are hidden."); color: root.secondaryText; wrapMode: Text.WordWrap; Layout.fillWidth: true }
                 Button { objectName: "homeShowCustomization"; text: qsTr("Customize"); onClicked: root.customizing = true }
             }
             Label {
                 objectName: "homeSnapshotStatus"
                 visible: !root.allSectionsHidden && backend.homeRecommendationsState !== "ready"
                 text: backend.homeRecommendationsState === "error" ? qsTr("Home recommendations could not be loaded.") : qsTr("Loading Home recommendations…")
-                color: root.mutedColor
+                color: root.secondaryText
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
             }
@@ -326,7 +357,7 @@ Item {
                     Layout.fillWidth: true
                     spacing: 10
                     Rectangle {
-                        visible: modelData.id === "continue" && backend.hasCurrentTrack
+                        visible: modelData.id === "continue" && root.continueAvailable
                         Layout.fillWidth: true
                         implicitHeight: root.compact ? 80 : 110
                         radius: 12
@@ -338,22 +369,29 @@ Item {
                             CoverArt { Layout.preferredWidth: root.compact ? 56 : 78; Layout.preferredHeight: Layout.preferredWidth; artworkUrl: backend.currentArtworkUrl; accentColor: backend.currentArtworkAccent }
                             ColumnLayout {
                                 Layout.fillWidth: true
-                                Label { text: qsTr("CONTINUE LISTENING"); color: root.mutedColor; font.pixelSize: 10; font.bold: true; font.letterSpacing: 1 }
+                                Label { text: qsTr("CONTINUE LISTENING"); color: root.panelSecondaryText; font.pixelSize: 10; font.bold: true; font.letterSpacing: 1 }
                                 Label { text: backend.currentTitle; color: root.appForeground; font.pixelSize: 16; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-                                Label { text: backend.currentArtist; color: root.mutedColor; elide: Text.ElideRight; Layout.fillWidth: true }
+                                Label { text: backend.currentArtist; color: root.panelSecondaryText; elide: Text.ElideRight; Layout.fillWidth: true }
                             }
                             Button { objectName: "homeResumeButton"; text: backend.playing ? qsTr("Pause") : qsTr("Resume"); onClicked: backend.playing ? backend.pausePlayback() : backend.resumePlayback() }
                         }
                     }
                     GridLayout {
-                        visible: modelData.id !== "continue" || !backend.hasCurrentTrack
+                        visible: modelData.id !== "continue" || !root.continueAvailable
                         Layout.fillWidth: true
                         columns: width < 450 ? 1 : 2
                         Label { text: root.sectionTitle(modelData.id); color: root.appForeground; font.pixelSize: 19; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true }
                         ComboBox {
+                            id: addedPeriodBox
                             objectName: modelData.id === "added" ? "homeAddedPeriod" : ""
                             visible: modelData.id === "added"
                             model: [qsTr("All recent additions"), qsTr("Today"), qsTr("This week"), qsTr("This month")]
+                            Layout.minimumWidth: Math.max(periodMetrics.width, todayMetrics.width, weekMetrics.width, monthMetrics.width) + leftPadding + rightPadding + 36
+                            Layout.preferredWidth: Layout.minimumWidth
+                            TextMetrics { id: periodMetrics; font: addedPeriodBox.font; text: qsTr("All recent additions") }
+                            TextMetrics { id: todayMetrics; font: addedPeriodBox.font; text: qsTr("Today") }
+                            TextMetrics { id: weekMetrics; font: addedPeriodBox.font; text: qsTr("This week") }
+                            TextMetrics { id: monthMetrics; font: addedPeriodBox.font; text: qsTr("This month") }
                             currentIndex: ["all", "today", "week", "month"].indexOf(root.addedPeriod)
                             Accessible.name: qsTr("Recently added period")
                             onActivated: root.addedPeriod = ["all", "today", "week", "month"][currentIndex]
@@ -361,13 +399,13 @@ Item {
                     }
                     Label {
                         objectName: "homeEmpty_" + modelData.id
-                        visible: modelData.id !== "milestones" && (modelData.id === "continue" ? !backend.hasCurrentTrack : backend.homeRecommendationsState === "ready" && items.length === 0)
-                        text: modelData.id === "continue" ? qsTr("Nothing to resume yet.") : root.emptyMessage(modelData.id)
-                        color: root.mutedColor
+                        visible: modelData.id !== "milestones" && (modelData.id === "continue" ? !root.continueAvailable : backend.homeRecommendationsState === "ready" && items.length === 0)
+                        text: modelData.id === "continue" ? (backend.hasCurrentTrack ? qsTr("Matching items are already shown in other Home sections.") : qsTr("Nothing to resume yet.")) : root.emptyMessage(modelData.id)
+                        color: root.secondaryText
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }
-                    Label { visible: modelData.id !== "continue" && backend.homeRecommendationsState === "ready" && items.length > 0 && root.sectionDescription(modelData.id) !== ""; text: root.sectionDescription(modelData.id); color: root.mutedColor; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                    Label { visible: modelData.id !== "continue" && backend.homeRecommendationsState === "ready" && items.length > 0 && root.sectionDescription(modelData.id) !== ""; text: root.sectionDescription(modelData.id); color: root.secondaryText; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
                     ColumnLayout {
                         id: milestonePanel
                         objectName: modelData.id === "milestones" ? "homeMilestones" : ""
@@ -381,7 +419,7 @@ Item {
                         }
                         Label {
                             text: qsTr("Private, retained local history. Plays are starts, not completed listens; time is measured since tracking began. Removing tracks can reduce totals.")
-                            color: root.mutedColor
+                            color: root.secondaryText
                             wrapMode: Text.WordWrap
                             Layout.fillWidth: true
                         }
@@ -456,8 +494,8 @@ Item {
                                         Layout.fillWidth: true
                                         spacing: 3
                                         Label { text: modelData.title; color: root.appForeground; font.bold: true; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
-                                        Label { text: modelData.artist; color: root.mutedColor; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
-                                        Label { objectName: "homeCardReason"; text: card.reason; color: root.mutedColor; font.pixelSize: 10; elide: Text.ElideRight; Layout.fillWidth: true }
+                                        Label { text: modelData.artist; color: cardHover.hovered ? root.surfaceSecondaryText : root.panelSecondaryText; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
+                                        Label { objectName: "homeCardReason"; text: card.reason; color: cardHover.hovered ? root.surfaceSecondaryText : root.panelSecondaryText; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
                                     }
                                 }
                             }

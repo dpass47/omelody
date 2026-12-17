@@ -9,9 +9,11 @@ error is valid. Results are capped at 100; nonpositive limits return no rows.
 Home computes these queries on a background worker using a read-only SQLite
 snapshot, then removes duplicates across visible sections
 in display order. Hidden sections do not consume candidates. Users can refresh
-the selection and change section visibility, order, pinning and density. Daily
-Mix is independent of cross-section deduplication, so it remains usable in a
-small library; its tracks can also appear on other shelves.
+the selection and change section visibility, order, pinning and density. Pinned
+sections come first. Continue listening participates at its position; if its
+track already appears above, it shows the matching-items message instead.
+While recommendations are loading or unavailable, Continue listening remains
+actionable whenever a current track exists, independently of the snapshot.
 
 * **Favorites:** existing favorites, newest added first; ID breaks ties.
 * **Forgotten favorites:** favorites with a known `last_played_at` strictly
@@ -61,7 +63,12 @@ small library; its tracks can also appear on other shelves.
   produce the same mix. Library or artist metadata changes can change it.
   Sampling is biased toward IDs following large gaps, is not uniform, and may
   miss tracks or return fewer candidates even when more exist; there is no
-  fallback scan. A one-track library still produces a mix.
+  fallback scan. The generated candidate order remains stable, but Home omits
+  tracks already displayed in earlier sections, including Continue listening.
+  Later sections omit tracks displayed in the mix. Changing section order,
+  visibility, pinning, or the current track can therefore change the displayed
+  mix without changing its generated order. In a one-track library the first
+  visible eligible section displays the track.
 
 Home checks for UTC day, local day, and system time-zone changes once a minute,
 including after system resume; an in-flight snapshot from a different day or

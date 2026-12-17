@@ -2324,13 +2324,14 @@ private slots:
         const QString path = dir.filePath("data/omelody.sqlite3");
         QVERIFY2(db.open(path, &error), qPrintable(error));
         QVector<Track> tracks;
+        QVERIFY(QDir().mkpath(dir.filePath("music")));
         for (int i = 1; i <= 25; ++i) {
             Track track;
-            track.path = QString("/music/%1.flac").arg(i);
+            track.path = dir.filePath(QString("music/%1.wav").arg(i));
             track.title = QString::number(i);
             tracks.append(track);
         }
-        QVERIFY2(db.reconcileSource("/music", tracks, &error).id > 0, qPrintable(error));
+        QVERIFY2(db.reconcileSource(dir.filePath("music"), tracks, &error).id > 0, qPrintable(error));
 
         sqlite3 *sql = nullptr;
         QCOMPARE(sqlite3_open(path.toUtf8().constData(), &sql), SQLITE_OK);
@@ -2471,6 +2472,114 @@ private slots:
         QCOMPARE(backend.queueModel()->rowCount(), queueSize);
         QCOMPARE(queueInserts.size(), 0);
         QCOMPARE(queueRemovals.size(), 0);
+        // Updating a period rebuilds track delegates. Do not retain their
+        // pointers across the model change.
+        card = item(window->contentItem(), "homeTrackCard");
+        QVERIFY(card);
+        reasonLabel = item(card, "homeCardReason");
+        QVERIFY(reasonLabel);
+
+        auto blend = [](const QColor &front, const QColor &back) {
+            const double a = front.alphaF();
+            return QColor::fromRgbF(front.redF() * a + back.redF() * (1 - a),
+                                    front.greenF() * a + back.greenF() * (1 - a),
+                                    front.blueF() * a + back.blueF() * (1 - a));
+        };
+        auto contrast = [](const QColor &a, const QColor &b) {
+            auto luminance = [](const QColor &c) {
+                auto linear = [](double x) { return x <= .04045 ? x / 12.92 : std::pow((x + .055) / 1.055, 2.4); };
+                return .2126 * linear(c.redF()) + .7152 * linear(c.greenF()) + .0722 * linear(c.blueF());
+            };
+            const double x = luminance(a), y = luminance(b);
+            return (std::max(x, y) + .05) / (std::min(x, y) + .05);
+        };
+        for (const QColor &background : {QColor("#101014"), QColor("#f5f5f2")}) {
+            QVERIFY(home->setProperty("appBackground", background));
+            QVERIFY(home->setProperty("mutedColor", QColor("#777777")));
+            // Deliberately opposite to the base so ignoring alpha gives a
+            // dramatically wrong result. Hover uses surface, not panel.
+            QColor panel = background.lightness() < 128 ? QColor("#ffffff") : QColor("#000000");
+            QColor hover = panel;
+            panel.setAlphaF(.12);
+            hover.setAlphaF(.42);
+            QVERIFY(home->setProperty("panelColor", panel));
+            QVERIFY(home->setProperty("surfaceColor", hover));
+            const QColor plain = home->property("secondaryText").value<QColor>();
+            const QColor panelText = home->property("panelSecondaryText").value<QColor>();
+            const QColor hoverText = home->property("surfaceSecondaryText").value<QColor>();
+            QVERIFY(contrast(plain, background) >= 4.5);
+            QVERIFY(contrast(panelText, blend(panel, background)) >= 4.5);
+            QVERIFY(contrast(hoverText, blend(hover, background)) >= 4.5);
+            QCOMPARE(reasonLabel->property("color").value<QColor>().rgba(), panelText.rgba());
+            const QPoint position = card->mapToScene(QPointF(card->width() / 2, card->height() / 2)).toPoint();
+            QTest::mouseMove(window, position);
+            QTRY_COMPARE(reasonLabel->property("color").value<QColor>().rgba(), hoverText.rgba());
+            QTest::mouseMove(window, QPoint(1, 1));
+            QTRY_COMPARE(reasonLabel->property("color").value<QColor>().rgba(), panelText.rgba());
+        }
+
+        // Each visible shelf claims tracks in display order.
+        auto configure = [&](bool mixVisible, bool continueVisible, bool mixFirst) {
+            QVariantList ordered;
+            for (const QVariant &entry : original) {
+                QVariantMap section = entry.toMap();
+                const QString id = section.value("id").toString();
+                section["visible"] = id == "added" || (id == "dailyMix" && mixVisible)
+                                     || (id == "continue" && continueVisible);
+                section["pinned"] = false;
+                if (id == "dailyMix" && mixFirst) ordered.prepend(section);
+                else ordered.append(section);
+            }
+            QVariantMap prefs = backend.homePreferences();
+            prefs["sections"] = ordered;
+            return backend.setHomePreferences(prefs);
+        };
+        QSignalSpy refreshed(&backend, &Backend::homeRecommendationsChanged);
+        QVERIFY(configure(true, false, false));
+        QTRY_VERIFY(refreshed.size() > 0);
+        const QVariantList addedFirstMix = home->property("dailyMix").toList();
+        QCOMPARE(addedFirstMix.size(), 8);
+        const QVariantList generated = backend.homeRecommendations().value("dailyMix").toList();
+        auto ids = [](const QVariantList &items) {
+            QSet<qint64> result;
+            for (const QVariant &value : items) result.insert(value.toMap().value("id").toLongLong());
+            return result;
+        };
+        QVERIFY((ids(addedFirstMix) & ids(home->property("added").toList())).isEmpty());
+        refreshed.clear();
+        QVERIFY(configure(true, false, true));
+        QTRY_VERIFY(refreshed.size() > 0);
+        const QVariantList stableMix = home->property("dailyMix").toList();
+        QCOMPARE(stableMix.size(), 8);
+        QCOMPARE(backend.homeRecommendations().value("dailyMix").toList(), generated);
+        QVERIFY((ids(stableMix) & ids(home->property("added").toList())).isEmpty());
+        refreshed.clear();
+        QVERIFY(configure(false, false, true));
+        QTRY_VERIFY(refreshed.size() > 0);
+        QVERIFY(home->property("dailyMix").toList().isEmpty());
+        QVERIFY(!home->property("added").toList().isEmpty());
+
+        const qint64 playingId = stableMix.first().toMap().value("id").toLongLong();
+        const Track playingTrack = db.trackById(playingId);
+        QVERIFY(writeSineWav(playingTrack.path, 440.0, 20.0));
+        backend.playTrack(playingId);
+        QTRY_COMPARE(backend.currentTrackId(), playingId);
+        refreshed.clear();
+        QVERIFY(configure(true, true, false));
+        QTRY_VERIFY(refreshed.size() > 0);
+        QTRY_VERIFY(!home->property("dailyMix").toList().isEmpty());
+        QVERIFY(!ids(home->property("dailyMix").toList()).contains(playingId));
+        QVERIFY(!ids(home->property("added").toList()).contains(playingId));
+        QVERIFY(home->property("showContinue").toBool());
+        refreshed.clear();
+        QVERIFY(configure(true, true, true));
+        QTRY_VERIFY(refreshed.size() > 0);
+        QTRY_VERIFY(ids(home->property("dailyMix").toList()).contains(playingId));
+        QVERIFY(!home->property("showContinue").toBool());
+        refreshed.clear();
+        QVERIFY(configure(true, false, true));
+        QTRY_VERIFY(refreshed.size() > 0);
+        QCOMPARE(home->property("dailyMix").toList(), stableMix);
     }
 
     void homeSuggestedAlbumCardIsAccessibleAndPreservesQueue() {
@@ -2604,8 +2713,8 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(backend.totalTrackCount(), 1, 5000);
         QTRY_VERIFY(item(window->contentItem(), "homeView"));
         auto *home = item(window->contentItem(), "homeView");
-        QTRY_COMPARE(home->property("recent").toList().size() + home->property("added").toList().size()
-                         + home->property("discovery").toList().size(), 1);
+        QTRY_COMPARE(home->property("added").toList().size(), 1);
+        QVERIFY(home->property("dailyMix").toList().isEmpty());
         QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
         auto *recentEmpty = item(window->contentItem(), "homeEmpty_recent");
         auto *milestones = item(window->contentItem(), "homeMilestones");
@@ -2718,16 +2827,25 @@ private slots:
         QVERIFY(backend.setHomePreferences(savedPreferences));
         window->setWidth(1000);
         QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
-        QTRY_COMPARE(home->property("dailyMix").toList().size(), 1);
+        QTRY_COMPARE(home->property("added").toList().size(), 1);
         auto *period = item(window->contentItem(), "homeAddedPeriod");
         QVERIFY(period);
         QVERIFY(period->isVisible());
         QCOMPARE(period->property("currentIndex").toInt(), 0);
+        for (int width : {780, 1220}) {
+            window->setWidth(width);
+            QCoreApplication::processEvents();
+            QVERIFY(period->width() >= period->property("implicitWidth").toDouble());
+        }
+        window->setWidth(1000);
         QVERIFY(home->setProperty("addedPeriod", "today"));
         QCOMPARE(period->property("currentIndex").toInt(), 1);
         QTRY_COMPARE(home->property("added").toList().size(), 1);
         QVERIFY(home->setProperty("addedPeriod", "all"));
         const QVariantList initialMix = home->property("dailyMix").toList();
+        QVERIFY(initialMix.isEmpty());
+        QCOMPARE(home->property("added").toList().size(), 1);
+        QVERIFY(home->property("discovery").toList().isEmpty());
         QSignalSpy recommendationsChanged(&backend, &Backend::homeRecommendationsChanged);
         backend.requestHomeRecommendations();
         QTRY_VERIFY_WITH_TIMEOUT(recommendationsChanged.count() > 0, 5000);
@@ -2739,6 +2857,26 @@ private slots:
         QCOMPARE(discovery.first().toMap().value("title").toString(), QString("sunrise"));
         QVERIFY(backend.homeTracks("recent").isEmpty());
         QVERIFY(backend.homeTracks("unknown").isEmpty());
+
+        // A pinned mix precedes Recently added even if stored later.
+        QVariantMap mixPinned = backend.homePreferences();
+        QVariantList mixPinnedSections = mixPinned.value("sections").toList();
+        for (QVariant &entry : mixPinnedSections) {
+            QVariantMap section = entry.toMap();
+            if (section.value("id") == "dailyMix") section["pinned"] = true;
+            entry = section;
+        }
+        mixPinned["sections"] = mixPinnedSections;
+        recommendationsChanged.clear();
+        QVERIFY(backend.setHomePreferences(mixPinned));
+        QTRY_VERIFY(recommendationsChanged.count() > 0);
+        QTRY_COMPARE(home->property("dailyMix").toList().size(), 1);
+        QVERIFY(home->property("added").toList().isEmpty());
+        recommendationsChanged.clear();
+        QVERIFY(backend.setHomePreferences(savedPreferences));
+        QTRY_VERIFY(recommendationsChanged.count() > 0);
+        QTRY_COMPARE(home->property("added").toList().size(), 1);
+        QVERIFY(home->property("dailyMix").toList().isEmpty());
 
         // Customization rebuilds delegates; keyboard focus must follow the
         // same section so repeated moves and toggles remain usable.
@@ -2784,10 +2922,10 @@ private slots:
         QCOMPARE(sqlite3_exec(sql, "UPDATE tracks SET last_played_at = 1", nullptr, nullptr, nullptr), SQLITE_OK);
         sqlite3_close(sql);
         backend.toggleFavorite(trackId);
-        QTRY_COMPARE(home->property("forgotten").toList().size(), 1);
-        QVERIFY(home->property("favorites").toList().isEmpty());
+        QTRY_COMPARE(home->property("favorites").toList().size(), 1);
+        QVERIFY(home->property("forgotten").toList().isEmpty());
         QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
-        favoritesEmpty = item(window->contentItem(), "homeEmpty_favorites");
+        favoritesEmpty = item(window->contentItem(), "homeEmpty_forgotten");
         QVERIFY(favoritesEmpty && favoritesEmpty->isVisible());
         QCOMPARE(favoritesEmpty->property("text").toString(), QString("Matching items are already shown in other Home sections."));
         for (QVariant &entry : favoriteSections) {
@@ -2833,9 +2971,43 @@ private slots:
         QTRY_VERIFY(refreshed.count() > 0);
         QCOMPARE(backend.currentQueueItemId(), queueItem);
         QCOMPARE(backend.queueModel()->rowCount(), queueSize);
-        QCOMPARE(home->property("dailyMix").toList(), initialMix);
+        QVERIFY(home->property("dailyMix").toList().isEmpty());
+        refreshed.clear();
+        QVERIFY(backend.setHomePreferences(mixPinned));
+        QTRY_VERIFY(refreshed.count() > 0);
+        QTRY_COMPARE(home->property("dailyMix").toList().size(), 1);
+        QVERIFY(!home->property("showContinue").toBool());
+        QCOMPARE(backend.currentQueueItemId(), queueItem);
+        refreshed.clear();
+        QVERIFY(backend.setHomePreferences(savedPreferences));
+        QTRY_VERIFY(refreshed.count() > 0);
+        QTRY_VERIFY(home->property("showContinue").toBool());
+        QVERIFY(home->property("dailyMix").toList().isEmpty());
         QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(0))));
+        // Enter a newly created Home with a current track and an unavailable
+        // database: Resume/Pause must work during its first load and failure.
+        QVERIFY(QFile::rename(dbPath, heldDbPath));
         QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(5))));
+        QTRY_VERIFY(item(window->contentItem(), "homeView"));
+        home = item(window->contentItem(), "homeView");
+        QCOMPARE(backend.homeRecommendationsState(), QString("loading"));
+        auto *resume = item(window->contentItem(), "homeResumeButton");
+        QVERIFY(resume && resume->isVisible());
+        auto *continueEmpty = item(window->contentItem(), "homeEmpty_continue");
+        QVERIFY(continueEmpty && !continueEmpty->isVisible());
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("error"));
+        QVERIFY(resume->isVisible());
+        QVERIFY(!continueEmpty->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(resume, "click"));
+        QTRY_COMPARE(backend.playbackStatus(), QString("paused"));
+        QVERIFY(QMetaObject::invokeMethod(resume, "click"));
+        QTRY_COMPARE(backend.playbackStatus(), QString("playing"));
+        QCOMPARE(backend.currentQueueItemId(), queueItem);
+        QCOMPARE(backend.queueModel()->rowCount(), queueSize);
+        QVERIFY(QFile::rename(heldDbPath, dbPath));
+        backend.requestHomeRecommendations();
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        QVERIFY(resume->isVisible());
         QCOMPARE(backend.currentQueueItemId(), queueItem);
         QCOMPARE(backend.playbackStatus(), QString("playing"));
 
