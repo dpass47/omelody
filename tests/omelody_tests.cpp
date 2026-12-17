@@ -540,6 +540,7 @@ private slots:
             "ALTER TABLE play_history DROP COLUMN listened_ms;"
             "ALTER TABLE play_history DROP COLUMN outcome;"
             "DROP TABLE home_preferences;"
+            "DROP INDEX idx_favorites_added_at;"
             "DELETE FROM schema_migrations WHERE version >= 11;"
             "UPDATE tracks SET indexed_at = 9999999999;",
             nullptr, nullptr, nullptr), SQLITE_OK);
@@ -568,6 +569,46 @@ private slots:
         QVERIFY2(reopened.open(path, &err), qPrintable(err));
         QCOMPARE(reopened.recentlyAddedTracks().size(), 1);
         QCOMPARE(reopened.favoriteTracks()[0].id, legacyId);
+    }
+
+    void favoritesOrderingIndexMigratesFromVersion14() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("favorites.sqlite3");
+        QString error;
+        qint64 id = 0;
+        {
+            Database db;
+            QVERIFY2(db.open(path, &error), qPrintable(error));
+            Track track;
+            track.path = "/music/favorite.flac";
+            track.title = "Favorite";
+            QVERIFY(db.reconcileSource("/music", {track}, &error).id > 0);
+            id = db.trackByPath(track.path).id;
+            QVERIFY(db.toggleFavorite(id, nullptr, &error));
+        }
+        sqlite3 *sql = nullptr;
+        QCOMPARE(sqlite3_open(path.toUtf8().constData(), &sql), SQLITE_OK);
+        const auto closeSql = qScopeGuard([&] { sqlite3_close(sql); });
+        QCOMPARE(sqlite3_exec(sql, "DROP INDEX idx_favorites_added_at;"
+                                  "DELETE FROM schema_migrations WHERE version = 15;",
+                              nullptr, nullptr, nullptr), SQLITE_OK);
+        for (int i = 0; i < 2; ++i) {
+            Database db;
+            QVERIFY2(db.open(path, &error), qPrintable(error));
+            QCOMPARE(db.homeRecommendationTracks("favorites").size(), 1);
+            QCOMPARE(db.homeRecommendationTracks("favorites")[0].id, id);
+        }
+        sqlite3_stmt *stmt = nullptr;
+        QCOMPARE(sqlite3_prepare_v2(sql, "SELECT name, desc FROM pragma_index_xinfo('idx_favorites_added_at') "
+                                        "WHERE key = 1 ORDER BY seqno", -1, &stmt, nullptr), SQLITE_OK);
+        const auto finalize = qScopeGuard([&] { sqlite3_finalize(stmt); });
+        QCOMPARE(sqlite3_step(stmt), SQLITE_ROW);
+        QCOMPARE(QString::fromUtf8(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0))), QString("added_at"));
+        QCOMPARE(sqlite3_column_int(stmt, 1), 1);
+        QCOMPARE(sqlite3_step(stmt), SQLITE_ROW);
+        QCOMPARE(QString::fromUtf8(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0))), QString("track_id"));
+        QCOMPARE(sqlite3_column_int(stmt, 1), 1);
+        QCOMPARE(sqlite3_step(stmt), SQLITE_DONE);
     }
 
     // --- GStreamer Playback & Logarithmic FFT ---
@@ -666,6 +707,7 @@ private slots:
             "ALTER TABLE play_history DROP COLUMN listened_ms;"
             "ALTER TABLE play_history DROP COLUMN outcome;"
             "DROP TABLE home_preferences;"
+            "DROP INDEX idx_favorites_added_at;"
             "DELETE FROM schema_migrations WHERE version >= 12;",
             nullptr, nullptr, nullptr), SQLITE_OK);
         qint64 measuredId = 0;

@@ -94,7 +94,7 @@ QVector<qint64> trackIds(sqlite3 *db, Shelf shelf, int limit, qint64 nowSeconds,
     switch (shelf) {
     case Shelf::Favorites:
         sql = "SELECT t.id FROM favorites f JOIN tracks t ON t.id=f.track_id "
-              "ORDER BY f.added_at DESC, t.id DESC LIMIT ?1";
+              "ORDER BY f.added_at DESC, f.track_id DESC LIMIT ?1";
         break;
     case Shelf::ForgottenFavorites:
         sql = "SELECT t.id FROM tracks t JOIN favorites f ON f.track_id=t.id "

@@ -597,6 +597,18 @@ bool Database::migrate(QString *error) {
             return false;
         }
     }
+    if (version < 15) {
+        const char *ddl15 = R"SQL(
+            BEGIN IMMEDIATE;
+            CREATE INDEX idx_favorites_added_at ON favorites(added_at DESC, track_id DESC);
+            INSERT INTO schema_migrations(version) VALUES (15);
+            COMMIT;
+        )SQL";
+        if (!exec(ddl15, error)) {
+            exec("ROLLBACK;");
+            return false;
+        }
+    }
     return true;
 }
 

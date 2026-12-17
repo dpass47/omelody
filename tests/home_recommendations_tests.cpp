@@ -12,9 +12,10 @@ int main() {
     const char *schema =
         "CREATE TABLE tracks(id INTEGER PRIMARY KEY, play_count INTEGER NOT NULL, last_played_at INTEGER);"
         "CREATE TABLE favorites(track_id INTEGER PRIMARY KEY, added_at INTEGER NOT NULL);"
+        "CREATE INDEX idx_favorites_added_at ON favorites(added_at DESC, track_id DESC);"
         "CREATE TABLE play_history(track_id INTEGER, played_at INTEGER);"
         "INSERT INTO tracks VALUES(1,0,NULL),(2,1,7407999),(3,3,7408000),(4,2,9000000);"
-        "INSERT INTO favorites VALUES(1,1),(2,2),(3,3);"
+        "INSERT INTO favorites VALUES(1,1),(2,3),(3,3),(99,4);"
         "INSERT INTO play_history VALUES(2,7408000),(2,9999999),(3,10000000),"
         "(3,7407999),(4,10000001);";
     assert(sqlite3_exec(db, schema, nullptr, nullptr, nullptr) == SQLITE_OK);
@@ -31,7 +32,7 @@ int main() {
         assert(id == 1 || id == 2 || id == 4);
     assert(QSet<qint64>(underplayed.cbegin(), underplayed.cend()).size() == underplayed.size());
     assert(trackIds(db, Shelf::Favorites, 0, now, &error).isEmpty() && error.isEmpty());
-    assert(trackIds(db, Shelf::Favorites, 1, now, &error).size() == 1);
+    assert((trackIds(db, Shelf::Favorites, 1, now, &error) == QVector<qint64>{3}));
     assert(sqlite3_exec(db, "DELETE FROM tracks; INSERT INTO tracks VALUES"
                             "(-9000000000000000000,0,NULL),(1,20,NULL),"
                             "(9000000000000000000,1,NULL)", nullptr, nullptr, nullptr) == SQLITE_OK);
