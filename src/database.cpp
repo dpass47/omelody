@@ -506,6 +506,19 @@ bool Database::migrate(QString *error) {
             return false;
         }
     }
+    if (version < 13) {
+        const char *ddl13 = R"SQL(
+            BEGIN IMMEDIATE;
+            ALTER TABLE play_history ADD COLUMN outcome TEXT
+                CHECK(outcome IS NULL OR outcome IN ('completed', 'skipped'));
+            INSERT INTO schema_migrations(version) VALUES (13);
+            COMMIT;
+        )SQL";
+        if (!exec(ddl13, error)) {
+            exec("ROLLBACK;");
+            return false;
+        }
+    }
     return true;
 }
 
@@ -1629,6 +1642,24 @@ bool Database::saveListeningTime(qint64 historyId, qint64 milliseconds, QString 
                      "WHERE id = ?1 AND listened_ms IS NOT NULL");
     update.bindInt64(1, historyId);
     update.bindInt64(2, milliseconds);
+    if (update.step() != SQLITE_DONE) {
+        if (error)
+            *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+        return false;
+    }
+    return sqlite3_changes(m_db) == 1;
+}
+
+bool Database::finishListening(qint64 historyId, qint64 milliseconds, const QString &outcome, QString *error) {
+    QMutexLocker lock(&m_mutex);
+    if (!m_db || historyId <= 0 || milliseconds < 0
+        || (outcome != QStringLiteral("completed") && outcome != QStringLiteral("skipped")))
+        return false;
+    Stmt update(m_db, "UPDATE play_history SET listened_ms = MAX(listened_ms, ?2), outcome = ?3 "
+                     "WHERE id = ?1 AND listened_ms IS NOT NULL AND outcome IS NULL");
+    update.bindInt64(1, historyId);
+    update.bindInt64(2, milliseconds);
+    update.bindText(3, outcome);
     if (update.step() != SQLITE_DONE) {
         if (error)
             *error = QString::fromUtf8(sqlite3_errmsg(m_db));

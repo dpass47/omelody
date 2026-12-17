@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "playbackoutcome.h"
 
 #include <QDesktopServices>
 #include <QDir>
@@ -106,10 +107,15 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
     connect(&m_audio, &AudioEngine::gaplessTransitioned, this, &Backend::onGaplessTransitioned);
     connect(&m_audio, &AudioEngine::outputDevicesChanged, this, &Backend::outputDevicesChanged);
     connect(&m_audio, &AudioEngine::endOfStream, this, [this] {
+        finishListening(true);
         m_consecutiveErrors = 0;
         advanceTrack(true, m_settings.crossfadeSeconds > 0.1);
     });
     connect(&m_audio, &AudioEngine::playbackError, this, [this](const QString &msg) {
+        flushListeningTime();
+        m_listeningHistoryId = 0;
+        m_listenedMs = 0;
+        m_savedListenedMs = 0;
         ++m_consecutiveErrors;
         if (m_consecutiveErrors >= qMax(1, static_cast<int>(m_queue.size()))) {
             m_audio.stop();
@@ -1346,6 +1352,7 @@ void Backend::playCollection(QVector<Track> tracks, qint64 startTrackId) {
         setError(tr("There are no tracks in this collection."));
         return;
     }
+    finishListening(false);
     if (startTrackId > 0) {
         int pos = -1;
         for (int i = 0; i < tracks.size(); ++i) {
@@ -1450,6 +1457,7 @@ void Backend::playPlaylist(qint64 playlistId) {
 void Backend::playTrack(qint64 trackId) {
     for (int i = 0; i < m_queue.size(); ++i) {
         if (m_queue[i].track.id == trackId) {
+            finishListening(false);
             m_currentIndex = i;
             m_settings.currentQueueItemId = m_queue[i].id;
             m_consecutiveErrors = 0;
@@ -1471,6 +1479,7 @@ void Backend::playTrack(qint64 trackId) {
         setError(err);
         return;
     }
+    finishListening(false);
     m_queue.insert(insertPos, QueueItem{qid, track});
     m_currentIndex = insertPos;
     m_settings.currentQueueItemId = qid;
@@ -1483,6 +1492,7 @@ void Backend::playTrack(qint64 trackId) {
 void Backend::playQueueItem(qint64 queueItemId) {
     for (int i = 0; i < m_queue.size(); ++i) {
         if (m_queue[i].id == queueItemId) {
+            finishListening(false);
             if (hasCurrentTrack())
                 m_history.append(m_queue[m_currentIndex].id);
             m_currentIndex = i;
@@ -1573,6 +1583,7 @@ void Backend::syncGaplessNextTrack() {
 }
 
 void Backend::onGaplessTransitioned() {
+    finishListening(true);
     if (m_gaplessNextIndex < 0 || m_gaplessNextIndex >= m_queue.size()) {
         advanceTrack(true);
         return;
@@ -1614,6 +1625,32 @@ void Backend::recordMeasuredPlay(qint64 trackId) {
         setError(error);
 }
 
+void Backend::finishListening(bool naturalEnd) {
+    if (m_listeningHistoryId <= 0)
+        return;
+    QString outcome;
+    if (!naturalEnd) {
+        if (m_audio.status() == AudioEngine::Status::Playing
+            || m_audio.status() == AudioEngine::Status::Paused
+            || m_audio.status() == AudioEngine::Status::Buffering)
+            outcome = QStringLiteral("skipped");
+    } else {
+        const double duration = m_audio.durationSeconds();
+        if (qualifiesAsCompleted(m_listenedMs, duration))
+            outcome = QStringLiteral("completed");
+    }
+    if (outcome.isEmpty()) {
+        flushListeningTime();
+    } else {
+        QString error;
+        if (!m_database.finishListening(m_listeningHistoryId, m_listenedMs, outcome, &error) && !error.isEmpty())
+            setError(error);
+    }
+    m_listeningHistoryId = 0;
+    m_listenedMs = 0;
+    m_savedListenedMs = 0;
+}
+
 void Backend::togglePlayback() {
     if (m_audio.status() == AudioEngine::Status::Playing) {
         pausePlayback();
@@ -1653,6 +1690,9 @@ void Backend::resumePlayback() {
 
 void Backend::stopPlayback() {
     m_audio.stop();
+    m_listeningHistoryId = 0;
+    m_listenedMs = 0;
+    m_savedListenedMs = 0;
     m_resumePositionSeconds = 0.0;
     m_settings.positionSeconds = 0.0;
     persistSettings();
@@ -1699,6 +1739,7 @@ void Backend::toggleMute() {
 }
 
 void Backend::nextTrack() {
+    finishListening(false);
     m_consecutiveErrors = 0;
     advanceTrack(false);
 }
@@ -1760,6 +1801,7 @@ void Backend::previousTrack() {
         target = m_currentIndex - 1;
 
     if (target >= 0) {
+        finishListening(false);
         m_currentIndex = target;
         m_settings.currentQueueItemId = m_queue[m_currentIndex].id;
         m_consecutiveErrors = 0;

@@ -415,6 +415,7 @@ private:
     void startCurrentTrack(double startPosition = 0.0, bool fadeIn = false);
     void recordMeasuredPlay(qint64 trackId);
     void flushListeningTime();
+    void finishListening(bool naturalEnd);
     void advanceTrack(bool fromEos, bool fadeInNext = false);
     void syncGaplessNextTrack();
     void onGaplessTransitioned();

@@ -17,6 +17,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <sqlite3.h>
 
 #include "artworkfetcher.h"
@@ -30,6 +31,7 @@
 #include "metadatamatcher.h"
 #include "netguard.h"
 #include "playlistio.h"
+#include "playbackoutcome.h"
 #include "scanner.h"
 #include "theme.h"
 #include "translator.h"
@@ -536,6 +538,7 @@ private slots:
             "DROP INDEX idx_tracks_added_at;"
             "ALTER TABLE tracks DROP COLUMN added_at;"
             "ALTER TABLE play_history DROP COLUMN listened_ms;"
+            "ALTER TABLE play_history DROP COLUMN outcome;"
             "DELETE FROM schema_migrations WHERE version >= 11;"
             "UPDATE tracks SET indexed_at = 9999999999;",
             nullptr, nullptr, nullptr), SQLITE_OK);
@@ -660,7 +663,8 @@ private slots:
         // A real v11 schema has no measurement column.
         QCOMPARE(sqlite3_exec(sql,
             "ALTER TABLE play_history DROP COLUMN listened_ms;"
-            "DELETE FROM schema_migrations WHERE version = 12;",
+            "ALTER TABLE play_history DROP COLUMN outcome;"
+            "DELETE FROM schema_migrations WHERE version >= 12;",
             nullptr, nullptr, nullptr), SQLITE_OK);
         qint64 measuredId = 0;
         {
@@ -748,6 +752,57 @@ private slots:
         QCOMPARE(stats.unmeasuredPlays, 0);
     }
 
+    void completionThresholdRequiresMeaningfulMeasuredTime() {
+        QVERIFY(!qualifiesAsCompleted(0, 0));
+        QVERIFY(!qualifiesAsCompleted(300000, std::numeric_limits<double>::quiet_NaN()));
+        QVERIFY(!qualifiesAsCompleted(89999, 180));
+        QVERIFY(qualifiesAsCompleted(90000, 180));
+        QVERIFY(!qualifiesAsCompleted(239999, 3600));
+        QVERIFY(qualifiesAsCompleted(240000, 3600));
+        QVERIFY(!qualifiesAsCompleted(-1, 1));
+    }
+
+    void playbackOutcomesRespectNaturalEndAndManualSkip() {
+        QTemporaryDir dataDir;
+        QTemporaryDir musicDir;
+        QVERIFY(writeSineWav(musicDir.filePath("a.wav"), 330.0, 3.0));
+        QVERIFY(writeSineWav(musicDir.filePath("b.wav"), 440.0, 3.0));
+        Backend backend(dataDir.path(), true, false, new FakeFilePicker({}));
+        backend.scanFolder(musicDir.path());
+        QTRY_COMPARE_WITH_TIMEOUT(backend.totalTrackCount(), 2, 5000);
+        backend.setGapless(false);
+        backend.playLibraryTrack(backend.tracksModel()->trackIdAt(0));
+        backend.nextTrack();
+        QTRY_COMPARE_WITH_TIMEOUT(backend.playbackStatus(), QString("stopped"), 5500);
+
+        sqlite3 *sql = nullptr;
+        QCOMPARE(sqlite3_open(dataDir.filePath("omelody.sqlite3").toUtf8().constData(), &sql), SQLITE_OK);
+        const auto closeSql = qScopeGuard([&] { sqlite3_close(sql); });
+        sqlite3_stmt *stmt = nullptr;
+        QCOMPARE(sqlite3_prepare_v2(sql, "SELECT outcome FROM play_history ORDER BY id", -1, &stmt, nullptr), SQLITE_OK);
+        const auto finalize = qScopeGuard([&] { sqlite3_finalize(stmt); });
+        QCOMPARE(sqlite3_step(stmt), SQLITE_ROW);
+        QCOMPARE(QByteArray(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0))), QByteArray("skipped"));
+        QCOMPARE(sqlite3_step(stmt), SQLITE_ROW);
+        QCOMPARE(QByteArray(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0))), QByteArray("completed"));
+        QCOMPARE(sqlite3_step(stmt), SQLITE_DONE);
+
+        // Seek to near the end without meaningful listening; natural end alone
+        // does not classify the attempt as completed or skipped.
+        backend.playLibraryTrack(backend.tracksModel()->trackIdAt(0));
+        QTest::qWait(350);
+        backend.seekPlayback(2.7);
+        QTRY_COMPARE_WITH_TIMEOUT(backend.currentQueueIndex(), 1, 4000);
+        backend.stopPlayback();
+        QCOMPARE(sqlite3_reset(stmt), SQLITE_OK);
+        QCOMPARE(sqlite3_step(stmt), SQLITE_ROW);
+        QCOMPARE(sqlite3_step(stmt), SQLITE_ROW);
+        QCOMPARE(sqlite3_step(stmt), SQLITE_ROW);
+        QCOMPARE(sqlite3_column_type(stmt, 0), SQLITE_NULL);
+        QCOMPARE(sqlite3_step(stmt), SQLITE_ROW);
+        QCOMPARE(sqlite3_column_type(stmt, 0), SQLITE_NULL);
+    }
+
     void gaplessListeningTimeBelongsToEachTrack() {
         QTemporaryDir dataDir;
         QTemporaryDir musicDir;
@@ -772,6 +827,14 @@ private slots:
         }
         QVERIFY(stats.totalSeconds >= 2);
         QVERIFY(stats.totalSeconds <= 4);
+        sqlite3 *sql = nullptr;
+        QCOMPARE(sqlite3_open(dataDir.filePath("omelody.sqlite3").toUtf8().constData(), &sql), SQLITE_OK);
+        const auto closeSql = qScopeGuard([&] { sqlite3_close(sql); });
+        sqlite3_stmt *stmt = nullptr;
+        QCOMPARE(sqlite3_prepare_v2(sql, "SELECT COUNT(*) FROM play_history WHERE outcome = 'completed'", -1, &stmt, nullptr), SQLITE_OK);
+        const auto finalize = qScopeGuard([&] { sqlite3_finalize(stmt); });
+        QCOMPARE(sqlite3_step(stmt), SQLITE_ROW);
+        QCOMPARE(sqlite3_column_int(stmt, 0), 2);
     }
 
     // --- Backend Shuffle & Missing-File Protection ---

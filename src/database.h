@@ -71,6 +71,7 @@ public:
     // Play history & smart collections
     bool recordPlay(qint64 trackId, QString *error = nullptr, qint64 *measuredHistoryId = nullptr);
     bool saveListeningTime(qint64 historyId, qint64 milliseconds, QString *error = nullptr);
+    bool finishListening(qint64 historyId, qint64 milliseconds, const QString &outcome, QString *error = nullptr);
     QVector<Track> recentlyPlayedTracks(int limit = 100) const;
     QVector<Track> mostPlayedTracks(int limit = 100) const;
     QVector<Track> recentlyAddedTracks(int limit = 100) const;

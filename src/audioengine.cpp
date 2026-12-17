@@ -825,9 +825,9 @@ void AudioEngine::onBusStreamStart() {
         return;
     m_listeningProgress.reset();
     m_positionSeconds = 0.0;
+    Q_EMIT gaplessTransitioned();
     refreshTiming();
     Q_EMIT positionChanged();
-    Q_EMIT gaplessTransitioned();
 }
 
 void AudioEngine::onBusAsyncDone() {
