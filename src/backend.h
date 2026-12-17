@@ -107,6 +107,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString trackSortBy READ trackSortBy NOTIFY libraryChanged)
     Q_PROPERTY(bool trackSortAscending READ trackSortAscending NOTIFY libraryChanged)
     Q_PROPERTY(QString smartFilter READ smartFilter NOTIFY libraryChanged)
+    Q_PROPERTY(QVariantMap homeRecommendations READ homeRecommendations NOTIFY homeRecommendationsChanged)
     Q_PROPERTY(qint64 activeSourceId READ activeSourceId NOTIFY libraryChanged)
     Q_PROPERTY(QString activeSourceName READ activeSourceName NOTIFY libraryChanged)
     Q_PROPERTY(bool scanning READ scanning NOTIFY busyChanged)
@@ -141,6 +142,7 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantMap inspectedTrack READ inspectedTrack NOTIFY inspectedTrackChanged)
     Q_PROPERTY(QVariantMap statsData READ statsData NOTIFY statsChanged)
     Q_PROPERTY(QString statsRange READ statsRange NOTIFY statsChanged)
+    Q_PROPERTY(QVariantMap homePreferences READ homePreferences NOTIFY homePreferencesChanged)
 
 public:
     explicit Backend(const QString &dataDir = {}, bool useFakeAudio = false, bool enableMpris = true,
@@ -256,6 +258,7 @@ public:
     QVariantMap inspectedTrack() const { return m_inspectedTrack; }
     QVariantMap statsData() const { return m_statsData; }
     QString statsRange() const { return m_statsRange; }
+    QVariantMap homePreferences() const { return m_database.homePreferences(); }
 
     QVariantMap mprisMetadata() const;
     QVariantMap controlStatus() const;
@@ -316,6 +319,10 @@ public:
     Q_INVOKABLE void pausePlayback();
     Q_INVOKABLE void resumePlayback();
     Q_INVOKABLE QVariantList homeTracks(const QString &section) const;
+    Q_INVOKABLE void requestHomeRecommendations();
+    QVariantMap homeRecommendations() const { return m_homeRecommendations; }
+    Q_INVOKABLE bool setHomePreferences(const QVariantMap &preferences);
+    Q_INVOKABLE void resetHomePreferences();
     Q_INVOKABLE void stopPlayback();
     Q_INVOKABLE void seekPlayback(double seconds);
     Q_INVOKABLE void seekRelative(double deltaSeconds);
@@ -385,6 +392,9 @@ public:
     Q_INVOKABLE void exportPlaylistFile(qint64 playlistId, const QString &filePath);
 
 signals:
+    void homePreferencesChanged();
+    void homeHistoryChanged();
+    void homeRecommendationsChanged();
     void playbackChanged();
     void positionChanged();
     void durationChanged();
@@ -494,6 +504,12 @@ private:
     qint64 m_listenedMs = 0;
     qint64 m_savedListenedMs = 0;
     QTimer m_settingsSaveTimer;
+    QFutureWatcher<QVariantMap> m_homeRecommendationsWatcher;
+    QVariantMap m_homeRecommendations;
+    bool m_homeRecommendationsPending = false;
+    bool m_homeRecommendationsInFlight = false;
+    quint64 m_homeRecommendationsGeneration = 0;
+    quint64 m_homeRecommendationsJobGeneration = 0;
 
     QSet<qint64> m_favoriteIds;
     int m_totalTrackCount = 0;

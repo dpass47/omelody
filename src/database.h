@@ -5,6 +5,7 @@
 #include <QSet>
 #include <QString>
 #include <QVector>
+#include <QVariantMap>
 
 #include "models.h"
 
@@ -19,6 +20,8 @@ public:
     Database &operator=(const Database &) = delete;
 
     bool open(const QString &path, QString *error = nullptr);
+    bool openReadOnly(const QString &path, QString *error = nullptr);
+    bool beginReadSnapshot(QString *error = nullptr);
     bool isOpen() const { return m_db != nullptr; }
     QString path() const { return m_path; }
 
@@ -72,12 +75,15 @@ public:
     bool recordPlay(qint64 trackId, QString *error = nullptr, qint64 *measuredHistoryId = nullptr);
     bool saveListeningTime(qint64 historyId, qint64 milliseconds, QString *error = nullptr);
     bool finishListening(qint64 historyId, qint64 milliseconds, const QString &outcome, QString *error = nullptr);
-    QVector<Track> recentlyPlayedTracks(int limit = 100) const;
+    QVector<Track> recentlyPlayedTracks(int limit = 100, QString *error = nullptr) const;
     QVector<Track> mostPlayedTracks(int limit = 100) const;
-    QVector<Track> recentlyAddedTracks(int limit = 100) const;
+    QVector<Track> recentlyAddedTracks(int limit = 100, QString *error = nullptr) const;
     QVector<Track> discoveryTracks(int limit = 8) const;
+    QVector<Track> homeRecommendationTracks(const QString &section, int limit = 24, QString *error = nullptr) const;
     QVector<Track> duplicateTracks() const;
     ListeningStats listeningStats(int days = 0) const;
+    QVariantMap homePreferences() const;
+    bool saveHomePreferences(const QVariantMap &preferences, QString *error = nullptr);
 
     // Queue & playback settings (stable queue_items IDs)
     StoredQueue loadQueue() const;

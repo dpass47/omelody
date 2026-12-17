@@ -1,13 +1,50 @@
 #include "database.h"
+#include "homerecommendations.h"
 
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMutexLocker>
 #include <QSet>
 #include <sqlite3.h>
 
 namespace {
+
+QVariantMap defaultHomePreferences() {
+    QVariantList sections;
+    for (const QString &id : {QStringLiteral("continue"), QStringLiteral("recent"),
+                              QStringLiteral("added"), QStringLiteral("favorites"),
+                              QStringLiteral("forgotten"), QStringLiteral("rotation"), QStringLiteral("discover")})
+        sections.append(QVariantMap{{"id", id}, {"visible", true}, {"pinned", false}});
+    return {{"version", 1}, {"density", "comfortable"}, {"sections", sections}};
+}
+
+bool validHomePreferences(const QJsonObject &object) {
+    if (object.value("version") != QJsonValue(1) || !object.value("density").isString())
+        return false;
+    const QString density = object.value("density").toString();
+    if (density != "comfortable" && density != "compact")
+        return false;
+    if (!object.value("sections").isArray())
+        return false;
+    const QJsonArray sections = object.value("sections").toArray();
+    const QSet<QString> allowed = {"continue", "recent", "added", "favorites", "forgotten", "rotation", "discover"};
+    QSet<QString> seen;
+    for (const QJsonValue &value : sections) {
+        if (!value.isObject())
+            return false;
+        const QJsonObject section = value.toObject();
+        const QString id = section.value("id").toString();
+        if (!allowed.contains(id) || seen.contains(id) || !section.value("visible").isBool()
+            || !section.value("pinned").isBool())
+            return false;
+        seen.insert(id);
+    }
+    return seen.contains("continue") && seen.contains("recent") && seen.contains("added") && seen.contains("discover");
+}
 
 class Stmt {
 public:
@@ -211,6 +248,34 @@ bool Database::open(const QString &path, QString *error) {
         return false;
     }
     return migrate(error);
+}
+
+bool Database::openReadOnly(const QString &path, QString *error) {
+    QMutexLocker lock(&m_mutex);
+    if (m_db)
+        return false;
+    const QByteArray utf8 = path.toUtf8();
+    if (sqlite3_open_v2(utf8.constData(), &m_db, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nullptr) != SQLITE_OK) {
+        if (error)
+            *error = m_db ? QString::fromUtf8(sqlite3_errmsg(m_db)) : QStringLiteral("Could not open database.");
+        if (m_db)
+            sqlite3_close(m_db);
+        m_db = nullptr;
+        return false;
+    }
+    m_path = path;
+    sqlite3_busy_timeout(m_db, 250);
+    return true;
+}
+
+bool Database::beginReadSnapshot(QString *error) {
+    QMutexLocker lock(&m_mutex);
+    if (!m_db) {
+        if (error)
+            *error = QStringLiteral("No database connection");
+        return false;
+    }
+    return exec("BEGIN;", error);
 }
 
 bool Database::exec(const char *sql, QString *error) const {
@@ -519,7 +584,67 @@ bool Database::migrate(QString *error) {
             return false;
         }
     }
+    if (version < 14) {
+        const char *ddl14 = R"SQL(
+            BEGIN IMMEDIATE;
+            CREATE TABLE home_preferences (id INTEGER PRIMARY KEY CHECK(id = 1), data TEXT NOT NULL);
+            INSERT INTO schema_migrations(version) VALUES (14);
+            COMMIT;
+        )SQL";
+        if (!exec(ddl14, error)) {
+            exec("ROLLBACK;");
+            return false;
+        }
+    }
     return true;
+}
+
+QVariantMap Database::homePreferences() const {
+    QMutexLocker lock(&m_mutex);
+    if (!m_db)
+        return defaultHomePreferences();
+    Stmt query(m_db, "SELECT data FROM home_preferences WHERE id = 1");
+    if (!query.valid() || query.step() != SQLITE_ROW)
+        return defaultHomePreferences();
+    const QJsonDocument document = QJsonDocument::fromJson(query.colText(0).toUtf8());
+    if (!document.isObject() || !validHomePreferences(document.object()))
+        return defaultHomePreferences();
+    QVariantMap result = document.object().toVariantMap();
+    QVariantList sections = result.value("sections").toList();
+    QSet<QString> existing;
+    for (const QVariant &item : sections)
+        existing.insert(item.toMap().value("id").toString());
+    for (const QVariant &item : defaultHomePreferences().value("sections").toList()) {
+        if (!existing.contains(item.toMap().value("id").toString()))
+            sections.append(item);
+    }
+    result.insert("sections", sections);
+    return result;
+}
+
+bool Database::saveHomePreferences(const QVariantMap &preferences, QString *error) {
+    const QJsonObject object = QJsonObject::fromVariantMap(preferences);
+    if (!validHomePreferences(object)) {
+        if (error)
+            *error = QStringLiteral("Invalid Home preferences");
+        return false;
+    }
+    QMutexLocker lock(&m_mutex);
+    if (!m_db) {
+        if (error)
+            *error = QStringLiteral("Database is not open");
+        return false;
+    }
+    Stmt query(m_db, "INSERT INTO home_preferences(id, data) VALUES (1, ?1) "
+                     "ON CONFLICT(id) DO UPDATE SET data = excluded.data");
+    if (query.valid()) {
+        query.bindText(1, QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact)));
+        if (query.step() == SQLITE_DONE)
+            return true;
+    }
+    if (error)
+        *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+    return false;
 }
 
 LibrarySource Database::reconcileSource(const QString &rootPath, const QVector<Track> &tracks, QString *error) {
@@ -1668,32 +1793,95 @@ bool Database::finishListening(qint64 historyId, qint64 milliseconds, const QStr
     return sqlite3_changes(m_db) == 1;
 }
 
-QVector<Track> Database::recentlyPlayedTracks(int limit) const {
+QVector<Track> Database::recentlyPlayedTracks(int limit, QString *error) const {
     QMutexLocker lock(&m_mutex);
     QVector<Track> out;
-    if (!m_db)
+    if (error)
+        error->clear();
+    if (!m_db) {
+        if (error)
+            *error = QStringLiteral("No database connection");
         return out;
+    }
     const QByteArray sql =
         QByteArray("SELECT ") + kTrackColumns
         + " FROM tracks WHERE last_played_at IS NOT NULL ORDER BY last_played_at DESC, id LIMIT ?1";
     Stmt s(m_db, sql.constData());
-    s.bindInt(1, qMax(1, limit));
-    while (s.valid() && s.step() == SQLITE_ROW)
+    int rc = s.valid() ? sqlite3_bind_int(s.get(), 1, qMax(1, limit)) : sqlite3_errcode(m_db);
+    while (rc == SQLITE_OK && (rc = s.step()) == SQLITE_ROW) {
         out.append(readTrack(s));
+        rc = SQLITE_OK;
+    }
+    if (rc != SQLITE_DONE) {
+        if (error)
+            *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+        out.clear();
+    }
     return out;
 }
 
 QVector<Track> Database::discoveryTracks(int limit) const {
+    return homeRecommendationTracks(QStringLiteral("discover"), limit);
+}
+
+QVector<Track> Database::homeRecommendationTracks(const QString &section, int limit, QString *error) const {
     QMutexLocker lock(&m_mutex);
     QVector<Track> out;
-    if (!m_db)
+    if (error)
+        error->clear();
+    if (!m_db) {
+        if (error)
+            *error = QStringLiteral("No database connection");
         return out;
-    const QByteArray sql = QByteArray("SELECT ") + kTrackColumns
-        + " FROM tracks ORDER BY RANDOM() LIMIT ?1";
+    }
+    using HomeRecommendations::Shelf;
+    Shelf shelf;
+    if (section == QStringLiteral("favorites"))
+        shelf = Shelf::Favorites;
+    else if (section == QStringLiteral("forgotten"))
+        shelf = Shelf::ForgottenFavorites;
+    else if (section == QStringLiteral("rotation"))
+        shelf = Shelf::HeavyRotation;
+    else if (section == QStringLiteral("discover"))
+        shelf = Shelf::Underplayed;
+    else {
+        if (error)
+            *error = QStringLiteral("Unknown recommendation shelf");
+        return out;
+    }
+    QString queryError;
+    const auto ids = HomeRecommendations::trackIds(m_db, shelf, qBound(1, limit, 32),
+                                                    QDateTime::currentSecsSinceEpoch(), &queryError);
+    if (!queryError.isEmpty()) {
+        if (error)
+            *error = queryError;
+        return out;
+    }
+    const QByteArray sql = QByteArray("SELECT ") + kTrackColumns + " FROM tracks WHERE id = ?1";
     Stmt s(m_db, sql.constData());
-    s.bindInt(1, qBound(1, limit, 32));
-    while (s.valid() && s.step() == SQLITE_ROW)
-        out.append(readTrack(s));
+    if (!s.valid()) {
+        if (error)
+            *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+        return out;
+    }
+    for (qint64 id : ids) {
+        int rc = sqlite3_reset(s.get());
+        if (rc == SQLITE_OK)
+            rc = sqlite3_clear_bindings(s.get());
+        if (rc == SQLITE_OK)
+            rc = sqlite3_bind_int64(s.get(), 1, id);
+        if (rc == SQLITE_OK)
+            rc = s.step();
+        if (rc == SQLITE_ROW) {
+            out.append(readTrack(s));
+        } else {
+            if (error)
+                *error = rc == SQLITE_DONE ? QStringLiteral("Recommended track not found")
+                                           : QString::fromUtf8(sqlite3_errmsg(m_db));
+            out.clear();
+            return out;
+        }
+    }
     return out;
 }
 
@@ -1712,17 +1900,29 @@ QVector<Track> Database::mostPlayedTracks(int limit) const {
     return out;
 }
 
-QVector<Track> Database::recentlyAddedTracks(int limit) const {
+QVector<Track> Database::recentlyAddedTracks(int limit, QString *error) const {
     QMutexLocker lock(&m_mutex);
     QVector<Track> out;
-    if (!m_db)
+    if (error)
+        error->clear();
+    if (!m_db) {
+        if (error)
+            *error = QStringLiteral("No database connection");
         return out;
+    }
     const QByteArray sql =
         QByteArray("SELECT ") + kTrackColumns + " FROM tracks WHERE added_at IS NOT NULL ORDER BY added_at DESC, id DESC LIMIT ?1";
     Stmt s(m_db, sql.constData());
-    s.bindInt(1, qMax(1, limit));
-    while (s.valid() && s.step() == SQLITE_ROW)
+    int rc = s.valid() ? sqlite3_bind_int(s.get(), 1, qMax(1, limit)) : sqlite3_errcode(m_db);
+    while (rc == SQLITE_OK && (rc = s.step()) == SQLITE_ROW) {
         out.append(readTrack(s));
+        rc = SQLITE_OK;
+    }
+    if (rc != SQLITE_DONE) {
+        if (error)
+            *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+        out.clear();
+    }
     return out;
 }
 
