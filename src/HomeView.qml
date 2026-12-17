@@ -15,6 +15,7 @@ Item {
     property var recent: []
     property var added: []
     property var discovery: []
+    property var dailyMix: []
     property var favorites: []
     property var forgotten: []
     property var rotationTracks: []
@@ -33,6 +34,7 @@ Item {
         case "recent": return qsTr("Recently played")
         case "added": return qsTr("Recently added")
         case "discover": return qsTr("Rediscover your library")
+        case "dailyMix": return qsTr("Daily Mix")
         case "favorites": return qsTr("Your favorites")
         case "forgotten": return qsTr("Forgotten favorites")
         case "rotation": return qsTr("Heavy rotation")
@@ -47,6 +49,7 @@ Item {
         case "forgotten": return qsTr("Favorites not played in over 30 days.")
         case "rotation": return qsTr("Most played in the last 30 days, based on recorded plays.")
         case "discover": return qsTr("A selection of tracks with few or no recorded plays.")
+        case "dailyMix": return qsTr("A daily selection from your local library, changing at midnight UTC.")
         case "unplayedAlbums": return qsTr("Every track in these album groups has no recorded plays.")
         case "favoriteAlbums": return qsTr("Album groups with at least one favorite track.")
         }
@@ -103,12 +106,19 @@ Item {
             }
             return result
         }
-        const results = { recent: [], added: [], favorites: [], forgotten: [], rotation: [], discover: [], unplayedAlbums: [], favoriteAlbums: [] }
+        const results = { recent: [], added: [], dailyMix: [], favorites: [], forgotten: [], rotation: [], discover: [], unplayedAlbums: [], favoriteAlbums: [] }
         // Reserve forgotten favorites before the broader favorites shelf,
         // even when the latter is displayed first.
         let forgottenReserved = false
         for (let i = 0; i < sections.length; ++i) {
             const s = sections[i]
+            // The mix is a stable shelf in its own right, not a queue and not
+            // depleted by the other sections in small libraries.
+            if (s.id === "dailyMix") {
+                if (s.visible)
+                    results.dailyMix = (backend.homeRecommendations.dailyMix || []).slice(0, 8)
+                continue
+            }
             if (s.id === "unplayedAlbums" || s.id === "favoriteAlbums") {
                 if (s.visible) {
                     const albums = backend.homeRecommendations[s.id] || []
@@ -139,11 +149,25 @@ Item {
         forgotten = results.forgotten
         rotationTracks = results.rotation
         discovery = results.discover
+        dailyMix = results.dailyMix
         unplayedAlbums = results.unplayedAlbums
         favoriteAlbums = results.favoriteAlbums
     }
     Component.onCompleted: refresh()
     Timer { id: refreshTimer; interval: 100; repeat: false; onTriggered: root.refresh() }
+    Timer {
+        interval: 60000
+        repeat: true
+        running: true
+        property int utcDay: Math.floor(Date.now() / 86400000)
+        onTriggered: {
+            const day = Math.floor(Date.now() / 86400000)
+            if (day !== utcDay) {
+                utcDay = day
+                root.refresh()
+            }
+        }
+    }
     Connections {
         target: backend
         function onLibraryChanged() { refreshTimer.restart() }
@@ -237,7 +261,7 @@ Item {
                 delegate: ColumnLayout {
                     required property var modelData
                     readonly property bool albumShelf: modelData.id === "unplayedAlbums" || modelData.id === "favoriteAlbums"
-                    readonly property var items: modelData.id === "recent" ? root.recent : modelData.id === "added" ? root.added : modelData.id === "favorites" ? root.favorites : modelData.id === "forgotten" ? root.forgotten : modelData.id === "rotation" ? root.rotationTracks : modelData.id === "discover" ? root.discovery : modelData.id === "unplayedAlbums" ? root.unplayedAlbums : modelData.id === "favoriteAlbums" ? root.favoriteAlbums : []
+                    readonly property var items: modelData.id === "recent" ? root.recent : modelData.id === "added" ? root.added : modelData.id === "dailyMix" ? root.dailyMix : modelData.id === "favorites" ? root.favorites : modelData.id === "forgotten" ? root.forgotten : modelData.id === "rotation" ? root.rotationTracks : modelData.id === "discover" ? root.discovery : modelData.id === "unplayedAlbums" ? root.unplayedAlbums : modelData.id === "favoriteAlbums" ? root.favoriteAlbums : []
                     visible: modelData.visible && (modelData.id === "continue" ? backend.hasCurrentTrack : items.length > 0)
                     Layout.fillWidth: true
                     spacing: 10
@@ -285,6 +309,7 @@ Item {
                                 color: cardHover.hovered ? root.surfaceColor : root.panelColor
                                 HoverHandler { id: cardHover }
                                 Accessible.role: Accessible.Button
+                                Accessible.onPressAction: activate()
                                 Accessible.name: modelData.title + " — " + modelData.artist
                                 activeFocusOnTab: true
                                 border.width: activeFocus ? 2 : 0
@@ -318,7 +343,7 @@ Item {
                          && !(backend.hasCurrentTrack && root.displayedSections().some(s => s.id === "continue" && s.visible)) && root.recent.length === 0
                          && root.added.length === 0 && root.favorites.length === 0
                          && root.forgotten.length === 0 && root.rotationTracks.length === 0
-                          && root.discovery.length === 0
+                           && root.discovery.length === 0 && root.dailyMix.length === 0
                           && root.unplayedAlbums.length === 0 && root.favoriteAlbums.length === 0
                 text: qsTr("No sections to show yet. Browse your library or customize Home.")
                 color: root.mutedColor

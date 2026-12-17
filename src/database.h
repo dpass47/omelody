@@ -79,7 +79,8 @@ public:
     QVector<Track> mostPlayedTracks(int limit = 100) const;
     QVector<Track> recentlyAddedTracks(int limit = 100, QString *error = nullptr) const;
     QVector<Track> discoveryTracks(int limit = 8) const;
-    QVector<Track> homeRecommendationTracks(const QString &section, int limit = 24, QString *error = nullptr) const;
+    QVector<Track> homeRecommendationTracks(const QString &section, int limit = 24, QString *error = nullptr,
+                                             qint64 nowSeconds = -1) const;
     QVector<Album> homeRecommendationAlbums(bool favorites, int limit = 24, QString *error = nullptr) const;
     QVector<Track> duplicateTracks() const;
     ListeningStats listeningStats(int days = 0) const;

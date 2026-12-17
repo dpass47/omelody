@@ -8,7 +8,7 @@ struct sqlite3;
 
 namespace HomeRecommendations {
 
-enum class Shelf { Favorites, ForgottenFavorites, HeavyRotation, Underplayed };
+enum class Shelf { Favorites, ForgottenFavorites, HeavyRotation, Underplayed, DailyMix };
 
 // nowSeconds is a Unix timestamp. Limits are clamped to [0, 100].
 // On SQL failure, returns an empty vector and sets error (if supplied).

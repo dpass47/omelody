@@ -1767,14 +1767,15 @@ private slots:
             legacy["version"] = 1;
             QVariantList oldSections = legacy["sections"].toList();
             for (int i = oldSections.size() - 1; i >= 0; --i)
-                if (oldSections[i].toMap().value("id").toString().endsWith("Albums"))
+                if (oldSections[i].toMap().value("id").toString().endsWith("Albums")
+                    || oldSections[i].toMap().value("id").toString() == "dailyMix")
                     oldSections.removeAt(i);
             legacy["sections"] = oldSections;
             QVERIFY(db.saveHomePreferences(legacy, &error));
             const QVariantMap migrated = db.homePreferences();
             QCOMPARE(migrated.value("version").toInt(), 2);
             QCOMPARE(migrated.value("density").toString(), QString("compact"));
-            QCOMPARE(migrated.value("sections").toList().size(), oldSections.size() + 2);
+            QCOMPARE(migrated.value("sections").toList().size(), oldSections.size() + 3);
         }
         {
             Database db;
@@ -1899,6 +1900,13 @@ private slots:
         auto *home = item(window->contentItem(), "homeView");
         QTRY_COMPARE(home->property("recent").toList().size() + home->property("added").toList().size()
                          + home->property("discovery").toList().size(), 1);
+        QTRY_COMPARE(home->property("dailyMix").toList().size(), 1);
+        const QVariantList initialMix = home->property("dailyMix").toList();
+        QSignalSpy recommendationsChanged(&backend, &Backend::homeRecommendationsChanged);
+        backend.requestHomeRecommendations();
+        QTRY_VERIFY_WITH_TIMEOUT(recommendationsChanged.count() > 0, 5000);
+        QCOMPARE(home->property("dailyMix").toList(), initialMix);
+        QVERIFY(!backend.hasCurrentTrack());
         QCOMPARE(window->property("currentView").toInt(), 5);
         const QVariantList discovery = backend.homeTracks("discover");
         QCOMPARE(discovery.size(), 1);
@@ -1976,6 +1984,13 @@ private slots:
         QTRY_VERIFY(home->property("added").toList().isEmpty());
         QTRY_VERIFY(home->property("discovery").toList().isEmpty());
         const qint64 queueItem = backend.currentQueueItemId();
+        const int queueSize = backend.queueModel()->rowCount();
+        QSignalSpy refreshed(&backend, &Backend::homeRecommendationsChanged);
+        backend.requestHomeRecommendations();
+        QTRY_VERIFY(refreshed.count() > 0);
+        QCOMPARE(backend.currentQueueItemId(), queueItem);
+        QCOMPARE(backend.queueModel()->rowCount(), queueSize);
+        QCOMPARE(home->property("dailyMix").toList(), initialMix);
         QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(0))));
         QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(5))));
         QCOMPARE(backend.currentQueueItemId(), queueItem);

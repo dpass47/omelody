@@ -9,7 +9,9 @@ error is valid. Results are capped at 100; nonpositive limits return no rows.
 Home computes these queries on a background worker using a read-only SQLite
 snapshot, then removes duplicates across visible sections
 in display order. Hidden sections do not consume candidates. Users can refresh
-the selection and change section visibility, order, pinning and density.
+the selection and change section visibility, order, pinning and density. Daily
+Mix is independent of cross-section deduplication, so it remains usable in a
+small library; its tracks can also appear on other shelves.
 
 * **Favorites:** existing favorites, newest added first; ID breaks ties.
 * **Forgotten favorites:** favorites with a known `last_played_at` strictly
@@ -27,6 +29,26 @@ the selection and change section visibility, order, pinning and density.
   large ID gaps, makes the minimum ID unlikely in sparse libraries, and is not
   a uniform sample of tracks; modulo reduction introduces further slight bias.
   There is no fallback scan.
+* **Daily Mix:** a local track shelf, not a playlist or a generated queue. It
+  needs no history or favorites and works offline. A fixed SplitMix64 sequence
+  seeded by the UTC calendar day selects up to eight visible tracks from up to
+  24 candidates, preferring distinct nonempty artist names (case-folded and
+  trimmed), then filling with repeated or unknown artists. Candidate selection
+  performs two indexed boundary lookups and at most eight indexed successor
+  probes per requested candidate (192 for Home), including the minimum ID as
+  the first probe. IDs are unique. Same library, day and request limit yield
+  the same order across refreshes and restarts; a new day may coincidentally
+  produce the same mix. Library or artist metadata changes can change it.
+  Sampling is biased toward IDs following large gaps, is not uniform, and may
+  miss tracks or return fewer candidates even when more exist; there is no
+  fallback scan. A one-track library still produces a mix.
+
+Home checks for UTC day changes once a minute, including after system resume;
+an in-flight snapshot from the previous day is discarded and retried. A failed
+refresh retains the last successful shelf, which can therefore be from an
+earlier day. Refreshing, displaying, or customizing Home does not modify
+playback or the queue; activating a track card uses the normal track playback
+action.
 
 Results superseded by library or history changes are discarded, and failed
 refreshes leave the last successfully loaded data in place. These are simple
