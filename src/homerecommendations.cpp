@@ -12,6 +12,27 @@
 
 namespace HomeRecommendations {
 
+QVector<qint64> diverseArtistIds(const QVector<ArtistCandidate> &candidates, int limit) {
+    QVector<qint64> result, fallback;
+    QSet<qint64> seen;
+    QSet<QString> artists;
+    for (const auto &candidate : candidates) {
+        if (seen.contains(candidate.id))
+            continue;
+        seen.insert(candidate.id);
+        const QString artist = candidate.artist.trimmed().toCaseFolded();
+        if (!artist.isEmpty() && !artists.contains(artist)) {
+            artists.insert(artist);
+            result.append(candidate.id);
+        } else {
+            fallback.append(candidate.id);
+        }
+    }
+    result += fallback;
+    result.resize(qMin(qMax(0, limit), int(result.size())));
+    return result;
+}
+
 namespace {
 
 QVector<qint64> onThisDayIds(sqlite3 *db, int limit, qint64 now, QString *error, const QTimeZone &zone) {
@@ -158,15 +179,17 @@ QVector<qint64> underplayedIds(sqlite3 *db, int limit, QString *error) {
     sqlite3_finalize(stmt);
     stmt = nullptr;
     rc = sqlite3_prepare_v2(db,
-        "SELECT id, play_count FROM tracks WHERE id >= ?1 ORDER BY id LIMIT 1",
+        "SELECT id, play_count, artist FROM tracks WHERE id >= ?1 ORDER BY id LIMIT 1",
         -1, &stmt, nullptr);
     QSet<qint64> seen;
+    QSet<QString> sampledArtists;
+    QVector<ArtistCandidate> candidates;
     // A fixed budget prevents sparse IDs or ineligible tracks from causing
     // unbounded retries. Probe exactly one indexed row, never a range scan.
-    for (int probe = 0; rc == SQLITE_OK && probe < limit * 8 && result.size() < limit; ++probe) {
+    for (int probe = 0; rc == SQLITE_OK && probe < limit * 8; ++probe) {
         const quint64 span = high - low + 1;
         const quint64 random = QRandomGenerator::global()->generate64();
-        const quint64 ordered = low + (span ? random % span : random);
+        const quint64 ordered = probe == 0 ? low : low + (span ? random % span : random);
         // Convert back without implementation-defined unsigned-to-signed overflow.
         const qint64 id = ordered < sign
                               ? std::numeric_limits<qint64>::min() + qint64(ordered)
@@ -178,17 +201,28 @@ QVector<qint64> underplayedIds(sqlite3 *db, int limit, QString *error) {
             const qint64 found = sqlite3_column_int64(stmt, 0);
             if (sqlite3_column_int64(stmt, 1) <= 2 && !seen.contains(found)) {
                 seen.insert(found);
-                result.append(found);
+                const QString artist = QString::fromUtf8(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 2)));
+                candidates.append({found, artist});
+                const QString key = artist.trimmed().toCaseFolded();
+                if (!key.isEmpty())
+                    sampledArtists.insert(key);
             }
             rc = sqlite3_reset(stmt);
         } else if (rc == SQLITE_DONE) {
             rc = sqlite3_reset(stmt);
         }
+        // Take at least two probes per requested track so the mandatory minimum
+        // is not the only candidate when the first track has a known artist.
+        if (probe + 1 >= limit * 2 && sampledArtists.size() >= limit)
+            break;
     }
     if (rc != SQLITE_OK) {
         if (error)
             *error = QString::fromUtf8(sqlite3_errmsg(db));
         result.clear();
+    } else {
+        std::shuffle(candidates.begin(), candidates.end(), *QRandomGenerator::global());
+        result = diverseArtistIds(candidates, limit);
     }
     sqlite3_finalize(stmt);
     return result;

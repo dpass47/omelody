@@ -22,6 +22,14 @@ int main() {
         "(3,7407999),(4,10000001);";
     assert(sqlite3_exec(db, schema, nullptr, nullptr, nullptr) == SQLITE_OK);
     using namespace HomeRecommendations;
+    const QVector<ArtistCandidate> candidates{{1, " A "}, {2, "a"}, {3, ""},
+                                               {4, "B"}, {5, QString()}, {4, "C"}};
+    assert((diverseArtistIds(candidates, 5) == QVector<qint64>{1, 4, 2, 3, 5}));
+    assert((diverseArtistIds(candidates, 2) == QVector<qint64>{1, 4}));
+    assert(diverseArtistIds(candidates, 0).isEmpty());
+    assert((diverseArtistIds({{1, "A"}, {2, "a"}, {3, " A "}}, 3)
+            == QVector<qint64>{1, 2, 3}));
+    assert((diverseArtistIds({{1, ""}, {2, QString()}}, 2) == QVector<qint64>{1, 2}));
     QString error;
     constexpr qint64 now = 10000000;
     assert((trackIds(db, Shelf::Favorites, 10, now, &error) == QVector<qint64>{3, 2, 1}));
@@ -33,6 +41,29 @@ int main() {
     for (qint64 id : underplayed)
         assert(id == 1 || id == 2 || id == 4);
     assert(QSet<qint64>(underplayed.cbegin(), underplayed.cend()).size() == underplayed.size());
+    // Exercise the actual SQL path, including NULL, not just the pure selector.
+    assert(sqlite3_exec(db, "DELETE FROM tracks; INSERT INTO tracks VALUES"
+                            "(1,0,NULL,' A '),(2,0,NULL,'a'),(3,0,NULL,'B'),"
+                            "(4,0,NULL,NULL)", nullptr, nullptr, nullptr) == SQLITE_OK);
+    bool sawAll = false;
+    QSet<qint64> firstIds;
+    for (int i = 0; i < 40; ++i) {
+        const auto ids = trackIds(db, Shelf::Underplayed, 4, now, &error);
+        assert(error.isEmpty() && !ids.isEmpty());
+        assert(QSet<qint64>(ids.cbegin(), ids.cend()).size() == ids.size());
+        firstIds.insert(ids.first());
+        if (ids.size() == 4) {
+            sawAll = true;
+            assert(ids.indexOf(3) < 2);
+            assert(ids.indexOf(4) >= 2);
+            assert(ids.indexOf(1) < 2 || ids.indexOf(2) < 2);
+        }
+    }
+    assert(sawAll && firstIds.size() > 1);
+    assert(sqlite3_exec(db, "DELETE FROM tracks; INSERT INTO tracks VALUES"
+                            "(1,0,NULL,'A'),(2,1,7407999,'A'),"
+                            "(3,3,7408000,'B'),(4,2,9000000,'C')",
+                        nullptr, nullptr, nullptr) == SQLITE_OK);
     const qint64 dayStart = now / 86400 * 86400;
     const auto mix = trackIds(db, Shelf::DailyMix, 4, dayStart, &error);
     assert(error.isEmpty() && mix.size() == 4);
@@ -150,10 +181,13 @@ int main() {
                         nullptr, nullptr, nullptr) == SQLITE_OK);
     assert((trackIds(db, Shelf::DailyMix, 8, 0, &error) == QVector<qint64>{42}));
     assert(error.isEmpty());
+    assert((trackIds(db, Shelf::Underplayed, 8, now, &error) == QVector<qint64>{42}));
+    assert(error.isEmpty());
     assert(sqlite3_exec(db, "DELETE FROM tracks", nullptr, nullptr, nullptr) == SQLITE_OK);
     assert(trackIds(db, Shelf::Underplayed, 10, now, &error).isEmpty() && error.isEmpty());
     assert(trackIds(db, Shelf::DailyMix, 10, now, &error).isEmpty() && error.isEmpty());
     assert(sqlite3_exec(db, "DROP TABLE tracks", nullptr, nullptr, nullptr) == SQLITE_OK);
+    assert(trackIds(db, Shelf::Underplayed, 10, now, &error).isEmpty() && !error.isEmpty());
     assert(trackIds(db, Shelf::DailyMix, 10, now, &error).isEmpty() && !error.isEmpty());
     assert(sqlite3_exec(db, "DROP TABLE favorites", nullptr, nullptr, nullptr) == SQLITE_OK);
     assert(trackIds(db, Shelf::Favorites, 1, now, &error).isEmpty() && !error.isEmpty());
