@@ -14,6 +14,7 @@
 #include <QUrl>
 #include <QUrlQuery>
 #include <QtConcurrent/QtConcurrent>
+#include <QThread>
 
 #include <algorithm>
 #include <chrono>
@@ -83,6 +84,32 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
     QString dbError;
     if (!m_database.open(root + QStringLiteral("/omelody.sqlite3"), &dbError))
         setError(tr("Could not open library database: %1").arg(dbError));
+
+    const auto invalidateHome = [this] {
+        ++m_homeRecommendationsGeneration;
+        if (m_homeRecommendationsInFlight)
+            m_homeRecommendationsPending = true;
+    };
+    connect(this, &Backend::libraryChanged, this, invalidateHome);
+    connect(this, &Backend::homeHistoryChanged, this, invalidateHome);
+    connect(this, &Backend::homePreferencesChanged, this, invalidateHome);
+    connect(&m_homeRecommendationsWatcher, &QFutureWatcher<QVariantMap>::finished, this, [this] {
+        m_homeRecommendationsInFlight = false;
+        if (m_homeRecommendationsPending) {
+            m_homeRecommendationsPending = false;
+            requestHomeRecommendations();
+            return;
+        }
+        const QVariantMap result = m_homeRecommendationsWatcher.result();
+        if (m_homeRecommendationsJobGeneration != m_homeRecommendationsGeneration)
+            return;
+        if (result.contains(QStringLiteral("_error"))) {
+            setError(tr("Could not load Home recommendations: %1").arg(result.value(QStringLiteral("_error")).toString()));
+        } else {
+            m_homeRecommendations = result;
+            emit homeRecommendationsChanged();
+        }
+    });
 
     // Audio signals
     connect(&m_audio, &AudioEngine::listeningProgress, this, [this](qint64 milliseconds) {
@@ -474,6 +501,8 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
 }
 
 Backend::~Backend() {
+    disconnect(&m_homeRecommendationsWatcher, nullptr, this, nullptr);
+    m_homeRecommendationsWatcher.waitForFinished();
     flushListeningTime();
     if (m_youtubeProcess.state() != QProcess::NotRunning) {
         m_youtubeProcess.disconnect(this);
@@ -1621,8 +1650,12 @@ void Backend::recordMeasuredPlay(qint64 trackId) {
     m_listenedMs = 0;
     m_savedListenedMs = 0;
     QString error;
-    if (!m_database.recordPlay(trackId, &error, &m_listeningHistoryId) && !error.isEmpty())
-        setError(error);
+    if (!m_database.recordPlay(trackId, &error, &m_listeningHistoryId)) {
+        if (!error.isEmpty())
+            setError(error);
+    } else {
+        emit homeHistoryChanged();
+    }
 }
 
 void Backend::finishListening(bool naturalEnd) {
@@ -1649,6 +1682,91 @@ void Backend::finishListening(bool naturalEnd) {
     m_listeningHistoryId = 0;
     m_listenedMs = 0;
     m_savedListenedMs = 0;
+}
+
+bool Backend::setHomePreferences(const QVariantMap &preferences) {
+    QString error;
+    if (!m_database.saveHomePreferences(preferences, &error)) {
+        setError(error);
+        return false;
+    }
+    emit homePreferencesChanged();
+    return true;
+}
+
+void Backend::resetHomePreferences() {
+    QVariantList sections;
+    for (const QString &id : {QStringLiteral("continue"), QStringLiteral("recent"),
+                              QStringLiteral("added"), QStringLiteral("favorites"),
+                              QStringLiteral("forgotten"), QStringLiteral("rotation"), QStringLiteral("discover")})
+        sections.append(QVariantMap{{"id", id}, {"visible", true}, {"pinned", false}});
+    setHomePreferences({{"version", 1}, {"density", "comfortable"}, {"sections", sections}});
+}
+
+QVariantList Backend::homeTracks(const QString &section) const {
+    QVector<Track> tracks;
+    if (section == QStringLiteral("recent"))
+        tracks = m_database.recentlyPlayedTracks(8);
+    else if (section == QStringLiteral("added"))
+        tracks = m_database.recentlyAddedTracks(12);
+    else if (section == QStringLiteral("discover") || section == QStringLiteral("favorites")
+             || section == QStringLiteral("forgotten") || section == QStringLiteral("rotation"))
+        tracks = m_database.homeRecommendationTracks(section, 24);
+    QVariantList result;
+    for (const Track &track : tracks) {
+        result.append(QVariantMap{
+            {QStringLiteral("id"), track.id},
+            {QStringLiteral("title"), track.title},
+            {QStringLiteral("artist"), track.artist},
+            {QStringLiteral("artwork"), track.artworkPath.isEmpty() ? QString() : QUrl::fromLocalFile(track.artworkPath).toString()},
+            {QStringLiteral("accent"), track.artworkAccent},
+        });
+    }
+    return result;
+}
+
+void Backend::requestHomeRecommendations() {
+    Q_ASSERT(QThread::currentThread() == thread());
+    if (m_homeRecommendationsInFlight) {
+        m_homeRecommendationsPending = true;
+        return;
+    }
+    const QString path = m_database.path();
+    if (path.isEmpty()) {
+        setError(tr("Could not load Home recommendations: %1").arg(tr("No database connection")));
+        return;
+    }
+    m_homeRecommendationsInFlight = true;
+    m_homeRecommendationsJobGeneration = m_homeRecommendationsGeneration;
+    m_homeRecommendationsWatcher.setFuture(QtConcurrent::run([path] {
+        QVariantMap result;
+        Database database;
+        QString error;
+        if (!database.openReadOnly(path, &error) || !database.beginReadSnapshot(&error))
+            return QVariantMap{{QStringLiteral("_error"), error}};
+        for (const QString &section : {QStringLiteral("recent"), QStringLiteral("added"),
+                                       QStringLiteral("favorites"), QStringLiteral("forgotten"),
+                                       QStringLiteral("rotation"), QStringLiteral("discover")}) {
+            QVector<Track> tracks;
+            if (section == QStringLiteral("recent"))
+                tracks = database.recentlyPlayedTracks(24, &error);
+            else if (section == QStringLiteral("added"))
+                tracks = database.recentlyAddedTracks(24, &error);
+            else
+                tracks = database.homeRecommendationTracks(section, 24, &error);
+            if (!error.isEmpty())
+                return QVariantMap{{QStringLiteral("_error"), error}};
+            QVariantList entries;
+            for (const Track &track : tracks)
+                entries.append(QVariantMap{{"id", track.id}, {"title", track.title},
+                                           {"artist", track.artist},
+                                           {"artwork", track.artworkPath.isEmpty() ? QString()
+                                               : QUrl::fromLocalFile(track.artworkPath).toString()},
+                                           {"accent", track.artworkAccent}});
+            result.insert(section, entries);
+        }
+        return result;
+    }));
 }
 
 void Backend::togglePlayback() {
@@ -2465,6 +2583,7 @@ void Backend::toggleFavorite(qint64 trackId) {
     m_searchTracksModel.updateFavorite(trackId, nowFav);
     m_favoritesModel.setFavoriteIds(m_favoriteIds);
     m_favoritesModel.setTracks(m_database.favoriteTracks());
+    emit homeHistoryChanged();
 }
 
 void Backend::setTracksFavorite(const QVariantList &trackIds, bool favorite) {
@@ -2497,6 +2616,7 @@ void Backend::setTracksFavorite(const QVariantList &trackIds, bool favorite) {
         }
         m_favoritesModel.setFavoriteIds(m_favoriteIds, false);
         m_favoritesModel.setTracks(m_database.favoriteTracks());
+        emit homeHistoryChanged();
     }
 }
 

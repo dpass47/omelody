@@ -102,8 +102,8 @@ ApplicationWindow {
     readonly property int rightPaneWidth: win.width < 940 ? 248 : (win.width < 1200 ? 276 : 300)
     readonly property int uiAnimMs: backend.reducedMotion ? 0 : 180
 
-    // 0: All songs, 1: Albums, 2: Artists, 3: Favorites, 4: Playlists
-    property int currentView: 0
+    // 0: All songs, 1: Albums, 2: Artists, 3: Favorites, 4: Playlists, 5: Home
+    property int currentView: 5
     property bool queueOpen: false
     property bool lyricsOpen: false
     property bool nowPlayingOpen: false
@@ -282,6 +282,8 @@ ApplicationWindow {
             return 0 // Empty welcome state
         if (backend.searchActive)
             return 1 // Live search results
+        if (currentView === 5)
+            return 7 // Home
         if (currentView === 0)
             return 2 // All songs
         if (currentView === 1)
@@ -490,6 +492,7 @@ ApplicationWindow {
 
                         Repeater {
                             model: [
+                                { idx: 5, icon: "disc", label: qsTr("Home") },
                                 { idx: 0, icon: "music", label: qsTr("All songs") },
                                 { idx: 1, icon: "disc", label: qsTr("Albums") },
                                 { idx: 2, icon: "artist", label: qsTr("Artists") },
@@ -898,6 +901,8 @@ ApplicationWindow {
                                     text: {
                                         if (backend.searchActive)
                                             return qsTr("Search")
+                                        if (win.currentView === 5)
+                                            return qsTr("Home")
                                         if (win.currentView === 0)
                                             return qsTr("All songs")
                                         if (win.currentView === 1)
@@ -2385,6 +2390,22 @@ ApplicationWindow {
                                             text: qsTr("Create or select a playlist")
                                             color: win.mutedColor
                                         }
+                                    }
+                                }
+                            }
+                            Loader {
+                                active: win.effectivePage === 7
+                                sourceComponent: HomeView {
+                                    appForeground: win.appForeground
+                                    mutedColor: win.mutedColor
+                                    panelColor: win.panelColor
+                                    surfaceColor: win.surfaceColor
+                                    appAccent: win.appAccent
+                                    appAccentForeground: win.appAccentForeground
+                                    reducedMotion: backend.reducedMotion
+                                    onBrowseRequested: {
+                                        backend.setSmartFilter("all")
+                                        win.selectView(0)
                                     }
                                 }
                             }

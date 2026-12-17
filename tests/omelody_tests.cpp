@@ -539,6 +539,7 @@ private slots:
             "ALTER TABLE tracks DROP COLUMN added_at;"
             "ALTER TABLE play_history DROP COLUMN listened_ms;"
             "ALTER TABLE play_history DROP COLUMN outcome;"
+            "DROP TABLE home_preferences;"
             "DELETE FROM schema_migrations WHERE version >= 11;"
             "UPDATE tracks SET indexed_at = 9999999999;",
             nullptr, nullptr, nullptr), SQLITE_OK);
@@ -664,6 +665,7 @@ private slots:
         QCOMPARE(sqlite3_exec(sql,
             "ALTER TABLE play_history DROP COLUMN listened_ms;"
             "ALTER TABLE play_history DROP COLUMN outcome;"
+            "DROP TABLE home_preferences;"
             "DELETE FROM schema_migrations WHERE version >= 12;",
             nullptr, nullptr, nullptr), SQLITE_OK);
         qint64 measuredId = 0;
@@ -750,6 +752,33 @@ private slots:
         QVERIFY(stats.totalSeconds < savedSeconds + 5);
         QCOMPARE(stats.totalPlays, 3);
         QCOMPARE(stats.unmeasuredPlays, 0);
+    }
+
+    void homeRecommendationsUseLocalHistoryAndFavorites() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("omelody.sqlite3");
+        Database db;
+        QString error;
+        QVERIFY2(db.open(path, &error), qPrintable(error));
+        Track track;
+        track.path = "/music/example.flac";
+        track.title = "Example";
+        QVERIFY(db.reconcileSource("/music", {track}, &error).id > 0);
+        const qint64 id = db.trackByPath(track.path).id;
+        QVERIFY(db.toggleFavorite(id, nullptr, &error));
+        QCOMPARE(db.homeRecommendationTracks("favorites").size(), 1);
+        QVERIFY(db.homeRecommendationTracks("forgotten").isEmpty()); // never played is unknown
+        QVERIFY(db.recordPlay(id, &error));
+        QCOMPARE(db.homeRecommendationTracks("rotation").size(), 1);
+        sqlite3 *sql = nullptr;
+        QCOMPARE(sqlite3_open(path.toUtf8().constData(), &sql), SQLITE_OK);
+        const auto closeSql = qScopeGuard([&] { sqlite3_close(sql); });
+        QCOMPARE(sqlite3_exec(sql, "UPDATE tracks SET last_played_at = unixepoch() - 40 * 86400",
+                              nullptr, nullptr, nullptr), SQLITE_OK);
+        const auto forgotten = db.homeRecommendationTracks("forgotten");
+        QCOMPARE(forgotten.size(), 1);
+        QCOMPARE(forgotten[0].id, id);
+        QVERIFY(db.homeRecommendationTracks("unsupported").isEmpty());
     }
 
     void completionThresholdRequiresMeaningfulMeasuredTime() {
@@ -1620,6 +1649,44 @@ private slots:
         QCOMPARE(translator.translate("Main", "%n files", nullptr, 21), QString("%n files"));
     }
 
+    void homePreferencesPersistAndRejectInvalidData() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("home.sqlite");
+        QString error;
+        QVariantMap defaults;
+        {
+            Database db;
+            QVERIFY2(db.open(path, &error), qPrintable(error));
+            defaults = db.homePreferences();
+            QCOMPARE(defaults.value("version").toInt(), 1);
+            QVariantMap changed = defaults;
+            QVariantList sections = changed.value("sections").toList();
+            QVariantMap first = sections.takeFirst().toMap();
+            first["visible"] = false;
+            first["pinned"] = true;
+            sections.append(first);
+            changed["sections"] = sections;
+            changed["density"] = "compact";
+            QVERIFY2(db.saveHomePreferences(changed, &error), qPrintable(error));
+            QVariantMap invalid = changed;
+            invalid["version"] = 2;
+            QVERIFY(!db.saveHomePreferences(invalid, &error));
+            QCOMPARE(db.homePreferences(), changed);
+        }
+        {
+            Database db;
+            QVERIFY2(db.open(path, &error), qPrintable(error));
+            QCOMPARE(db.homePreferences().value("density").toString(), QString("compact"));
+        }
+        sqlite3 *sql = nullptr;
+        QCOMPARE(sqlite3_open(path.toUtf8().constData(), &sql), SQLITE_OK);
+        QCOMPARE(sqlite3_exec(sql, "UPDATE home_preferences SET data = '{bad' WHERE id = 1", nullptr, nullptr, nullptr), SQLITE_OK);
+        sqlite3_close(sql);
+        Database db;
+        QVERIFY2(db.open(path, &error), qPrintable(error));
+        QCOMPARE(db.homePreferences(), defaults);
+    }
+
     void englishCatalogListsEveryString() {
         const QString sources = QFileInfo(QFINDTESTDATA("../src/Main.qml")).absolutePath();
         QStringList problems;
@@ -1725,6 +1792,76 @@ private slots:
         // Trigger folder pick via injected FakeFilePicker and wait for background scan.
         backend.chooseFolder();
         QTRY_COMPARE_WITH_TIMEOUT(backend.totalTrackCount(), 1, 5000);
+        QTRY_VERIFY(item(window->contentItem(), "homeView"));
+        auto *home = item(window->contentItem(), "homeView");
+        QTRY_COMPARE(home->property("recent").toList().size() + home->property("added").toList().size()
+                         + home->property("discovery").toList().size(), 1);
+        QCOMPARE(window->property("currentView").toInt(), 5);
+        const QVariantList discovery = backend.homeTracks("discover");
+        QCOMPARE(discovery.size(), 1);
+        QCOMPARE(discovery.first().toMap().value("title").toString(), QString("sunrise"));
+        QVERIFY(backend.homeTracks("recent").isEmpty());
+        QVERIFY(backend.homeTracks("unknown").isEmpty());
+
+        // Customization rebuilds delegates; keyboard focus must follow the
+        // same section so repeated moves and toggles remain usable.
+        auto *customize = item(window->contentItem(), "homeCustomizeButton");
+        QVERIFY(customize);
+        QVERIFY(QMetaObject::invokeMethod(customize, "click"));
+        auto *down = item(window->contentItem(), "homeSectionDown_continue");
+        QVERIFY(down);
+        down->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_VERIFY(item(window->contentItem(), "homeSectionDown_continue")->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_VERIFY(item(window->contentItem(), "homeSectionDown_continue")->hasActiveFocus());
+        auto *pin = item(window->contentItem(), "homeSectionPin_continue");
+        QVERIFY(pin);
+        pin->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_VERIFY(item(window->contentItem(), "homeSectionPin_continue")->hasActiveFocus());
+        auto *visible = item(window->contentItem(), "homeSectionVisible_continue");
+        QVERIFY(visible);
+        visible->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_VERIFY(item(window->contentItem(), "homeSectionVisible_continue")->hasActiveFocus());
+        QVERIFY(!backend.hasCurrentTrack());
+        backend.resetHomePreferences();
+        QVERIFY(QMetaObject::invokeMethod(customize, "click"));
+
+        // Favorite-change notifications refresh the asynchronous Home data.
+        QVariantMap favoriteOnly = backend.homePreferences();
+        QVariantList favoriteSections = favoriteOnly.value("sections").toList();
+        for (QVariant &entry : favoriteSections) {
+            QVariantMap section = entry.toMap();
+            const QString id = section.value("id").toString();
+            section["visible"] = id == "favorites" || id == "forgotten";
+            entry = section;
+        }
+        favoriteOnly["sections"] = favoriteSections;
+        QVERIFY(backend.setHomePreferences(favoriteOnly));
+        const qint64 trackId = discovery.first().toMap().value("id").toLongLong();
+        sqlite3 *sql = nullptr;
+        QCOMPARE(sqlite3_open(dir.filePath("data/omelody.sqlite3").toUtf8().constData(), &sql), SQLITE_OK);
+        QCOMPARE(sqlite3_exec(sql, "UPDATE tracks SET last_played_at = 1", nullptr, nullptr, nullptr), SQLITE_OK);
+        sqlite3_close(sql);
+        backend.toggleFavorite(trackId);
+        QTRY_COMPARE(home->property("forgotten").toList().size(), 1);
+        QVERIFY(home->property("favorites").toList().isEmpty());
+        for (QVariant &entry : favoriteSections) {
+            QVariantMap section = entry.toMap();
+            if (section.value("id").toString() == "forgotten")
+                section["visible"] = false;
+            entry = section;
+        }
+        favoriteOnly["sections"] = favoriteSections;
+        QVERIFY(backend.setHomePreferences(favoriteOnly));
+        QTRY_COMPARE(home->property("favorites").toList().size(), 1);
+        backend.toggleFavorite(trackId);
+        QTRY_VERIFY(home->property("favorites").toList().isEmpty());
+        backend.resetHomePreferences();
+        QTRY_COMPARE(home->property("recent").toList().size() + home->property("added").toList().size()
+                         + home->property("discovery").toList().size(), 1);
 
         // Press Space to play the indexed track and verify now playing title updates.
         auto *nowPlaying = item(window->contentItem(), "nowPlayingTitle");
@@ -1732,6 +1869,14 @@ private slots:
         QTest::keyClick(window, Qt::Key_Space);
         QTRY_COMPARE(backend.playbackStatus(), QString("playing"));
         QCOMPARE(nowPlaying->property("text").toString(), QString("sunrise"));
+        QTRY_VERIFY(home->property("recent").toList().isEmpty());
+        QTRY_VERIFY(home->property("added").toList().isEmpty());
+        QTRY_VERIFY(home->property("discovery").toList().isEmpty());
+        const qint64 queueItem = backend.currentQueueItemId();
+        QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(0))));
+        QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(5))));
+        QCOMPARE(backend.currentQueueItemId(), queueItem);
+        QCOMPARE(backend.playbackStatus(), QString("playing"));
 
         // Switch library views with 1-5, toggle Visualizer Stage overlay with V,
         // and open/close the Settings modal sheet with Ctrl+, / Escape without losing library view.

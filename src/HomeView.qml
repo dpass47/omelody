@@ -1,0 +1,301 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Item {
+    id: root
+    objectName: "homeView"
+    property color appForeground
+    property color mutedColor
+    property color panelColor
+    property color surfaceColor
+    property color appAccent
+    property color appAccentForeground
+    property bool reducedMotion: false
+    property var recent: []
+    property var added: []
+    property var discovery: []
+    property var favorites: []
+    property var forgotten: []
+    property var rotationTracks: []
+    signal browseRequested()
+    property bool customizing: false
+    readonly property var preferences: backend.homePreferences
+    readonly property bool compact: preferences.density === "compact"
+    property var refreshedCurrentTrackId: 0
+
+    function sectionTitle(id) {
+        switch (id) {
+        case "continue": return qsTr("Continue listening")
+        case "recent": return qsTr("Recently played")
+        case "added": return qsTr("Recently added")
+        case "discover": return qsTr("Rediscover your library")
+        case "favorites": return qsTr("Your favorites")
+        case "forgotten": return qsTr("Forgotten favorites")
+        case "rotation": return qsTr("Heavy rotation")
+        }
+        return ""
+    }
+    function sectionDescription(id) {
+        switch (id) {
+        case "favorites": return qsTr("Tracks you marked as favorites.")
+        case "forgotten": return qsTr("Favorites not played in over 30 days.")
+        case "rotation": return qsTr("Most played in the last 30 days, based on recorded plays.")
+        case "discover": return qsTr("A selection of tracks with few or no recorded plays.")
+        }
+        return ""
+    }
+    function updateSection(index, field, value) {
+        const sections = preferences.sections.map(s => ({ id: s.id, visible: s.visible, pinned: s.pinned }))
+        sections[index][field] = value
+        backend.setHomePreferences({ version: 1, density: preferences.density, sections: sections })
+    }
+    function moveSection(index, delta) {
+        const sections = preferences.sections.map(s => ({ id: s.id, visible: s.visible, pinned: s.pinned }))
+        const target = index + delta
+        if (target < 0 || target >= sections.length)
+            return
+        const item = sections.splice(index, 1)[0]
+        sections.splice(target, 0, item)
+        backend.setHomePreferences({ version: 1, density: preferences.density, sections: sections })
+    }
+    function displayedSections() {
+        const sections = preferences.sections.slice()
+        return sections.filter(s => s.pinned).concat(sections.filter(s => !s.pinned))
+    }
+    function restoreCustomizationFocus(sectionId, control) {
+        Qt.callLater(function() {
+            for (let i = 0; i < sectionEditor.count; ++i) {
+                const row = sectionEditor.itemAt(i)
+                if (row && row.modelData.id === sectionId) {
+                    row.focusControl(control)
+                    return
+                }
+            }
+        })
+    }
+
+    function refresh() {
+        backend.requestHomeRecommendations()
+    }
+    function applyRecommendations() {
+        const seen = {}
+        const sections = displayedSections()
+        refreshedCurrentTrackId = backend.hasCurrentTrack ? backend.currentTrackId : 0
+        if (refreshedCurrentTrackId && sections.some(s => s.id === "continue" && s.visible))
+            seen[refreshedCurrentTrackId] = true
+        function unique(items, maximum) {
+            const result = []
+            for (let i = 0; i < items.length && result.length < maximum; ++i) {
+                const item = items[i]
+                if (!seen[item.id]) {
+                    seen[item.id] = true
+                    result.push(item)
+                }
+            }
+            return result
+        }
+        const results = { recent: [], added: [], favorites: [], forgotten: [], rotation: [], discover: [] }
+        // Reserve forgotten favorites before the broader favorites shelf,
+        // even when the latter is displayed first.
+        let forgottenReserved = false
+        for (let i = 0; i < sections.length; ++i) {
+            const s = sections[i]
+            if (s.visible && s.id === "favorites" && !forgottenReserved
+                    && sections.some(section => section.id === "forgotten" && section.visible)) {
+                results.forgotten = unique(backend.homeRecommendations.forgotten || [], 6)
+                forgottenReserved = true
+            }
+            if (s.visible && s.id !== "continue" && !(s.id === "forgotten" && forgottenReserved)) {
+                results[s.id] = unique(backend.homeRecommendations[s.id] || [], s.id === "discover" ? 8 : 6)
+                if (s.id === "forgotten")
+                    forgottenReserved = true
+            }
+        }
+        recent = results.recent
+        added = results.added
+        favorites = results.favorites
+        forgotten = results.forgotten
+        rotationTracks = results.rotation
+        discovery = results.discover
+    }
+    Component.onCompleted: refresh()
+    Timer { id: refreshTimer; interval: 100; repeat: false; onTriggered: root.refresh() }
+    Connections {
+        target: backend
+        function onLibraryChanged() { refreshTimer.restart() }
+        function onHomeHistoryChanged() { refreshTimer.restart() }
+        function onHomePreferencesChanged() { refreshTimer.restart() }
+        function onHomeRecommendationsChanged() { root.applyRecommendations() }
+        function onPlaybackChanged() {
+            if ((backend.hasCurrentTrack ? backend.currentTrackId : 0) !== root.refreshedCurrentTrackId)
+                refreshTimer.restart()
+        }
+    }
+
+    Flickable {
+        id: scroller
+        anchors.fill: parent
+        clip: true
+        contentWidth: width
+        contentHeight: content.implicitHeight + 64
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { }
+        SmoothWheelScroll { flickable: scroller; reducedMotion: root.reducedMotion }
+
+        ColumnLayout {
+            id: content
+            x: 28
+            y: 28
+            width: Math.max(0, scroller.width - 56)
+            spacing: 22
+            Label { text: qsTr("YOUR MUSIC"); color: root.mutedColor; font.pixelSize: 10; font.bold: true; font.letterSpacing: 1.2 }
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: qsTr("Home"); color: root.appForeground; font.pixelSize: 30; font.bold: true; Layout.fillWidth: true }
+                Button { objectName: "homeRefreshButton"; text: qsTr("Refresh"); onClicked: root.refresh() }
+                Button { objectName: "homeCustomizeButton"; text: root.customizing ? qsTr("Done") : qsTr("Customize"); onClicked: root.customizing = !root.customizing }
+            }
+            ColumnLayout {
+                visible: root.customizing
+                Layout.fillWidth: true
+                Keys.onShortcutOverride: function(event) {
+                    if (event.key === Qt.Key_Space)
+                        event.accepted = true
+                }
+                Label { text: qsTr("Pinned sections appear first. Reorder sections within each group."); color: root.mutedColor; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                Repeater {
+                    id: sectionEditor
+                    model: root.preferences.sections
+                    delegate: RowLayout {
+                        required property var modelData
+                        required property int index
+                        function focusControl(control) {
+                            let target = control === "visible" ? visibilityCheck
+                                       : control === "pinned" ? pinCheck
+                                       : control === "up" ? upButton : downButton
+                            if (!target.enabled)
+                                target = control === "up" ? downButton : upButton
+                            target.forceActiveFocus()
+                        }
+                        Layout.fillWidth: true
+                        CheckBox {
+                            id: visibilityCheck
+                            objectName: "homeSectionVisible_" + modelData.id
+                            text: root.sectionTitle(modelData.id)
+                            checked: modelData.visible
+                            Layout.fillWidth: true
+                            onClicked: { if (activeFocus) root.restoreCustomizationFocus(modelData.id, "visible"); root.updateSection(index, "visible", checked) }
+                        }
+                        CheckBox {
+                            id: pinCheck
+                            objectName: "homeSectionPin_" + modelData.id
+                            text: qsTr("Pin")
+                            checked: modelData.pinned
+                            onClicked: { if (activeFocus) root.restoreCustomizationFocus(modelData.id, "pinned"); root.updateSection(index, "pinned", checked) }
+                        }
+                        Button { id: upButton; objectName: "homeSectionUp_" + modelData.id; text: qsTr("Up"); enabled: index > 0; Accessible.name: qsTr("Move %1 up").arg(root.sectionTitle(modelData.id)); onClicked: { if (activeFocus) root.restoreCustomizationFocus(modelData.id, "up"); root.moveSection(index, -1) } }
+                        Button { id: downButton; objectName: "homeSectionDown_" + modelData.id; text: qsTr("Down"); enabled: index < root.preferences.sections.length - 1; Accessible.name: qsTr("Move %1 down").arg(root.sectionTitle(modelData.id)); onClicked: { if (activeFocus) root.restoreCustomizationFocus(modelData.id, "down"); root.moveSection(index, 1) } }
+                    }
+                }
+                RowLayout {
+                    Label { text: qsTr("Density"); color: root.appForeground }
+                    ComboBox {
+                        objectName: "homeDensity"
+                        model: [qsTr("Comfortable"), qsTr("Compact")]
+                        currentIndex: root.compact ? 1 : 0
+                        onActivated: backend.setHomePreferences({ version: 1, density: currentIndex === 1 ? "compact" : "comfortable", sections: root.preferences.sections })
+                    }
+                    Button { objectName: "homeResetButton"; text: qsTr("Reset Home"); onClicked: backend.resetHomePreferences() }
+                }
+            }
+            Repeater {
+                model: root.displayedSections()
+                delegate: ColumnLayout {
+                    required property var modelData
+                    readonly property var items: modelData.id === "recent" ? root.recent : modelData.id === "added" ? root.added : modelData.id === "favorites" ? root.favorites : modelData.id === "forgotten" ? root.forgotten : modelData.id === "rotation" ? root.rotationTracks : modelData.id === "discover" ? root.discovery : []
+                    visible: modelData.visible && (modelData.id === "continue" ? backend.hasCurrentTrack : items.length > 0)
+                    Layout.fillWidth: true
+                    spacing: 10
+                    Rectangle {
+                        visible: modelData.id === "continue"
+                        Layout.fillWidth: true
+                        implicitHeight: root.compact ? 80 : 110
+                        radius: 12
+                        color: root.panelColor
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.margins: root.compact ? 8 : 15
+                            spacing: 14
+                            CoverArt { Layout.preferredWidth: root.compact ? 56 : 78; Layout.preferredHeight: Layout.preferredWidth; artworkUrl: backend.currentArtworkUrl; accentColor: backend.currentArtworkAccent }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                Label { text: qsTr("CONTINUE LISTENING"); color: root.mutedColor; font.pixelSize: 10; font.bold: true; font.letterSpacing: 1 }
+                                Label { text: backend.currentTitle; color: root.appForeground; font.pixelSize: 16; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+                                Label { text: backend.currentArtist; color: root.mutedColor; elide: Text.ElideRight; Layout.fillWidth: true }
+                            }
+                            Button { objectName: "homeResumeButton"; text: backend.playing ? qsTr("Pause") : qsTr("Resume"); onClicked: backend.playing ? backend.pausePlayback() : backend.resumePlayback() }
+                        }
+                    }
+                    Label { visible: modelData.id !== "continue"; text: root.sectionTitle(modelData.id); color: root.appForeground; font.pixelSize: 19; font.bold: true }
+                    Label { visible: modelData.id !== "continue" && root.sectionDescription(modelData.id) !== ""; text: root.sectionDescription(modelData.id); color: root.mutedColor; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                    GridLayout {
+                        visible: modelData.id !== "continue"
+                        Layout.fillWidth: true
+                        columns: Math.max(1, Math.floor(width / 220))
+                        columnSpacing: 10
+                        rowSpacing: 10
+                        Repeater {
+                            model: items
+                            delegate: Rectangle {
+                                required property var modelData
+                                objectName: "homeTrackCard"
+                                Layout.fillWidth: true
+                                implicitHeight: root.compact ? 52 : 66
+                                radius: 8
+                                color: cardHover.hovered ? root.surfaceColor : root.panelColor
+                                HoverHandler { id: cardHover }
+                                Accessible.role: Accessible.Button
+                                Accessible.name: modelData.title + " — " + modelData.artist
+                                activeFocusOnTab: true
+                                border.width: activeFocus ? 2 : 0
+                                border.color: root.appAccent
+                                Keys.onReturnPressed: backend.playTrack(modelData.id)
+                                Keys.onSpacePressed: backend.playTrack(modelData.id)
+                                Keys.onShortcutOverride: function(event) {
+                                    if (event.key === Qt.Key_Space)
+                                        event.accepted = true
+                                }
+                                TapHandler { onTapped: backend.playTrack(modelData.id) }
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 8
+                                    spacing: 10
+                                    CoverArt { Layout.preferredWidth: root.compact ? 36 : 50; Layout.preferredHeight: Layout.preferredWidth; artworkUrl: modelData.artwork; accentColor: modelData.accent }
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 3
+                                        Label { text: modelData.title; color: root.appForeground; font.bold: true; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
+                                        Label { text: modelData.artist; color: root.mutedColor; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Label {
+                visible: Object.keys(backend.homeRecommendations).length > 0
+                         && !backend.hasCurrentTrack && root.recent.length === 0
+                         && root.added.length === 0 && root.favorites.length === 0
+                         && root.forgotten.length === 0 && root.rotationTracks.length === 0
+                         && root.discovery.length === 0
+                text: qsTr("No sections to show yet. Browse your library or customize Home.")
+                color: root.mutedColor
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
+            Button { text: qsTr("Browse all songs"); onClicked: root.browseRequested() }
+        }
+    }
+}

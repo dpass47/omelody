@@ -2,6 +2,10 @@
 
 Status: planning baseline, not an implementation commitment. This document audits
 the desktop directive through playlist search against the repository at `bdd47f5`.
+The gap analysis below is a historical snapshot, not a live feature checklist:
+subsequent work added trustworthy first-seen dates for new imports, measured
+listening time, playback outcomes, and an initial Home view. See
+`LISTENING_TIME.md` and `PLAYBACK_OUTCOMES.md` for their limitations.
 Omelody remains local-first and offline-capable, without accounts, telemetry,
 advertising, subscriptions, or mandatory AI. Online features remain explicit
 opt-in. Omelody Connect's Android app, QR pairing, and streaming server are

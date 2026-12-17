@@ -50,6 +50,12 @@ qt6_add_shaders(omelody_tests "omelody_test_shaders"
 add_test(NAME omelody_tests COMMAND omelody_tests)
 set_tests_properties(omelody_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# This small standalone query test uses assert, including in Release builds.
+add_executable(home_recommendations_tests tests/home_recommendations_tests.cpp)
+target_link_libraries(home_recommendations_tests PRIVATE omelody_core)
+target_compile_options(home_recommendations_tests PRIVATE -UNDEBUG)
+add_test(NAME home_recommendations_tests COMMAND home_recommendations_tests)
+
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.
 include(GNUInstallDirs)
