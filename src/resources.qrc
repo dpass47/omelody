@@ -4,6 +4,7 @@
         <file alias="CoverArt.qml">CoverArt.qml</file>
         <file alias="EqualizerPanel.qml">EqualizerPanel.qml</file>
         <file alias="Icon.qml">Icon.qml</file>
+        <file alias="HomeView.qml">HomeView.qml</file>
         <file alias="LyricsPane.qml">LyricsPane.qml</file>
         <file alias="MiniPlayerView.qml">MiniPlayerView.qml</file>
         <file alias="NowPlayingPane.qml">NowPlayingPane.qml</file>

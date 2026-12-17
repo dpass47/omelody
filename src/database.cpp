@@ -1683,6 +1683,20 @@ QVector<Track> Database::recentlyPlayedTracks(int limit) const {
     return out;
 }
 
+QVector<Track> Database::discoveryTracks(int limit) const {
+    QMutexLocker lock(&m_mutex);
+    QVector<Track> out;
+    if (!m_db)
+        return out;
+    const QByteArray sql = QByteArray("SELECT ") + kTrackColumns
+        + " FROM tracks ORDER BY RANDOM() LIMIT ?1";
+    Stmt s(m_db, sql.constData());
+    s.bindInt(1, qBound(1, limit, 32));
+    while (s.valid() && s.step() == SQLITE_ROW)
+        out.append(readTrack(s));
+    return out;
+}
+
 QVector<Track> Database::mostPlayedTracks(int limit) const {
     QMutexLocker lock(&m_mutex);
     QVector<Track> out;

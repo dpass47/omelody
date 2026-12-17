@@ -18,6 +18,7 @@ Omelody `v1.0.0` is a native, offline-first music player for Linux / Omarchy bui
 
 ## Highlights
 
+- **Home:** Resume the current queue, revisit recently played and newly added tracks, or refresh an offline selection from your library. Navigating Home never replaces the current queue; selecting a track starts playback.
 - **100% Offline-First & Privacy-Respecting:** Read-only TagLib indexing, local SQLite library (`0600` permissions inside `0700` data dir), and a 3-step first-run walkthrough where optional online lookups (keyless HTTPS Deezer/iTunes artwork & metadata, LRCLIB synced lyrics) are strictly opt-in.
 - **Audiophile Playback Engine:** GStreamer `playbin` with gapless transitions, optional crossfade, 10-band graphic equalizer with presets, ReplayGain (`rgvolume` + `rglimiter`), PipeWire/PulseAudio live output device switching, lossless audio quality badges (`FLAC · 44.1 kHz`, `OPUS · 160 kbps`), and clean resume-position seeking.
 - **Modern Desktop Library UX:** Smooth Wayland/X11 inertial wheel & touchpad scrolling, responsive Albums & Artists grids, multi-select (`Ctrl`/`Shift`-click) with floating bulk bar, right-click context menus, drag-tracks-to-sidebar-playlists, drag-to-reorder queue & playlists, smart views (Recently Played, Most Played, Recently Added, Duplicates), Track Info & opt-in Tag Editor, and M3U/M3U8 import/export.

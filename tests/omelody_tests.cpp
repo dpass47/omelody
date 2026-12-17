@@ -1725,6 +1725,13 @@ private slots:
         // Trigger folder pick via injected FakeFilePicker and wait for background scan.
         backend.chooseFolder();
         QTRY_COMPARE_WITH_TIMEOUT(backend.totalTrackCount(), 1, 5000);
+        QTRY_VERIFY(item(window->contentItem(), "homeView"));
+        QCOMPARE(window->property("currentView").toInt(), 5);
+        const QVariantList discovery = backend.homeTracks("discover");
+        QCOMPARE(discovery.size(), 1);
+        QCOMPARE(discovery.first().toMap().value("title").toString(), QString("sunrise"));
+        QVERIFY(backend.homeTracks("recent").isEmpty());
+        QVERIFY(backend.homeTracks("unknown").isEmpty());
 
         // Press Space to play the indexed track and verify now playing title updates.
         auto *nowPlaying = item(window->contentItem(), "nowPlayingTitle");
@@ -1732,6 +1739,11 @@ private slots:
         QTest::keyClick(window, Qt::Key_Space);
         QTRY_COMPARE(backend.playbackStatus(), QString("playing"));
         QCOMPARE(nowPlaying->property("text").toString(), QString("sunrise"));
+        const qint64 queueItem = backend.currentQueueItemId();
+        QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(0))));
+        QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(5))));
+        QCOMPARE(backend.currentQueueItemId(), queueItem);
+        QCOMPARE(backend.playbackStatus(), QString("playing"));
 
         // Switch library views with 1-5, toggle Visualizer Stage overlay with V,
         // and open/close the Settings modal sheet with Ctrl+, / Escape without losing library view.

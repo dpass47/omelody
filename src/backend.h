@@ -315,6 +315,7 @@ public:
     Q_INVOKABLE void togglePlayback();
     Q_INVOKABLE void pausePlayback();
     Q_INVOKABLE void resumePlayback();
+    Q_INVOKABLE QVariantList homeTracks(const QString &section) const;
     Q_INVOKABLE void stopPlayback();
     Q_INVOKABLE void seekPlayback(double seconds);
     Q_INVOKABLE void seekRelative(double deltaSeconds);

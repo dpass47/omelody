@@ -1651,6 +1651,27 @@ void Backend::finishListening(bool naturalEnd) {
     m_savedListenedMs = 0;
 }
 
+QVariantList Backend::homeTracks(const QString &section) const {
+    QVector<Track> tracks;
+    if (section == QStringLiteral("recent"))
+        tracks = m_database.recentlyPlayedTracks(8);
+    else if (section == QStringLiteral("added"))
+        tracks = m_database.recentlyAddedTracks(8);
+    else if (section == QStringLiteral("discover"))
+        tracks = m_database.discoveryTracks(24);
+    QVariantList result;
+    for (const Track &track : tracks) {
+        result.append(QVariantMap{
+            {QStringLiteral("id"), track.id},
+            {QStringLiteral("title"), track.title},
+            {QStringLiteral("artist"), track.artist},
+            {QStringLiteral("artwork"), track.artworkPath.isEmpty() ? QString() : QUrl::fromLocalFile(track.artworkPath).toString()},
+            {QStringLiteral("accent"), track.artworkAccent},
+        });
+    }
+    return result;
+}
+
 void Backend::togglePlayback() {
     if (m_audio.status() == AudioEngine::Status::Playing) {
         pausePlayback();

@@ -75,6 +75,7 @@ public:
     QVector<Track> recentlyPlayedTracks(int limit = 100) const;
     QVector<Track> mostPlayedTracks(int limit = 100) const;
     QVector<Track> recentlyAddedTracks(int limit = 100) const;
+    QVector<Track> discoveryTracks(int limit = 8) const;
     QVector<Track> duplicateTracks() const;
     ListeningStats listeningStats(int days = 0) const;
 
