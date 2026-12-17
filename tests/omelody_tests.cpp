@@ -801,6 +801,14 @@ private slots:
         QCOMPARE(sqlite3_column_type(stmt, 0), SQLITE_NULL);
         QCOMPARE(sqlite3_step(stmt), SQLITE_ROW);
         QCOMPARE(sqlite3_column_type(stmt, 0), SQLITE_NULL);
+        backend.playQueueItem(backend.queueModel()->data(
+            backend.queueModel()->index(1, 0), QueueListModel::QueueItemIdRole).toLongLong());
+        backend.nextTrack(); // no following item: stop, not skip
+        QCOMPARE(backend.playbackStatus(), QString("stopped"));
+        QCOMPARE(sqlite3_reset(stmt), SQLITE_OK);
+        for (int i = 0; i < 5; ++i)
+            QCOMPARE(sqlite3_step(stmt), SQLITE_ROW);
+        QCOMPARE(sqlite3_column_type(stmt, 0), SQLITE_NULL);
     }
 
     void gaplessListeningTimeBelongsToEachTrack() {

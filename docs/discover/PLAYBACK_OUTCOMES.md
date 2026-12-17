@@ -16,7 +16,8 @@ Manual Next, switching to a different queue/library item, and switching to a
 new collection classify an active playing, paused or buffering attempt as
 skipped. Previous skips only when it actually changes tracks; its usual
 restart-current-track behavior is a seek, not a skip. Stop and quit do not
-count as skips. Outcomes are saved locally together with the latest measured
+count as skips; Next at the end of a non-repeating queue stops rather than skips.
+Outcomes are saved locally together with the latest measured
 time. A record can be classified only once. Unclassified does not mean skipped.
 
 Outcome data is a foundation for future discovery; this change does not yet

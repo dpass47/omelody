@@ -1739,7 +1739,9 @@ void Backend::toggleMute() {
 }
 
 void Backend::nextTrack() {
-    finishListening(false);
+    if (hasCurrentTrack()
+        && (m_currentIndex + 1 < m_queue.size() || m_settings.repeatMode == QStringLiteral("all")))
+        finishListening(false);
     m_consecutiveErrors = 0;
     advanceTrack(false);
 }
