@@ -149,14 +149,21 @@ Item {
         return ""
     }
     function updateSection(index, field, value) {
-        const sections = preferences.sections.map(s => ({ id: s.id, visible: s.visible, pinned: s.pinned }))
+        const sections = displayedSections().map(s => ({ id: s.id, visible: s.visible, pinned: s.pinned }))
+        if (index < 0 || index >= sections.length) return
         sections[index][field] = value
+        if (field === "pinned") {
+            const item = sections.splice(index, 1)[0]
+            const firstUnpinned = sections.findIndex(s => !s.pinned)
+            sections.splice(value && firstUnpinned !== -1 ? firstUnpinned : sections.length, 0, item)
+        }
         backend.setHomePreferences({ version: 3, density: preferences.density, sections: sections })
     }
     function moveSection(index, delta) {
-        const sections = preferences.sections.map(s => ({ id: s.id, visible: s.visible, pinned: s.pinned }))
+        const sections = displayedSections().map(s => ({ id: s.id, visible: s.visible, pinned: s.pinned }))
         const target = index + delta
-        if (target < 0 || target >= sections.length)
+        if (index < 0 || index >= sections.length || Math.abs(delta) !== 1
+                || target < 0 || target >= sections.length || sections[index].pinned !== sections[target].pinned)
             return
         const item = sections.splice(index, 1)[0]
         sections.splice(target, 0, item)
@@ -171,7 +178,8 @@ Item {
             for (let i = 0; i < sectionEditor.count; ++i) {
                 const row = sectionEditor.itemAt(i)
                 if (row && row.modelData.id === sectionId) {
-                    row.focusControl(control)
+                    focusScrollTimer.target = row.focusControl(control)
+                    focusScrollTimer.restart()
                     return
                 }
             }
@@ -245,6 +253,23 @@ Item {
     Component.onCompleted: refresh()
     onAddedPeriodChanged: applyRecommendations()
     Timer { id: refreshTimer; interval: 100; repeat: false; onTriggered: root.refresh() }
+    Timer {
+        id: focusScrollTimer
+        property var target: null
+        // Allow the rebuilt editor's layouts to settle before measuring.
+        interval: 50
+        repeat: false
+        onTriggered: {
+            if (!target || !target.activeFocus) return
+            const row = target.parent
+            const top = row.mapToItem(scroller.contentItem, 0, 0).y
+            const bottom = top + row.height
+            let y = scroller.contentY
+            if (top < y) y = top
+            else if (bottom > y + scroller.height) y = bottom - scroller.height
+            scroller.contentY = Math.max(0, Math.min(y, Math.max(0, scroller.contentHeight - scroller.height)))
+        }
+    }
     Connections {
         target: backend
         function onLibraryChanged() { refreshTimer.restart() }
@@ -259,6 +284,7 @@ Item {
 
     Flickable {
         id: scroller
+        objectName: "homeScroller"
         anchors.fill: parent
         clip: true
         contentWidth: width
@@ -289,7 +315,7 @@ Item {
                 Label { text: qsTr("Pinned sections appear first. Reorder sections within each group."); color: root.secondaryText; wrapMode: Text.Wrap; Layout.fillWidth: true }
                 Repeater {
                     id: sectionEditor
-                    model: root.preferences.sections
+                    model: root.displayedSections()
                     delegate: RowLayout {
                         required property var modelData
                         required property int index
@@ -299,7 +325,10 @@ Item {
                                        : control === "up" ? upButton : downButton
                             if (!target.enabled)
                                 target = control === "up" ? downButton : upButton
+                            if (!target.enabled)
+                                target = pinCheck
                             target.forceActiveFocus()
+                            return target
                         }
                         Layout.fillWidth: true
                         CheckBox {
@@ -314,11 +343,12 @@ Item {
                             id: pinCheck
                             objectName: "homeSectionPin_" + modelData.id
                             text: qsTr("Pin")
+                            Accessible.name: qsTr("Pin %1").arg(root.sectionTitle(modelData.id))
                             checked: modelData.pinned
                             onClicked: { if (activeFocus) root.restoreCustomizationFocus(modelData.id, "pinned"); root.updateSection(index, "pinned", checked) }
                         }
-                        Button { id: upButton; objectName: "homeSectionUp_" + modelData.id; text: qsTr("Up"); enabled: index > 0; Accessible.name: qsTr("Move %1 up").arg(root.sectionTitle(modelData.id)); onClicked: { if (activeFocus) root.restoreCustomizationFocus(modelData.id, "up"); root.moveSection(index, -1) } }
-                        Button { id: downButton; objectName: "homeSectionDown_" + modelData.id; text: qsTr("Down"); enabled: index < root.preferences.sections.length - 1; Accessible.name: qsTr("Move %1 down").arg(root.sectionTitle(modelData.id)); onClicked: { if (activeFocus) root.restoreCustomizationFocus(modelData.id, "down"); root.moveSection(index, 1) } }
+                        Button { id: upButton; objectName: "homeSectionUp_" + modelData.id; text: qsTr("Up"); enabled: index > 0 && root.displayedSections()[index - 1].pinned === modelData.pinned; Accessible.name: qsTr("Move %1 up").arg(root.sectionTitle(modelData.id)); onClicked: { if (activeFocus) root.restoreCustomizationFocus(modelData.id, "up"); root.moveSection(index, -1) } }
+                        Button { id: downButton; objectName: "homeSectionDown_" + modelData.id; text: qsTr("Down"); enabled: index + 1 < root.displayedSections().length && root.displayedSections()[index + 1].pinned === modelData.pinned; Accessible.name: qsTr("Move %1 down").arg(root.sectionTitle(modelData.id)); onClicked: { if (activeFocus) root.restoreCustomizationFocus(modelData.id, "down"); root.moveSection(index, 1) } }
                     }
                 }
                 RowLayout {

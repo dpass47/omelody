@@ -2901,6 +2901,79 @@ private slots:
         QTest::keyClick(window, Qt::Key_Space);
         QTRY_VERIFY(item(window->contentItem(), "homeSectionVisible_continue")->hasActiveFocus());
         QVERIFY(!backend.hasCurrentTrack());
+        // Legacy interleaved storage must edit in the same pinned-first order
+        // as Home, without allowing either group to cross its boundary.
+        QVariantMap interleaved = savedPreferences;
+        QVariantList interleavedSections = interleaved.value("sections").toList();
+        for (QVariant &entry : interleavedSections) {
+            QVariantMap section = entry.toMap();
+            section["pinned"] = section.value("id") == "recent" || section.value("id") == "dailyMix";
+            entry = section;
+        }
+        interleaved["sections"] = interleavedSections;
+        QVERIFY(backend.setHomePreferences(interleaved));
+        const int previousWidth = window->width();
+        const int previousHeight = window->height();
+        window->resize(780, 560);
+        auto editorItem = [&](const char *name) { return item(window->contentItem(), name); };
+        auto *homeScroller = editorItem("homeScroller");
+        QVERIFY(homeScroller);
+        auto focusedControlInViewport = [&](const char *name) {
+            auto *control = editorItem(name);
+            if (!control || !control->hasActiveFocus()) return false;
+            const qreal top = control->mapToItem(homeScroller, QPointF()).y();
+            return top >= -0.5 && top + control->height() <= homeScroller->height() + 0.5;
+        };
+        QCoreApplication::processEvents();
+        auto rowY = [&](const char *name) { return editorItem(name)->parentItem()->mapToScene(QPointF()).y(); };
+        QVERIFY(rowY("homeSectionPin_recent") < rowY("homeSectionPin_dailyMix"));
+        QVERIFY(rowY("homeSectionPin_dailyMix") < rowY("homeSectionPin_continue"));
+        QVERIFY(!editorItem("homeSectionUp_recent")->isEnabled());
+        QVERIFY(!editorItem("homeSectionDown_dailyMix")->isEnabled());
+        QVERIFY(!editorItem("homeSectionUp_continue")->isEnabled());
+        const QVariantMap beforeBoundaryMove = backend.homePreferences();
+        QVERIFY(QMetaObject::invokeMethod(home, "moveSection", Q_ARG(QVariant, 1), Q_ARG(QVariant, 1)));
+        QCOMPARE(backend.homePreferences(), beforeBoundaryMove);
+        QSignalSpy queueResets(backend.queueModel(), &QAbstractItemModel::modelReset);
+        QSignalSpy queueInserts(backend.queueModel(), &QAbstractItemModel::rowsInserted);
+        QSignalSpy queueRemovals(backend.queueModel(), &QAbstractItemModel::rowsRemoved);
+        auto *movePinned = editorItem("homeSectionDown_recent");
+        movePinned->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_VERIFY(editorItem("homeSectionUp_recent")->hasActiveFocus());
+        QTRY_VERIFY(focusedControlInViewport("homeSectionUp_recent"));
+        QVERIFY(rowY("homeSectionPin_dailyMix") < rowY("homeSectionPin_recent"));
+        auto *unpin = editorItem("homeSectionPin_dailyMix");
+        unpin->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_VERIFY(editorItem("homeSectionPin_dailyMix")->hasActiveFocus());
+        QTRY_VERIFY(focusedControlInViewport("homeSectionPin_dailyMix"));
+        const auto afterUnpin = backend.homePreferences().value("sections").toList();
+        QCOMPARE(afterUnpin.first().toMap().value("id").toString(), QString("recent"));
+        QCOMPARE(afterUnpin.last().toMap().value("id").toString(), QString("dailyMix"));
+        auto *moveUnpinned = editorItem("homeSectionUp_dailyMix");
+        moveUnpinned->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_VERIFY(editorItem("homeSectionUp_dailyMix")->hasActiveFocus());
+        QTRY_VERIFY(focusedControlInViewport("homeSectionUp_dailyMix"));
+        const auto afterUnpinnedMove = backend.homePreferences().value("sections").toList();
+        QCOMPARE(afterUnpinnedMove.at(afterUnpinnedMove.size() - 2).toMap().value("id").toString(), QString("dailyMix"));
+        editorItem("homeSectionPin_dailyMix")->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_VERIFY(editorItem("homeSectionPin_dailyMix")->hasActiveFocus());
+        QTRY_VERIFY(focusedControlInViewport("homeSectionPin_dailyMix"));
+        const auto afterRepin = backend.homePreferences().value("sections").toList();
+        QCOMPARE(afterRepin.at(1).toMap().value("id").toString(), QString("dailyMix"));
+        {
+            Database reopened;
+            QString error;
+            QVERIFY2(reopened.open(dbPath, &error), qPrintable(error));
+            QCOMPARE(reopened.homePreferences(), backend.homePreferences());
+        }
+        QCOMPARE(queueResets.count(), 0);
+        QCOMPARE(queueInserts.count(), 0);
+        QCOMPARE(queueRemovals.count(), 0);
+        window->resize(previousWidth, previousHeight);
         backend.resetHomePreferences();
         QCOMPARE(backend.homePreferences(), Database::defaultHomePreferences());
         QVERIFY(QMetaObject::invokeMethod(customize, "click"));

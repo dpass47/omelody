@@ -59,6 +59,7 @@
   "Move %1 down": "Flyt %1 ned",
   "Move %1 up": "Flyt %1 op",
   "Pin": "Fastgør",
+  "Pin %1": "Fastgør %1",
   "Pinned sections appear first. Reorder sections within each group.": "Fastgjorte sektioner vises først. Skift rækkefølgen i hver gruppe.",
   "Reset Home": "Nulstil Hjem",
   "Up": "Op",
