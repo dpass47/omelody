@@ -94,6 +94,10 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
     connect(this, &Backend::libraryChanged, this, invalidateHome);
     connect(this, &Backend::homeHistoryChanged, this, invalidateHome);
     connect(this, &Backend::homePreferencesChanged, this, invalidateHome);
+    m_homeCalendarTimer.setObjectName(QStringLiteral("homeCalendarTimer"));
+    m_homeCalendarTimer.setInterval(60000);
+    connect(&m_homeCalendarTimer, &QTimer::timeout, this, &Backend::checkHomeCalendar);
+    m_homeCalendarTimer.start();
     connect(&m_homeRecommendationsWatcher, &QFutureWatcher<QVariantMap>::finished, this, [this] {
         m_homeRecommendationsInFlight = false;
         if (m_homeRecommendationsPending) {
@@ -104,13 +108,10 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
         const QVariantMap result = m_homeRecommendationsWatcher.result();
         if (m_homeRecommendationsJobGeneration != m_homeRecommendationsGeneration)
             return;
-        if (result.contains(QStringLiteral("_day"))
-            && result.value(QStringLiteral("_day")).toLongLong() != QDateTime::currentSecsSinceEpoch() / 86400) {
-            requestHomeRecommendations();
-            return;
-        }
-        if (result.contains(QStringLiteral("_localDate"))
-            && result.value(QStringLiteral("_localDate")).toDate() != QDate::currentDate()) {
+        const QTimeZone zone = QTimeZone::systemTimeZone();
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        if (zone != m_homeJobZone || now / 86400 != m_homeJobUtcDay
+            || QDateTime::fromSecsSinceEpoch(now, zone).date() != m_homeJobDate) {
             requestHomeRecommendations();
             return;
         }
@@ -1713,7 +1714,7 @@ bool Backend::setHomePreferences(const QVariantMap &preferences) {
 void Backend::resetHomePreferences() {
     QVariantList sections;
     for (const QString &id : {QStringLiteral("continue"), QStringLiteral("recent"),
-                              QStringLiteral("added"), QStringLiteral("dailyMix"), QStringLiteral("favorites"),
+                              QStringLiteral("added"), QStringLiteral("onThisDay"), QStringLiteral("dailyMix"), QStringLiteral("favorites"),
                               QStringLiteral("forgotten"), QStringLiteral("rotation"), QStringLiteral("discover"),
                               QStringLiteral("unplayedAlbums"), QStringLiteral("favoriteAlbums")})
         sections.append(QVariantMap{{"id", id}, {"visible", true}, {"pinned", false}});
@@ -1749,6 +1750,17 @@ void Backend::setHomeRecommendationsState(const QString &state) {
     emit homeRecommendationsStateChanged();
 }
 
+void Backend::checkHomeCalendar() {
+    if (!m_homeJobDate.isValid())
+        return;
+    const QTimeZone zone = QTimeZone::systemTimeZone();
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    if (zone != m_homeJobZone
+        || QDateTime::fromSecsSinceEpoch(now, zone).date() != m_homeJobDate
+        || now / 86400 != m_homeJobUtcDay)
+        requestHomeRecommendations();
+}
+
 void Backend::requestHomeRecommendations() {
     Q_ASSERT(QThread::currentThread() == thread());
     setHomeRecommendationsState(QStringLiteral("loading"));
@@ -1765,18 +1777,24 @@ void Backend::requestHomeRecommendations() {
     m_homeRecommendationsInFlight = true;
     m_homeRecommendationsJobGeneration = m_homeRecommendationsGeneration;
     const qint64 now = QDateTime::currentSecsSinceEpoch();
-    const QDateTime localNow = QDateTime::currentDateTime();
-    m_homeRecommendationsWatcher.setFuture(QtConcurrent::run([path, now, localNow] {
+    const QTimeZone zone = QTimeZone::systemTimeZone();
+    const QDateTime localNow = QDateTime::fromSecsSinceEpoch(now, zone);
+    m_homeJobZone = zone;
+    m_homeJobDate = localNow.date();
+    m_homeJobUtcDay = now / 86400;
+    m_homeRecommendationsWatcher.setFuture(QtConcurrent::run([path, now, localNow, zone] {
         QVariantMap result;
         result.insert(QStringLiteral("_day"), now / 86400);
         result.insert(QStringLiteral("_localDate"), localNow.date());
+        result.insert(QStringLiteral("_timeZone"), QString::fromUtf8(zone.id()));
         Database database;
         QString error;
         if (!database.openReadOnly(path, &error) || !database.beginReadSnapshot(&error))
             return QVariantMap{{QStringLiteral("_error"), error}};
         for (const QString &section : {QStringLiteral("recent"), QStringLiteral("added"),
                                        QStringLiteral("favorites"), QStringLiteral("forgotten"),
-                                       QStringLiteral("rotation"), QStringLiteral("discover"), QStringLiteral("dailyMix")}) {
+                                       QStringLiteral("rotation"), QStringLiteral("discover"), QStringLiteral("dailyMix"),
+                                       QStringLiteral("onThisDay")}) {
             QVector<Track> tracks;
             if (section == QStringLiteral("recent"))
                 tracks = database.recentlyPlayedTracks(24, &error);
@@ -1785,7 +1803,7 @@ void Backend::requestHomeRecommendations() {
                 // displayed by earlier track shelves has already been seen.
                 tracks = database.recentlyAddedTracks(48, &error);
             else
-                tracks = database.homeRecommendationTracks(section, 24, &error, now);
+                tracks = database.homeRecommendationTracks(section, 24, &error, now, zone);
             if (!error.isEmpty())
                 return QVariantMap{{QStringLiteral("_error"), error}};
             QVariantList entries;

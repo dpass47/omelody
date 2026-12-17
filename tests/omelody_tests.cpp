@@ -19,6 +19,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <ctime>
 #include <limits>
 #include <sqlite3.h>
 
@@ -1901,6 +1902,50 @@ private slots:
 
     // --- Real Window UI Test ---
 
+    void homeTimezoneChangesInvalidateSnapshots() {
+        const bool hadTz = qEnvironmentVariableIsSet("TZ");
+        const QByteArray oldTz = qgetenv("TZ");
+        const auto restoreTz = qScopeGuard([&] {
+            if (hadTz) qputenv("TZ", oldTz); else qunsetenv("TZ");
+            tzset();
+        });
+        const QTimeZone utc("Etc/UTC");
+        const QTimeZone west("Etc/GMT+1");
+        const QTimeZone east("Etc/GMT-1");
+        if (!utc.isValid() || !west.isValid() || !east.isValid())
+            QSKIP("Required time zones are unavailable");
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        const QDate utcDate = QDateTime::fromSecsSinceEpoch(now, utc).date();
+        const QTimeZone other = QDateTime::fromSecsSinceEpoch(now, west).date() == utcDate ? west : east;
+        if (QDateTime::fromSecsSinceEpoch(now, other).date() != utcDate)
+            QSKIP("Could not select two zones on the same local date");
+        qputenv("TZ", utc.id());
+        tzset();
+        if (QTimeZone::systemTimeZone().id() != utc.id())
+            QSKIP("System time zone cannot be changed through TZ on this platform");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Backend backend(dir.path(), true, false);
+        QSignalSpy changed(&backend, &Backend::homeRecommendationsChanged);
+        backend.requestHomeRecommendations();
+        qputenv("TZ", other.id());
+        tzset();
+        if (QTimeZone::systemTimeZone().id() != other.id())
+            QSKIP("System time zone changes are not observable on this platform");
+        // The worker completion is delivered only after this thread returns to
+        // the event loop, so the first result must never be published.
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        QCOMPARE(changed.size(), 1);
+        QCOMPARE(backend.homeRecommendations().value("_timeZone").toString(), QString::fromUtf8(other.id()));
+        qputenv("TZ", utc.id());
+        tzset();
+        backend.checkHomeCalendar(); // same path as the periodic timer
+        QCOMPARE(backend.homeRecommendationsState(), QString("loading"));
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        QCOMPARE(changed.size(), 2);
+        QCOMPARE(backend.homeRecommendations().value("_timeZone").toString(), QString::fromUtf8(utc.id()));
+    }
+
     void homeRecentlyAddedDeduplicatesBeyondFirst24Candidates() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -1934,12 +1979,20 @@ private slots:
                 SELECT id, unixepoch() FROM tracks WHERE id BETWEEN 2 AND 7;
         )SQL";
         QCOMPARE(sqlite3_exec(sql, setup, nullptr, nullptr, nullptr), SQLITE_OK);
+        const QDate today = QDate::currentDate();
+        QDate past(today.year() - 1, today.month(), today.day());
+        if (!past.isValid())
+            past = QDate(today.year() - 4, today.month(), today.day());
+        const qint64 historicalPlay = past.startOfDay(QTimeZone::systemTimeZone()).toSecsSinceEpoch() + 3600;
+        const QByteArray historySql = QByteArray("INSERT INTO play_history(track_id, played_at) VALUES(25,")
+                                      + QByteArray::number(historicalPlay) + ")";
+        QCOMPARE(sqlite3_exec(sql, historySql.constData(), nullptr, nullptr, nullptr), SQLITE_OK);
 
         Backend backend(dir.path() + "/data", true, false);
         QVariantMap preferences = backend.homePreferences();
         const QVariantList original = preferences.value("sections").toList();
         QVariantList sections;
-        for (const QString &id : {QStringLiteral("recent"), QStringLiteral("forgotten"),
+        for (const QString &id : {QStringLiteral("recent"), QStringLiteral("onThisDay"), QStringLiteral("forgotten"),
                                   QStringLiteral("favorites"), QStringLiteral("rotation"),
                                   QStringLiteral("added")}) {
             for (const QVariant &entry : original) {
@@ -1954,7 +2007,7 @@ private slots:
         for (const QVariant &entry : original) {
             QVariantMap section = entry.toMap();
             const QString id = section.value("id").toString();
-            if (id != "recent" && id != "forgotten" && id != "favorites"
+            if (id != "recent" && id != "onThisDay" && id != "forgotten" && id != "favorites"
                 && id != "rotation" && id != "added") {
                 section["visible"] = false;
                 section["pinned"] = false;
@@ -1981,6 +2034,12 @@ private slots:
         QSignalSpy queueRemovals(backend.queueModel(), &QAbstractItemModel::rowsRemoved);
         QCOMPARE(backend.homeRecommendations().value("added_today").toList().size(), 25);
         QCOMPARE(home->property("recent").toList().size(), 6);
+        QCOMPARE(backend.homeRecommendations().value("onThisDay").toList().size(), 1);
+        QCOMPARE(home->property("onThisDay").toList().size(), 0);
+        auto *onThisDayEmpty = item(window->contentItem(), "homeEmpty_onThisDay");
+        QVERIFY(onThisDayEmpty && onThisDayEmpty->isVisible());
+        QCOMPARE(onThisDayEmpty->property("text").toString(),
+                 QString("Matching items are already shown in other Home sections."));
         QCOMPARE(home->property("forgotten").toList().size(), 6);
         QCOMPARE(home->property("favorites").toList().size(), 6);
         QCOMPARE(home->property("rotationTracks").toList().size(), 6);
@@ -1992,6 +2051,7 @@ private slots:
             {"rotation", "Recorded plays in the last 30 days"},
             {"discover", "Few or no recorded plays"},
             {"dailyMix", "Selected for today's deterministic Daily Mix"},
+            {"onThisDay", "Recorded play on this date in a previous year"},
             {"unplayedAlbums", "No recorded plays in this album group"},
             {"favoriteAlbums", "Contains a favorite track"}
         };

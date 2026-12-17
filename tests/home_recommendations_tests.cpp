@@ -3,6 +3,8 @@
 #include <sqlite3.h>
 
 #include <QSet>
+#include <QDateTime>
+#include <QTimeZone>
 
 #include <cassert>
 
@@ -41,6 +43,70 @@ int main() {
            == trackIds(db, Shelf::DailyMix, 4, dayStart + 86401, &error));
     assert(trackIds(db, Shelf::Favorites, 0, now, &error).isEmpty() && error.isEmpty());
     assert((trackIds(db, Shelf::Favorites, 1, now, &error) == QVector<qint64>{3}));
+
+    // Copenhagen's spring DST day is 23 hours. Test both exclusive
+    // boundaries, duplicate plays, missing tracks, current year and leap day.
+    const QTimeZone zone("Europe/Copenhagen");
+    if (zone.isValid()
+        && zone.offsetFromUtc(QDateTime(QDate(2024, 3, 31), QTime(0, 0), zone))
+               != zone.offsetFromUtc(QDateTime(QDate(2024, 3, 31), QTime(23, 0), zone))) {
+    const auto stamp = [&](int y, int m, int d, int h, int min = 0) {
+        return QDateTime(QDate(y, m, d), QTime(h, min), zone).toSecsSinceEpoch();
+    };
+    assert(sqlite3_exec(db, "DELETE FROM play_history; CREATE INDEX idx_history_time ON play_history(played_at);",
+                        nullptr, nullptr, nullptr) == SQLITE_OK);
+    sqlite3_stmt *insert = nullptr;
+    assert(sqlite3_prepare_v2(db, "INSERT INTO play_history VALUES(?1,?2)", -1, &insert, nullptr) == SQLITE_OK);
+    const auto add = [&](qint64 id, qint64 time) {
+        assert(sqlite3_bind_int64(insert, 1, id) == SQLITE_OK);
+        assert(sqlite3_bind_int64(insert, 2, time) == SQLITE_OK);
+        assert(sqlite3_step(insert) == SQLITE_DONE);
+        assert(sqlite3_reset(insert) == SQLITE_OK);
+    };
+    add(1, stamp(2024, 3, 30, 23, 59));
+    add(2, stamp(2024, 3, 31, 0));
+    add(3, stamp(2024, 3, 31, 23, 59));
+    add(3, stamp(2024, 3, 31, 12));
+    add(4, stamp(2024, 4, 1, 0));
+    add(99, stamp(2024, 3, 31, 20));
+    add(1, stamp(2025, 3, 31, 12));
+    assert((trackIds(db, Shelf::OnThisDay, 10, stamp(2025, 3, 31, 13), &error, zone) == QVector<qint64>{3, 2}));
+    assert(error.isEmpty());
+    add(4, stamp(2020, 2, 29, 12));
+    add(2, stamp(2021, 2, 28, 12));
+    assert((trackIds(db, Shelf::OnThisDay, 10, stamp(2024, 2, 29, 12), &error, zone) == QVector<qint64>{4}));
+    // The autumn transition day is 25 hours. The first event is still
+    // October 26 in UTC, but October 27 locally.
+    add(1, stamp(2024, 10, 27, 0, 0));
+    add(2, stamp(2024, 10, 27, 23, 59));
+    add(3, stamp(2024, 10, 28, 0, 0));
+    add(4, stamp(1924, 10, 27, 12));
+    assert((trackIds(db, Shelf::OnThisDay, 10, stamp(2025, 10, 27, 12), &error, zone) == QVector<qint64>{2, 1}));
+    assert(error.isEmpty());
+    sqlite3_finalize(insert);
+    }
+    const QTimeZone apia("Pacific/Apia");
+    if (apia.isValid() && !QDate(2011, 12, 30).startOfDay(apia).isValid()
+        && QDate(2011, 12, 29).startOfDay(apia).isValid()) {
+        const auto day = [&](int y, int d, int h) {
+            return QDateTime(QDate(y, 12, d), QTime(h, 0), apia).toSecsSinceEpoch();
+        };
+        assert(sqlite3_exec(db, "DELETE FROM play_history", nullptr, nullptr, nullptr) == SQLITE_OK);
+        sqlite3_stmt *insertApia = nullptr;
+        assert(sqlite3_prepare_v2(db, "INSERT INTO play_history VALUES(?1,?2)", -1, &insertApia, nullptr) == SQLITE_OK);
+        for (const auto &entry : {std::pair<qint64, qint64>{1, day(2011, 29, 0)},
+                                  {2, day(2011, 29, 23)}, {3, day(2011, 31, 0)}}) {
+            assert(sqlite3_bind_int64(insertApia, 1, entry.first) == SQLITE_OK);
+            assert(sqlite3_bind_int64(insertApia, 2, entry.second) == SQLITE_OK);
+            assert(sqlite3_step(insertApia) == SQLITE_DONE);
+            assert(sqlite3_reset(insertApia) == SQLITE_OK);
+        }
+        sqlite3_finalize(insertApia);
+        assert((trackIds(db, Shelf::OnThisDay, 10, day(2012, 29, 12), &error, apia) == QVector<qint64>{2, 1}));
+        assert(error.isEmpty());
+    }
+    assert(sqlite3_exec(db, "DROP TABLE play_history", nullptr, nullptr, nullptr) == SQLITE_OK);
+    assert(trackIds(db, Shelf::OnThisDay, 10, now, &error).isEmpty() && !error.isEmpty());
 
     // Golden vectors independently computed with unsigned 64-bit SplitMix64,
     // successor lookups, and distinct-artist prioritization.

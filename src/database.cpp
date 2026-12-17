@@ -17,7 +17,7 @@ namespace {
 QVariantMap defaultHomePreferences() {
     QVariantList sections;
     for (const QString &id : {QStringLiteral("continue"), QStringLiteral("recent"),
-                              QStringLiteral("added"), QStringLiteral("dailyMix"), QStringLiteral("favorites"),
+                              QStringLiteral("added"), QStringLiteral("onThisDay"), QStringLiteral("dailyMix"), QStringLiteral("favorites"),
                               QStringLiteral("forgotten"), QStringLiteral("rotation"), QStringLiteral("discover"),
                               QStringLiteral("unplayedAlbums"), QStringLiteral("favoriteAlbums")})
         sections.append(QVariantMap{{"id", id}, {"visible", true}, {"pinned", false}});
@@ -33,7 +33,7 @@ bool validHomePreferences(const QJsonObject &object) {
     if (!object.value("sections").isArray())
         return false;
     const QJsonArray sections = object.value("sections").toArray();
-    const QSet<QString> allowed = {"continue", "recent", "added", "dailyMix", "favorites", "forgotten", "rotation", "discover", "unplayedAlbums", "favoriteAlbums"};
+    const QSet<QString> allowed = {"continue", "recent", "added", "onThisDay", "dailyMix", "favorites", "forgotten", "rotation", "discover", "unplayedAlbums", "favoriteAlbums"};
     QSet<QString> seen;
     for (const QJsonValue &value : sections) {
         if (!value.isObject())
@@ -1886,7 +1886,7 @@ QVector<Track> Database::discoveryTracks(int limit) const {
     return homeRecommendationTracks(QStringLiteral("discover"), limit);
 }
 
-QVector<Track> Database::homeRecommendationTracks(const QString &section, int limit, QString *error, qint64 nowSeconds) const {
+QVector<Track> Database::homeRecommendationTracks(const QString &section, int limit, QString *error, qint64 nowSeconds, const QTimeZone &zone) const {
     QMutexLocker lock(&m_mutex);
     QVector<Track> out;
     if (error)
@@ -1908,6 +1908,8 @@ QVector<Track> Database::homeRecommendationTracks(const QString &section, int li
         shelf = Shelf::Underplayed;
     else if (section == QStringLiteral("dailyMix"))
         shelf = Shelf::DailyMix;
+    else if (section == QStringLiteral("onThisDay"))
+        shelf = Shelf::OnThisDay;
     else {
         if (error)
             *error = QStringLiteral("Unknown recommendation shelf");
@@ -1915,7 +1917,7 @@ QVector<Track> Database::homeRecommendationTracks(const QString &section, int li
     }
     QString queryError;
     const auto ids = HomeRecommendations::trackIds(m_db, shelf, qBound(1, limit, 32),
-                                                    nowSeconds == -1 ? QDateTime::currentSecsSinceEpoch() : nowSeconds, &queryError);
+                                                    nowSeconds == -1 ? QDateTime::currentSecsSinceEpoch() : nowSeconds, &queryError, zone);
     if (!queryError.isEmpty()) {
         if (error)
             *error = queryError;

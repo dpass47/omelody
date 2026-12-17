@@ -18,6 +18,7 @@ Item {
     property string addedPeriod: "all"
     property var discovery: []
     property var dailyMix: []
+    property var onThisDay: []
     property var favorites: []
     property var forgotten: []
     property var rotationTracks: []
@@ -38,6 +39,7 @@ Item {
         case "added": return qsTr("Recently added")
         case "discover": return qsTr("Rediscover your library")
         case "dailyMix": return qsTr("Daily Mix")
+        case "onThisDay": return qsTr("On this day")
         case "favorites": return qsTr("Your favorites")
         case "forgotten": return qsTr("Forgotten favorites")
         case "rotation": return qsTr("Heavy rotation")
@@ -53,6 +55,7 @@ Item {
         case "rotation": return qsTr("Most played in the last 30 days, based on recorded plays.")
         case "discover": return qsTr("A selection of tracks with few or no recorded plays.")
         case "dailyMix": return qsTr("A daily selection from your local library, changing at midnight UTC.")
+        case "onThisDay": return qsTr("Recorded plays on this local calendar date in the previous 100 years.")
         case "unplayedAlbums": return qsTr("Every track in these album groups has no recorded plays.")
         case "favoriteAlbums": return qsTr("Album groups with at least one favorite track.")
         }
@@ -67,6 +70,7 @@ Item {
         case "rotation": return qsTr("Recorded plays in the last 30 days")
         case "discover": return qsTr("Few or no recorded plays")
         case "dailyMix": return qsTr("Selected for today's deterministic Daily Mix")
+        case "onThisDay": return qsTr("Recorded play on this date in a previous year")
         case "unplayedAlbums": return qsTr("No recorded plays in this album group")
         case "favoriteAlbums": return qsTr("Contains a favorite track")
         }
@@ -83,6 +87,7 @@ Item {
                     : qsTr("No additions with a known import date in this period.")
         case "discover": return qsTr("No tracks available to rediscover.")
         case "dailyMix": return qsTr("No tracks available for your Daily Mix.")
+        case "onThisDay": return qsTr("No recorded plays on this date in previous years.")
         case "favorites": return qsTr("No favorite tracks yet.")
         case "forgotten": return qsTr("No favorites qualify for this section yet.")
         case "rotation": return qsTr("No tracks qualify based on recorded plays in the last 30 days.")
@@ -142,7 +147,7 @@ Item {
             }
             return result
         }
-        const results = { recent: [], added: [], dailyMix: [], favorites: [], forgotten: [], rotation: [], discover: [], unplayedAlbums: [], favoriteAlbums: [] }
+        const results = { recent: [], added: [], dailyMix: [], onThisDay: [], favorites: [], forgotten: [], rotation: [], discover: [], unplayedAlbums: [], favoriteAlbums: [] }
         // Reserve forgotten favorites before the broader favorites shelf,
         // even when the latter is displayed first.
         let forgottenReserved = false
@@ -187,28 +192,13 @@ Item {
         rotationTracks = results.rotation
         discovery = results.discover
         dailyMix = results.dailyMix
+        onThisDay = results.onThisDay
         unplayedAlbums = results.unplayedAlbums
         favoriteAlbums = results.favoriteAlbums
     }
     Component.onCompleted: refresh()
     onAddedPeriodChanged: applyRecommendations()
     Timer { id: refreshTimer; interval: 100; repeat: false; onTriggered: root.refresh() }
-    Timer {
-        interval: 60000
-        repeat: true
-        running: true
-        property int utcDay: Math.floor(Date.now() / 86400000)
-        property string localDay: new Date().toDateString()
-        onTriggered: {
-            const day = Math.floor(Date.now() / 86400000)
-            const local = new Date().toDateString()
-            if (day !== utcDay || local !== localDay) {
-                utcDay = day
-                localDay = local
-                root.refresh()
-            }
-        }
-    }
     Connections {
         target: backend
         function onLibraryChanged() { refreshTimer.restart() }
@@ -318,7 +308,7 @@ Item {
                     required property var modelData
                     readonly property string shelfId: modelData.id
                     readonly property bool albumShelf: modelData.id === "unplayedAlbums" || modelData.id === "favoriteAlbums"
-                    readonly property var items: modelData.id === "recent" ? root.recent : modelData.id === "added" ? root.added : modelData.id === "dailyMix" ? root.dailyMix : modelData.id === "favorites" ? root.favorites : modelData.id === "forgotten" ? root.forgotten : modelData.id === "rotation" ? root.rotationTracks : modelData.id === "discover" ? root.discovery : modelData.id === "unplayedAlbums" ? root.unplayedAlbums : modelData.id === "favoriteAlbums" ? root.favoriteAlbums : []
+                    readonly property var items: modelData.id === "recent" ? root.recent : modelData.id === "added" ? root.added : modelData.id === "onThisDay" ? root.onThisDay : modelData.id === "dailyMix" ? root.dailyMix : modelData.id === "favorites" ? root.favorites : modelData.id === "forgotten" ? root.forgotten : modelData.id === "rotation" ? root.rotationTracks : modelData.id === "discover" ? root.discovery : modelData.id === "unplayedAlbums" ? root.unplayedAlbums : modelData.id === "favoriteAlbums" ? root.favoriteAlbums : []
                     visible: modelData.visible
                     Layout.fillWidth: true
                     spacing: 10

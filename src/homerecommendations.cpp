@@ -2,6 +2,8 @@
 
 #include <QRandomGenerator>
 #include <QSet>
+#include <QDateTime>
+#include <QTimeZone>
 
 #include <sqlite3.h>
 
@@ -11,6 +13,51 @@
 namespace HomeRecommendations {
 
 namespace {
+
+QVector<qint64> onThisDayIds(sqlite3 *db, int limit, qint64 now, QString *error, const QTimeZone &zone) {
+    QVector<qint64> result;
+    const QDate today = QDateTime::fromSecsSinceEpoch(now, zone).date();
+    if (!today.isValid()) {
+        if (error) *error = QStringLiteral("Invalid local date");
+        return result;
+    }
+    sqlite3_stmt *stmt = nullptr;
+    int rc = sqlite3_prepare_v2(db,
+        "SELECT t.id, MAX(h.played_at) AS latest FROM play_history h "
+        "JOIN tracks t ON t.id=h.track_id WHERE h.played_at >= ?1 AND h.played_at < ?2 "
+        "GROUP BY t.id ORDER BY latest DESC, t.id ASC LIMIT ?3", -1, &stmt, nullptr);
+    QSet<qint64> seen;
+    // Bound even corrupt or implausibly old history; February 29 has no
+    // counterpart in non-leap years.
+    for (int age = 1; rc == SQLITE_OK && age <= 100 && result.size() < limit; ++age) {
+        const QDate date(today.year() - age, today.month(), today.day());
+        if (!date.isValid()) continue;
+        const QDateTime start = date.startOfDay(zone);
+        // The following civil date can be skipped entirely (e.g. Apia in
+        // 2011); endOfDay finds the last instant of this date instead.
+        const QDateTime end = date.endOfDay(zone);
+        if (!start.isValid() || !end.isValid()) continue;
+        rc = sqlite3_bind_int64(stmt, 1, start.toSecsSinceEpoch());
+        if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 2, end.toSecsSinceEpoch() + 1);
+        if (rc == SQLITE_OK) rc = sqlite3_bind_int(stmt, 3, limit);
+        if (rc == SQLITE_OK) {
+            while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+                const qint64 id = sqlite3_column_int64(stmt, 0);
+                if (!seen.contains(id) && result.size() < limit) {
+                    seen.insert(id);
+                    result.append(id);
+                }
+            }
+            if (rc == SQLITE_DONE) rc = sqlite3_reset(stmt);
+        }
+    }
+    if (rc != SQLITE_OK) {
+        if (error) *error = QString::fromUtf8(sqlite3_errmsg(db));
+        result.clear();
+    }
+    sqlite3_finalize(stmt);
+    return result;
+}
 
 QVector<qint64> dailyMixIds(sqlite3 *db, int limit, qint64 now, QString *error) {
     QVector<qint64> result;
@@ -149,7 +196,7 @@ QVector<qint64> underplayedIds(sqlite3 *db, int limit, QString *error) {
 
 }
 
-QVector<qint64> trackIds(sqlite3 *db, Shelf shelf, int limit, qint64 nowSeconds, QString *error) {
+QVector<qint64> trackIds(sqlite3 *db, Shelf shelf, int limit, qint64 nowSeconds, QString *error, const QTimeZone &zone) {
     if (error)
         error->clear();
     QVector<qint64> result;
@@ -165,6 +212,8 @@ QVector<qint64> trackIds(sqlite3 *db, Shelf shelf, int limit, qint64 nowSeconds,
         return underplayedIds(db, limit, error);
     if (shelf == Shelf::DailyMix)
         return dailyMixIds(db, limit, nowSeconds, error);
+    if (shelf == Shelf::OnThisDay)
+        return onThisDayIds(db, limit, nowSeconds, error, zone.isValid() ? zone : QTimeZone::systemTimeZone());
 
     const char *sql = nullptr;
     switch (shelf) {
@@ -184,6 +233,7 @@ QVector<qint64> trackIds(sqlite3 *db, Shelf shelf, int limit, qint64 nowSeconds,
         break;
     case Shelf::Underplayed:
     case Shelf::DailyMix:
+    case Shelf::OnThisDay:
         break;
     }
     if (!sql) {

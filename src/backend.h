@@ -321,6 +321,7 @@ public:
     Q_INVOKABLE void resumePlayback();
     Q_INVOKABLE QVariantList homeTracks(const QString &section) const;
     Q_INVOKABLE void requestHomeRecommendations();
+    void checkHomeCalendar();
     QVariantMap homeRecommendations() const { return m_homeRecommendations; }
     QString homeRecommendationsState() const { return m_homeRecommendationsState; }
     Q_INVOKABLE bool setHomePreferences(const QVariantMap &preferences);
@@ -508,6 +509,10 @@ private:
     qint64 m_savedListenedMs = 0;
     QTimer m_settingsSaveTimer;
     QFutureWatcher<QVariantMap> m_homeRecommendationsWatcher;
+    QTimer m_homeCalendarTimer;
+    QTimeZone m_homeJobZone;
+    QDate m_homeJobDate;
+    qint64 m_homeJobUtcDay = 0;
     QVariantMap m_homeRecommendations;
     QString m_homeRecommendationsState = QStringLiteral("loading");
     void setHomeRecommendationsState(const QString &state);

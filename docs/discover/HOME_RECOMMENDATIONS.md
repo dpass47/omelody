@@ -19,6 +19,17 @@ small library; its tracks can also appear on other shelves.
 * **Heavy rotation:** counts history events from the last 30 days, including
   both endpoints, excluding future events. Highest count wins, then most recent
   event, then ID. Every recorded event counts, regardless of outcome or duration.
+* **On this day:** recorded history events on the same local month and day in
+  the preceding 100 calendar years, newest event first, then track ID. Every
+  event counts, not just completions; missing/deleted tracks are excluded.
+  February 29 matches only leap years. Local day boundaries use the system time
+  zone and account for daylight-saving transitions and skipped civil dates;
+  changing the time zone can change the results. At most the requested number of distinct tracks per year
+  are considered, so duplicates across years can leave fewer results than
+  exist. The 100-year bound avoids unbounded work for corrupt timestamps.
+  The timestamp index restricts each of up to 100 queries to one local day,
+  but grouping and sorting cost time and temporary storage proportional to
+  events on that day; very busy histories can make a refresh expensive.
 * **Underplayed:** samples tracks with lifetime `play_count <= 2`, including
   unplayed tracks. Favorites and tracks on other shelves are not excluded.
   Up to eight indexed ID probes per requested result (at most 800), plus two
@@ -43,8 +54,9 @@ small library; its tracks can also appear on other shelves.
   miss tracks or return fewer candidates even when more exist; there is no
   fallback scan. A one-track library still produces a mix.
 
-Home checks for UTC day changes once a minute, including after system resume;
-an in-flight snapshot from the previous day is discarded and retried. A failed
+Home checks for UTC day, local day, and system time-zone changes once a minute,
+including after system resume; an in-flight snapshot from a different day or
+time zone is discarded and retried. A failed
 refresh retains the last successful shelf, which can therefore be from an
 earlier day. Refreshing, displaying, or customizing Home does not modify
 playback or the queue; activating a track card uses the normal track playback
