@@ -781,6 +781,48 @@ private slots:
         QVERIFY(db.homeRecommendationTracks("unsupported").isEmpty());
     }
 
+    void homeAlbumRecommendationsRespectAlbumGroups() {
+        QTemporaryDir dir;
+        Database db;
+        QString error;
+        QVERIFY(db.open(dir.filePath("albums.sqlite"), &error));
+        QVector<Track> tracks;
+        const auto add = [&](const QString &path, const QString &album, const QString &artist, const QString &albumArtist) {
+            Track t;
+            t.path = path; t.title = path; t.album = album; t.artist = artist; t.albumArtist = albumArtist;
+            tracks.append(t);
+        };
+        add("/music/1", "Mixed", "Singer", "Band");
+        add("/music/2", "Mixed", "Other", "Band");
+        add("/music/3", "Fresh", "Band", "");
+        add("/music/4", "Fresh", "Band", "");
+        add("/music/5", "fresh", "Band", "");
+        add("/music/6", "", "Band", "");
+        add("/music/7", "Unknown album", "Band", "");
+        add("/music/8", "No artist", "", "");
+        QVERIFY(db.reconcileSource("/music", tracks, &error).id > 0);
+        QVERIFY(db.recordPlay(db.trackByPath("/music/1").id, &error));
+        QVERIFY(db.toggleFavorite(db.trackByPath("/music/2").id, nullptr, &error));
+        QVERIFY(db.toggleFavorite(db.trackByPath("/music/3").id, nullptr, &error));
+        const auto unplayed = db.homeRecommendationAlbums(false, 24, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(unplayed.size(), 2);
+        QCOMPARE(unplayed[0].title, QString("Fresh"));
+        QCOMPARE(unplayed[0].trackCount, 2);
+        QCOMPARE(unplayed[1].title, QString("fresh"));
+        const auto favorites = db.homeRecommendationAlbums(true, 24, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(favorites.size(), 2);
+        QCOMPARE(favorites[0].title, QString("Fresh"));
+        QCOMPARE(favorites[1].title, QString("Mixed"));
+        QCOMPARE(favorites[1].artist, QString("Band"));
+        QCOMPARE(db.albumTracks(favorites[1].title, favorites[1].artist).size(), 2);
+        QCOMPARE(db.homeRecommendationAlbums(true, 1, &error).size(), 1);
+        Database closed;
+        QVERIFY(closed.homeRecommendationAlbums(false, 1, &error).isEmpty());
+        QVERIFY(!error.isEmpty());
+    }
+
     void completionThresholdRequiresMeaningfulMeasuredTime() {
         QVERIFY(!qualifiesAsCompleted(0, 0));
         QVERIFY(!qualifiesAsCompleted(300000, std::numeric_limits<double>::quiet_NaN()));
@@ -1271,6 +1313,13 @@ private slots:
             const ListeningStats stats = db.listeningStats(0);
             const qint64 statsMs = statsTimer.elapsed();
             QCOMPARE(stats.totalPlays, 250);
+            QElapsedTimer albumTimer;
+            albumTimer.start();
+            db.homeRecommendationAlbums(false, 24, &err);
+            QVERIFY2(err.isEmpty(), qPrintable(err));
+            db.homeRecommendationAlbums(true, 24, &err);
+            QVERIFY2(err.isEmpty(), qPrintable(err));
+            qInfo() << "[10k Benchmark] both Home album shelves:" << albumTimer.elapsed() << "ms";
 
             qInfo().noquote() << QStringLiteral(
                                      "[10k Benchmark] reconcile=%1ms, allTracks=%2ms, search=%3ms, stats=%4ms")
@@ -1658,7 +1707,7 @@ private slots:
             Database db;
             QVERIFY2(db.open(path, &error), qPrintable(error));
             defaults = db.homePreferences();
-            QCOMPARE(defaults.value("version").toInt(), 1);
+            QCOMPARE(defaults.value("version").toInt(), 2);
             QVariantMap changed = defaults;
             QVariantList sections = changed.value("sections").toList();
             QVariantMap first = sections.takeFirst().toMap();
@@ -1669,9 +1718,21 @@ private slots:
             changed["density"] = "compact";
             QVERIFY2(db.saveHomePreferences(changed, &error), qPrintable(error));
             QVariantMap invalid = changed;
-            invalid["version"] = 2;
+            invalid["version"] = 3;
             QVERIFY(!db.saveHomePreferences(invalid, &error));
             QCOMPARE(db.homePreferences(), changed);
+            QVariantMap legacy = changed;
+            legacy["version"] = 1;
+            QVariantList oldSections = legacy["sections"].toList();
+            for (int i = oldSections.size() - 1; i >= 0; --i)
+                if (oldSections[i].toMap().value("id").toString().endsWith("Albums"))
+                    oldSections.removeAt(i);
+            legacy["sections"] = oldSections;
+            QVERIFY(db.saveHomePreferences(legacy, &error));
+            const QVariantMap migrated = db.homePreferences();
+            QCOMPARE(migrated.value("version").toInt(), 2);
+            QCOMPARE(migrated.value("density").toString(), QString("compact"));
+            QCOMPARE(migrated.value("sections").toList().size(), oldSections.size() + 2);
         }
         {
             Database db;

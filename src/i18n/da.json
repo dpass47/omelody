@@ -1,4 +1,8 @@
 {
+  "Albums with no recorded plays": "Album uden registrerede afspilninger",
+  "Albums containing favorites": "Album med favoritter",
+  "Every track in these album groups has no recorded plays.": "Ingen numre i disse albumgrupper har registrerede afspilninger.",
+  "Album groups with at least one favorite track.": "Albumgrupper med mindst ét favoritnummer.",
   "Could not load Home recommendations: %1": "Kunne ikke indlæse anbefalinger til Hjem: %1",
   "No database connection": "Ingen databaseforbindelse",
   "Pause": "Pause",

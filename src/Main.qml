@@ -2403,6 +2403,7 @@ ApplicationWindow {
                                     appAccent: win.appAccent
                                     appAccentForeground: win.appAccentForeground
                                     reducedMotion: backend.reducedMotion
+                                    onAlbumRequested: function(title, artist) { win.goToAlbum(title, artist) }
                                     onBrowseRequested: {
                                         backend.setSmartFilter("all")
                                         win.selectView(0)

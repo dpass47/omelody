@@ -18,7 +18,10 @@ Item {
     property var favorites: []
     property var forgotten: []
     property var rotationTracks: []
+    property var unplayedAlbums: []
+    property var favoriteAlbums: []
     signal browseRequested()
+    signal albumRequested(string title, string artist)
     property bool customizing: false
     readonly property var preferences: backend.homePreferences
     readonly property bool compact: preferences.density === "compact"
@@ -33,6 +36,8 @@ Item {
         case "favorites": return qsTr("Your favorites")
         case "forgotten": return qsTr("Forgotten favorites")
         case "rotation": return qsTr("Heavy rotation")
+        case "unplayedAlbums": return qsTr("Albums with no recorded plays")
+        case "favoriteAlbums": return qsTr("Albums containing favorites")
         }
         return ""
     }
@@ -42,13 +47,15 @@ Item {
         case "forgotten": return qsTr("Favorites not played in over 30 days.")
         case "rotation": return qsTr("Most played in the last 30 days, based on recorded plays.")
         case "discover": return qsTr("A selection of tracks with few or no recorded plays.")
+        case "unplayedAlbums": return qsTr("Every track in these album groups has no recorded plays.")
+        case "favoriteAlbums": return qsTr("Album groups with at least one favorite track.")
         }
         return ""
     }
     function updateSection(index, field, value) {
         const sections = preferences.sections.map(s => ({ id: s.id, visible: s.visible, pinned: s.pinned }))
         sections[index][field] = value
-        backend.setHomePreferences({ version: 1, density: preferences.density, sections: sections })
+        backend.setHomePreferences({ version: 2, density: preferences.density, sections: sections })
     }
     function moveSection(index, delta) {
         const sections = preferences.sections.map(s => ({ id: s.id, visible: s.visible, pinned: s.pinned }))
@@ -57,7 +64,7 @@ Item {
             return
         const item = sections.splice(index, 1)[0]
         sections.splice(target, 0, item)
-        backend.setHomePreferences({ version: 1, density: preferences.density, sections: sections })
+        backend.setHomePreferences({ version: 2, density: preferences.density, sections: sections })
     }
     function displayedSections() {
         const sections = preferences.sections.slice()
@@ -80,6 +87,7 @@ Item {
     }
     function applyRecommendations() {
         const seen = {}
+        const seenAlbums = new Set()
         const sections = displayedSections()
         refreshedCurrentTrackId = backend.hasCurrentTrack ? backend.currentTrackId : 0
         if (refreshedCurrentTrackId && sections.some(s => s.id === "continue" && s.visible))
@@ -95,12 +103,25 @@ Item {
             }
             return result
         }
-        const results = { recent: [], added: [], favorites: [], forgotten: [], rotation: [], discover: [] }
+        const results = { recent: [], added: [], favorites: [], forgotten: [], rotation: [], discover: [], unplayedAlbums: [], favoriteAlbums: [] }
         // Reserve forgotten favorites before the broader favorites shelf,
         // even when the latter is displayed first.
         let forgottenReserved = false
         for (let i = 0; i < sections.length; ++i) {
             const s = sections[i]
+            if (s.id === "unplayedAlbums" || s.id === "favoriteAlbums") {
+                if (s.visible) {
+                    const albums = backend.homeRecommendations[s.id] || []
+                    for (let j = 0; j < albums.length && results[s.id].length < 6; ++j) {
+                        const key = JSON.stringify([albums[j].title, albums[j].artist])
+                        if (!seenAlbums.has(key)) {
+                            seenAlbums.add(key)
+                            results[s.id].push(albums[j])
+                        }
+                    }
+                }
+                continue
+            }
             if (s.visible && s.id === "favorites" && !forgottenReserved
                     && sections.some(section => section.id === "forgotten" && section.visible)) {
                 results.forgotten = unique(backend.homeRecommendations.forgotten || [], 6)
@@ -118,6 +139,8 @@ Item {
         forgotten = results.forgotten
         rotationTracks = results.rotation
         discovery = results.discover
+        unplayedAlbums = results.unplayedAlbums
+        favoriteAlbums = results.favoriteAlbums
     }
     Component.onCompleted: refresh()
     Timer { id: refreshTimer; interval: 100; repeat: false; onTriggered: root.refresh() }
@@ -204,7 +227,7 @@ Item {
                         objectName: "homeDensity"
                         model: [qsTr("Comfortable"), qsTr("Compact")]
                         currentIndex: root.compact ? 1 : 0
-                        onActivated: backend.setHomePreferences({ version: 1, density: currentIndex === 1 ? "compact" : "comfortable", sections: root.preferences.sections })
+                        onActivated: backend.setHomePreferences({ version: 2, density: currentIndex === 1 ? "compact" : "comfortable", sections: root.preferences.sections })
                     }
                     Button { objectName: "homeResetButton"; text: qsTr("Reset Home"); onClicked: backend.resetHomePreferences() }
                 }
@@ -213,7 +236,8 @@ Item {
                 model: root.displayedSections()
                 delegate: ColumnLayout {
                     required property var modelData
-                    readonly property var items: modelData.id === "recent" ? root.recent : modelData.id === "added" ? root.added : modelData.id === "favorites" ? root.favorites : modelData.id === "forgotten" ? root.forgotten : modelData.id === "rotation" ? root.rotationTracks : modelData.id === "discover" ? root.discovery : []
+                    readonly property bool albumShelf: modelData.id === "unplayedAlbums" || modelData.id === "favoriteAlbums"
+                    readonly property var items: modelData.id === "recent" ? root.recent : modelData.id === "added" ? root.added : modelData.id === "favorites" ? root.favorites : modelData.id === "forgotten" ? root.forgotten : modelData.id === "rotation" ? root.rotationTracks : modelData.id === "discover" ? root.discovery : modelData.id === "unplayedAlbums" ? root.unplayedAlbums : modelData.id === "favoriteAlbums" ? root.favoriteAlbums : []
                     visible: modelData.visible && (modelData.id === "continue" ? backend.hasCurrentTrack : items.length > 0)
                     Layout.fillWidth: true
                     spacing: 10
@@ -249,7 +273,12 @@ Item {
                             model: items
                             delegate: Rectangle {
                                 required property var modelData
-                                objectName: "homeTrackCard"
+                                readonly property bool albumCard: albumShelf
+                                function activate() {
+                                    if (albumCard) root.albumRequested(modelData.title, modelData.artist)
+                                    else backend.playTrack(modelData.id)
+                                }
+                                objectName: albumCard ? "homeAlbumCard" : "homeTrackCard"
                                 Layout.fillWidth: true
                                 implicitHeight: root.compact ? 52 : 66
                                 radius: 8
@@ -260,13 +289,13 @@ Item {
                                 activeFocusOnTab: true
                                 border.width: activeFocus ? 2 : 0
                                 border.color: root.appAccent
-                                Keys.onReturnPressed: backend.playTrack(modelData.id)
-                                Keys.onSpacePressed: backend.playTrack(modelData.id)
+                                Keys.onReturnPressed: activate()
+                                Keys.onSpacePressed: activate()
                                 Keys.onShortcutOverride: function(event) {
                                     if (event.key === Qt.Key_Space)
                                         event.accepted = true
                                 }
-                                TapHandler { onTapped: backend.playTrack(modelData.id) }
+                                TapHandler { onTapped: activate() }
                                 RowLayout {
                                     anchors.fill: parent
                                     anchors.margins: 8
@@ -286,10 +315,11 @@ Item {
             }
             Label {
                 visible: Object.keys(backend.homeRecommendations).length > 0
-                         && !backend.hasCurrentTrack && root.recent.length === 0
+                         && !(backend.hasCurrentTrack && root.displayedSections().some(s => s.id === "continue" && s.visible)) && root.recent.length === 0
                          && root.added.length === 0 && root.favorites.length === 0
                          && root.forgotten.length === 0 && root.rotationTracks.length === 0
-                         && root.discovery.length === 0
+                          && root.discovery.length === 0
+                          && root.unplayedAlbums.length === 0 && root.favoriteAlbums.length === 0
                 text: qsTr("No sections to show yet. Browse your library or customize Home.")
                 color: root.mutedColor
                 wrapMode: Text.WordWrap

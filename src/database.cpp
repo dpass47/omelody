@@ -17,13 +17,14 @@ QVariantMap defaultHomePreferences() {
     QVariantList sections;
     for (const QString &id : {QStringLiteral("continue"), QStringLiteral("recent"),
                               QStringLiteral("added"), QStringLiteral("favorites"),
-                              QStringLiteral("forgotten"), QStringLiteral("rotation"), QStringLiteral("discover")})
+                              QStringLiteral("forgotten"), QStringLiteral("rotation"), QStringLiteral("discover"),
+                              QStringLiteral("unplayedAlbums"), QStringLiteral("favoriteAlbums")})
         sections.append(QVariantMap{{"id", id}, {"visible", true}, {"pinned", false}});
-    return {{"version", 1}, {"density", "comfortable"}, {"sections", sections}};
+    return {{"version", 2}, {"density", "comfortable"}, {"sections", sections}};
 }
 
 bool validHomePreferences(const QJsonObject &object) {
-    if (object.value("version") != QJsonValue(1) || !object.value("density").isString())
+    if ((object.value("version") != QJsonValue(1) && object.value("version") != QJsonValue(2)) || !object.value("density").isString())
         return false;
     const QString density = object.value("density").toString();
     if (density != "comfortable" && density != "compact")
@@ -31,7 +32,7 @@ bool validHomePreferences(const QJsonObject &object) {
     if (!object.value("sections").isArray())
         return false;
     const QJsonArray sections = object.value("sections").toArray();
-    const QSet<QString> allowed = {"continue", "recent", "added", "favorites", "forgotten", "rotation", "discover"};
+    const QSet<QString> allowed = {"continue", "recent", "added", "favorites", "forgotten", "rotation", "discover", "unplayedAlbums", "favoriteAlbums"};
     QSet<QString> seen;
     for (const QJsonValue &value : sections) {
         if (!value.isObject())
@@ -619,6 +620,7 @@ QVariantMap Database::homePreferences() const {
             sections.append(item);
     }
     result.insert("sections", sections);
+    result.insert("version", 2);
     return result;
 }
 
@@ -958,6 +960,53 @@ QVector<Album> Database::albums() const {
     Stmt s(m_db, sql.constData());
     while (s.valid() && s.step() == SQLITE_ROW)
         out.append(readAlbum(s));
+    return out;
+}
+
+QVector<Album> Database::homeRecommendationAlbums(bool favorites, int limit, QString *error) const {
+    QMutexLocker lock(&m_mutex);
+    QVector<Album> out;
+    if (error)
+        error->clear();
+    if (!m_db) {
+        if (error) *error = QStringLiteral("Database is not open");
+        return out;
+    }
+    const QByteArray sql = QByteArray("SELECT ") + kAlbumTitleExpr + ", " + kAlbumArtistExpr
+        + ", COUNT(*), COALESCE(SUM(duration_seconds), 0), MIN(artwork_path), MIN(artwork_accent) "
+          "FROM tracks WHERE trim(" + kAlbumTitleExpr + ") <> '' AND trim(" + kAlbumArtistExpr
+        + ") <> '' AND trim(" + kAlbumTitleExpr + ") <> 'Unknown album' COLLATE NOCASE AND trim("
+        + kAlbumArtistExpr + ") <> 'Unknown artist' COLLATE NOCASE GROUP BY "
+        + kAlbumTitleExpr + ", " + kAlbumArtistExpr
+        + (favorites ? " HAVING MAX(EXISTS(SELECT 1 FROM favorites WHERE track_id = tracks.id)) = 1 "
+                     : " HAVING MIN(play_count) = 0 AND MAX(play_count) = 0 ")
+        + "ORDER BY lower(" + kAlbumTitleExpr + "), lower(" + kAlbumArtistExpr + "), "
+        + kAlbumTitleExpr + ", " + kAlbumArtistExpr + " LIMIT ?1";
+    sqlite3_stmt *stmt = nullptr;
+    int rc = sqlite3_prepare_v2(m_db, sql.constData(), -1, &stmt, nullptr);
+    if (rc == SQLITE_OK)
+        rc = sqlite3_bind_int(stmt, 1, qBound(0, limit, 100));
+    if (rc == SQLITE_OK) {
+        while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+            Album album;
+            album.title = QString::fromUtf8(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0)));
+            album.artist = QString::fromUtf8(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 1)));
+            album.trackCount = sqlite3_column_int(stmt, 2);
+            album.totalDurationSeconds = sqlite3_column_int(stmt, 3);
+            const auto text = [stmt](int column) {
+                const auto *value = sqlite3_column_text(stmt, column);
+                return value ? QString::fromUtf8(reinterpret_cast<const char *>(value)) : QString();
+            };
+            album.artworkPath = text(4);
+            album.artworkAccent = text(5);
+            out.append(album);
+        }
+    }
+    if (rc != SQLITE_DONE) {
+        if (error) *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+        out.clear();
+    }
+    sqlite3_finalize(stmt);
     return out;
 }
 

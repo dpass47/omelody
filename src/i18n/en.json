@@ -1,4 +1,8 @@
 {
+  "Albums with no recorded plays": "Albums with no recorded plays",
+  "Albums containing favorites": "Albums containing favorites",
+  "Every track in these album groups has no recorded plays.": "Every track in these album groups has no recorded plays.",
+  "Album groups with at least one favorite track.": "Album groups with at least one favorite track.",
   "Could not load Home recommendations: %1": "Could not load Home recommendations: %1",
   "No database connection": "No database connection",
   "Pause": "Pause",

@@ -1698,9 +1698,10 @@ void Backend::resetHomePreferences() {
     QVariantList sections;
     for (const QString &id : {QStringLiteral("continue"), QStringLiteral("recent"),
                               QStringLiteral("added"), QStringLiteral("favorites"),
-                              QStringLiteral("forgotten"), QStringLiteral("rotation"), QStringLiteral("discover")})
+                              QStringLiteral("forgotten"), QStringLiteral("rotation"), QStringLiteral("discover"),
+                              QStringLiteral("unplayedAlbums"), QStringLiteral("favoriteAlbums")})
         sections.append(QVariantMap{{"id", id}, {"visible", true}, {"pinned", false}});
-    setHomePreferences({{"version", 1}, {"density", "comfortable"}, {"sections", sections}});
+    setHomePreferences({{"version", 2}, {"density", "comfortable"}, {"sections", sections}});
 }
 
 QVariantList Backend::homeTracks(const QString &section) const {
@@ -1763,6 +1764,18 @@ void Backend::requestHomeRecommendations() {
                                            {"artwork", track.artworkPath.isEmpty() ? QString()
                                                : QUrl::fromLocalFile(track.artworkPath).toString()},
                                            {"accent", track.artworkAccent}});
+            result.insert(section, entries);
+        }
+        for (const QString &section : {QStringLiteral("unplayedAlbums"), QStringLiteral("favoriteAlbums")}) {
+            const auto albums = database.homeRecommendationAlbums(section == QStringLiteral("favoriteAlbums"), 24, &error);
+            if (!error.isEmpty())
+                return QVariantMap{{QStringLiteral("_error"), error}};
+            QVariantList entries;
+            for (const Album &album : albums)
+                entries.append(QVariantMap{{"title", album.title}, {"artist", album.artist},
+                                           {"artwork", album.artworkPath.isEmpty() ? QString()
+                                               : QUrl::fromLocalFile(album.artworkPath).toString()},
+                                           {"accent", album.artworkAccent}});
             result.insert(section, entries);
         }
         return result;
