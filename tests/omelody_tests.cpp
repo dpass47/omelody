@@ -1,3 +1,4 @@
+#include <QAccessible>
 #include <QDir>
 #include <QFile>
 #include <QImage>
@@ -1975,11 +1976,50 @@ private slots:
         QTRY_VERIFY(item(window->contentItem(), "homeView"));
         auto *home = item(window->contentItem(), "homeView");
         QTRY_VERIFY(backend.homeRecommendations().contains("added_today"));
+        const int queueSize = backend.queueModel()->rowCount();
+        QSignalSpy queueInserts(backend.queueModel(), &QAbstractItemModel::rowsInserted);
+        QSignalSpy queueRemovals(backend.queueModel(), &QAbstractItemModel::rowsRemoved);
         QCOMPARE(backend.homeRecommendations().value("added_today").toList().size(), 25);
         QCOMPARE(home->property("recent").toList().size(), 6);
         QCOMPARE(home->property("forgotten").toList().size(), 6);
         QCOMPARE(home->property("favorites").toList().size(), 6);
         QCOMPARE(home->property("rotationTracks").toList().size(), 6);
+        const QMap<QString, QString> reasons = {
+            {"recent", "Recently recorded play"},
+            {"added", "Recently added with a known import date"},
+            {"favorites", "Saved as a favorite"},
+            {"forgotten", "Favorite last played over 30 days ago"},
+            {"rotation", "Recorded plays in the last 30 days"},
+            {"discover", "Few or no recorded plays"},
+            {"dailyMix", "Selected for today's deterministic Daily Mix"},
+            {"unplayedAlbums", "No recorded plays in this album group"},
+            {"favoriteAlbums", "Contains a favorite track"}
+        };
+        for (auto it = reasons.cbegin(); it != reasons.cend(); ++it) {
+            QVariant reason;
+            QVERIFY(QMetaObject::invokeMethod(home, "cardReason", Q_RETURN_ARG(QVariant, reason),
+                                              Q_ARG(QVariant, QVariant(it.key()))));
+            QCOMPARE(reason.toString(), it.value());
+        }
+        auto *card = item(window->contentItem(), "homeTrackCard");
+        QVERIFY(card);
+        QVERIFY(!card->property("reason").toString().isEmpty());
+        auto *accessible = QAccessible::queryAccessibleInterface(card);
+        QVERIFY(accessible);
+        QCOMPARE(accessible->role(), QAccessible::Button);
+        QVERIFY(accessible->text(QAccessible::Name).contains(card->property("reason").toString()));
+        QVERIFY(card->property("activeFocusOnTab").toBool());
+        auto *reasonLabel = item(card, "homeCardReason");
+        QVERIFY(reasonLabel);
+        QCOMPARE(reasonLabel->property("text"), card->property("reason"));
+        QVERIFY(write(dir.filePath("danish-language"), "da\n"));
+        Translator danish(dir.filePath("danish-language"));
+        for (auto it = reasons.cbegin(); it != reasons.cend(); ++it) {
+            const QByteArray source = it.value().toUtf8();
+            const QString translated = danish.translate("HomeView", source.constData());
+            QVERIFY2(!translated.isEmpty(), source.constData());
+            QVERIFY2(translated != it.value(), source.constData());
+        }
         for (const QString &period : {QStringLiteral("all"), QStringLiteral("today"),
                                       QStringLiteral("week"), QStringLiteral("month")}) {
             QVERIFY(home->setProperty("addedPeriod", period));
@@ -1987,6 +2027,9 @@ private slots:
             QCOMPARE(added.size(), 1);
             QCOMPARE(added.first().toMap().value("title").toString(), QString("1"));
         }
+        QCOMPARE(backend.queueModel()->rowCount(), queueSize);
+        QCOMPARE(queueInserts.size(), 0);
+        QCOMPARE(queueRemovals.size(), 0);
     }
 
     void windowLoadsScansPlaysAndAnswersTheKeyboard() {

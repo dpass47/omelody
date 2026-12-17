@@ -1,4 +1,13 @@
 {
+  "Recently recorded play": "Nyligt registreret afspilning",
+  "Recently added with a known import date": "Nyligt tilføjet med kendt importdato",
+  "Saved as a favorite": "Gemt som favorit",
+  "Favorite last played over 30 days ago": "Favorit sidst afspillet for over 30 dage siden",
+  "Recorded plays in the last 30 days": "Registrerede afspilninger de sidste 30 dage",
+  "Few or no recorded plays": "Få eller ingen registrerede afspilninger",
+  "Selected for today's deterministic Daily Mix": "Udvalgt til dagens deterministiske Daily Mix",
+  "No recorded plays in this album group": "Ingen registrerede afspilninger i denne albumgruppe",
+  "Contains a favorite track": "Indeholder et favoritnummer",
   "Matching items are already shown in other Home sections.": "Matchende elementer vises allerede i andre sektioner på Hjem.",
   "No recorded listening history yet.": "Ingen registreret lyttehistorik endnu.",
   "No recent additions to show.": "Ingen nyligt tilføjede numre at vise.",

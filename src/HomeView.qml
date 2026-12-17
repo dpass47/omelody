@@ -58,6 +58,20 @@ Item {
         }
         return ""
     }
+    function cardReason(id) {
+        switch (id) {
+        case "recent": return qsTr("Recently recorded play")
+        case "added": return qsTr("Recently added with a known import date")
+        case "favorites": return qsTr("Saved as a favorite")
+        case "forgotten": return qsTr("Favorite last played over 30 days ago")
+        case "rotation": return qsTr("Recorded plays in the last 30 days")
+        case "discover": return qsTr("Few or no recorded plays")
+        case "dailyMix": return qsTr("Selected for today's deterministic Daily Mix")
+        case "unplayedAlbums": return qsTr("No recorded plays in this album group")
+        case "favoriteAlbums": return qsTr("Contains a favorite track")
+        }
+        return ""
+    }
     function emptyMessage(id) {
         const key = id === "added" && addedPeriod !== "all" ? "added_" + addedPeriod : id
         if ((backend.homeRecommendations[key] || []).length > 0)
@@ -302,6 +316,7 @@ Item {
                 model: root.displayedSections()
                 delegate: ColumnLayout {
                     required property var modelData
+                    readonly property string shelfId: modelData.id
                     readonly property bool albumShelf: modelData.id === "unplayedAlbums" || modelData.id === "favoriteAlbums"
                     readonly property var items: modelData.id === "recent" ? root.recent : modelData.id === "added" ? root.added : modelData.id === "dailyMix" ? root.dailyMix : modelData.id === "favorites" ? root.favorites : modelData.id === "forgotten" ? root.forgotten : modelData.id === "rotation" ? root.rotationTracks : modelData.id === "discover" ? root.discovery : modelData.id === "unplayedAlbums" ? root.unplayedAlbums : modelData.id === "favoriteAlbums" ? root.favoriteAlbums : []
                     visible: modelData.visible
@@ -359,21 +374,28 @@ Item {
                         Repeater {
                             model: items
                             delegate: Rectangle {
+                                id: card
                                 required property var modelData
                                 readonly property bool albumCard: albumShelf
+                                readonly property string reason: root.cardReason(shelfId)
                                 function activate() {
                                     if (albumCard) root.albumRequested(modelData.title, modelData.artist)
                                     else backend.playTrack(modelData.id)
                                 }
                                 objectName: albumCard ? "homeAlbumCard" : "homeTrackCard"
                                 Layout.fillWidth: true
-                                implicitHeight: root.compact ? 52 : 66
+                                implicitHeight: root.compact ? 68 : 80
                                 radius: 8
                                 color: cardHover.hovered ? root.surfaceColor : root.panelColor
                                 HoverHandler { id: cardHover }
                                 Accessible.role: Accessible.Button
                                 Accessible.onPressAction: activate()
-                                Accessible.name: modelData.title + " — " + modelData.artist
+                                Accessible.name: modelData.title + " — " + modelData.artist + ". " + reason
+                                ToolTip {
+                                    visible: cardHover.hovered || card.activeFocus
+                                    delay: 420
+                                    text: card.reason
+                                }
                                 activeFocusOnTab: true
                                 border.width: activeFocus ? 2 : 0
                                 border.color: root.appAccent
@@ -394,6 +416,7 @@ Item {
                                         spacing: 3
                                         Label { text: modelData.title; color: root.appForeground; font.bold: true; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
                                         Label { text: modelData.artist; color: root.mutedColor; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+                                        Label { objectName: "homeCardReason"; text: card.reason; color: root.mutedColor; font.pixelSize: 10; elide: Text.ElideRight; Layout.fillWidth: true }
                                     }
                                 }
                             }
