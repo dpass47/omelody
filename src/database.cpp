@@ -18,15 +18,15 @@ QVariantMap Database::defaultHomePreferences() {
                               QStringLiteral("added"), QStringLiteral("dailyMix"), QStringLiteral("discover"),
                               QStringLiteral("onThisDay"), QStringLiteral("favorites"),
                               QStringLiteral("forgotten"), QStringLiteral("rotation"),
-                              QStringLiteral("unplayedAlbums"), QStringLiteral("favoriteAlbums"), QStringLiteral("milestones"), QStringLiteral("genres")})
+                              QStringLiteral("unplayedAlbums"), QStringLiteral("favoriteAlbums"), QStringLiteral("suggestedAlbums"), QStringLiteral("milestones"), QStringLiteral("genres")})
         sections.append(QVariantMap{{"id", id}, {"visible", id == "continue" || id == "recent" || id == "added" || id == "dailyMix" || id == "discover"}, {"pinned", false}});
-    return {{"version", 2}, {"density", "comfortable"}, {"sections", sections}};
+    return {{"version", 3}, {"density", "comfortable"}, {"sections", sections}};
 }
 
 namespace {
 
 bool validHomePreferences(const QJsonObject &object) {
-    if ((object.value("version") != QJsonValue(1) && object.value("version") != QJsonValue(2)) || !object.value("density").isString())
+    if ((object.value("version") != QJsonValue(1) && object.value("version") != QJsonValue(2) && object.value("version") != QJsonValue(3)) || !object.value("density").isString())
         return false;
     const QString density = object.value("density").toString();
     if (density != "comfortable" && density != "compact")
@@ -34,7 +34,7 @@ bool validHomePreferences(const QJsonObject &object) {
     if (!object.value("sections").isArray())
         return false;
     const QJsonArray sections = object.value("sections").toArray();
-    const QSet<QString> allowed = {"continue", "recent", "added", "onThisDay", "dailyMix", "favorites", "forgotten", "rotation", "discover", "unplayedAlbums", "favoriteAlbums", "milestones", "genres"};
+    const QSet<QString> allowed = {"continue", "recent", "added", "onThisDay", "dailyMix", "favorites", "forgotten", "rotation", "discover", "unplayedAlbums", "favoriteAlbums", "suggestedAlbums", "milestones", "genres"};
     QSet<QString> seen;
     for (const QJsonValue &value : sections) {
         if (!value.isObject())
@@ -655,12 +655,12 @@ QVariantMap Database::homePreferences() const {
         QVariantMap section = item.toMap();
         if (!existing.contains(section.value("id").toString())) {
             const QString id = section.value("id").toString();
-            section.insert("visible", !allHidden && id != "milestones" && id != "genres");
+            section.insert("visible", !allHidden && id != "milestones" && id != "genres" && id != "suggestedAlbums");
             sections.append(section);
         }
     }
     result.insert("sections", sections);
-    result.insert("version", 2);
+    result.insert("version", 3);
     return result;
 }
 
@@ -1063,7 +1063,7 @@ QVector<Album> Database::albums() const {
     return out;
 }
 
-QVector<Album> Database::homeRecommendationAlbums(bool favorites, int limit, QString *error) const {
+QVector<Album> Database::homeRecommendationAlbums(bool favorites, int limit, QString *error, bool suggestions) const {
     QMutexLocker lock(&m_mutex);
     QVector<Album> out;
     if (error)
@@ -1072,13 +1072,21 @@ QVector<Album> Database::homeRecommendationAlbums(bool favorites, int limit, QSt
         if (error) *error = QStringLiteral("Database is not open");
         return out;
     }
+    const QByteArray seeds = QByteArray("SELECT ") + kAlbumArtistExpr
+        + " FROM tracks JOIN favorites ON favorites.track_id = tracks.id WHERE trim(" + kAlbumTitleExpr
+        + ") <> '' AND trim(" + kAlbumTitleExpr + ") <> 'Unknown album' COLLATE NOCASE AND trim("
+        + kAlbumArtistExpr + ") <> '' AND trim(" + kAlbumArtistExpr
+        + ") <> 'Unknown artist' COLLATE NOCASE";
     const QByteArray sql = QByteArray("SELECT ") + kAlbumTitleExpr + ", " + kAlbumArtistExpr
         + ", COUNT(*), COALESCE(SUM(duration_seconds), 0), MIN(artwork_path), MIN(artwork_accent) "
           "FROM tracks WHERE trim(" + kAlbumTitleExpr + ") <> '' AND trim(" + kAlbumArtistExpr
         + ") <> '' AND trim(" + kAlbumTitleExpr + ") <> 'Unknown album' COLLATE NOCASE AND trim("
-        + kAlbumArtistExpr + ") <> 'Unknown artist' COLLATE NOCASE GROUP BY "
+        + kAlbumArtistExpr + ") <> 'Unknown artist' COLLATE NOCASE "
+        + (suggestions ? QByteArray("AND ") + kAlbumArtistExpr + " IN (" + seeds + ") " : QByteArray())
+        + "GROUP BY "
         + kAlbumTitleExpr + ", " + kAlbumArtistExpr
-        + (favorites ? " HAVING MAX(EXISTS(SELECT 1 FROM favorites WHERE track_id = tracks.id)) = 1 "
+        + (suggestions ? " HAVING MAX(EXISTS(SELECT 1 FROM favorites WHERE track_id = tracks.id)) = 0 AND MAX(play_count) > 0 "
+           : favorites ? " HAVING MAX(EXISTS(SELECT 1 FROM favorites WHERE track_id = tracks.id)) = 1 "
                      : " HAVING MIN(play_count) = 0 AND MAX(play_count) = 0 ")
         + "ORDER BY lower(" + kAlbumTitleExpr + "), lower(" + kAlbumArtistExpr + "), "
         + kAlbumTitleExpr + ", " + kAlbumArtistExpr + " LIMIT ?1";

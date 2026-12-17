@@ -998,6 +998,48 @@ private slots:
         QVERIFY(!error.isEmpty());
     }
 
+    void suggestedAlbumsUseExactAlbumArtistAndExcludeOtherShelves() {
+        QTemporaryDir dir;
+        Database db;
+        QString error;
+        QVERIFY(db.open(dir.filePath("suggestions.sqlite"), &error));
+        QVector<Track> tracks;
+        const auto add = [&](const char *album, const char *artist, const char *albumArtist) {
+            Track t;
+            t.path = QString("/music/%1").arg(tracks.size());
+            t.title = t.path; t.album = album; t.artist = artist; t.albumArtist = albumArtist;
+            tracks.append(t);
+        };
+        add("Seed", "Singer", "Band");
+        add("Candidate", "Other", "Band");
+        add("Candidate", "Singer", "Band");
+        add("Unplayed", "Band", "");
+        add("Wrong case", "band", "");
+        add("Unknown album", "Band", "");
+        add("Compilation seed", "Singer", "Various Artists");
+        add("Compilation candidate", "Someone", "Various Artists");
+        QVERIFY(db.reconcileSource("/music", tracks, &error).id > 0);
+        for (int i : {1, 2, 4, 5, 7})
+            QVERIFY(db.recordPlay(db.trackByPath(QString("/music/%1").arg(i)).id, &error));
+        QVERIFY(db.homeRecommendationAlbums(false, 24, &error, true).isEmpty());
+        QVERIFY(db.toggleFavorite(db.trackByPath("/music/0").id, nullptr, &error));
+        auto albums = db.homeRecommendationAlbums(false, 24, &error, true);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(albums.size(), 1);
+        QCOMPARE(albums[0].title, QString("Candidate"));
+        QCOMPARE(albums[0].artist, QString("Band"));
+        QCOMPARE(db.albumTracks(albums[0].title, albums[0].artist).size(), 2);
+        QVERIFY(db.toggleFavorite(db.trackByPath("/music/6").id, nullptr, &error));
+        albums = db.homeRecommendationAlbums(false, 1, &error, true);
+        QCOMPARE(albums.size(), 1);
+        QCOMPARE(albums[0].title, QString("Candidate"));
+        QCOMPARE(db.homeRecommendationAlbums(false, 24, &error, true).size(), 2);
+        QVERIFY(db.toggleFavorite(db.trackByPath("/music/2").id, nullptr, &error));
+        albums = db.homeRecommendationAlbums(false, 24, &error, true);
+        QCOMPARE(albums.size(), 1);
+        QCOMPARE(albums[0].title, QString("Compilation candidate"));
+    }
+
     void homeGenreGroupsAndBrowseAreReadOnly() {
         QTemporaryDir dir;
         QString error;
@@ -2028,7 +2070,7 @@ private slots:
             Database db;
             QVERIFY2(db.open(path, &error), qPrintable(error));
             defaults = db.homePreferences();
-            QCOMPARE(defaults.value("version").toInt(), 2);
+            QCOMPARE(defaults.value("version").toInt(), 3);
             QStringList visible;
             for (const QVariant &entry : defaults.value("sections").toList())
                 if (entry.toMap().value("visible").toBool())
@@ -2044,7 +2086,7 @@ private slots:
             changed["density"] = "compact";
             QVERIFY2(db.saveHomePreferences(changed, &error), qPrintable(error));
             QVariantMap invalid = changed;
-            invalid["version"] = 3;
+            invalid["version"] = 4;
             QVERIFY(!db.saveHomePreferences(invalid, &error));
             QCOMPARE(db.homePreferences(), changed);
             QVariantMap legacy = changed;
@@ -2057,12 +2099,14 @@ private slots:
             legacy["sections"] = oldSections;
             QVERIFY(db.saveHomePreferences(legacy, &error));
             const QVariantMap migrated = db.homePreferences();
-            QCOMPARE(migrated.value("version").toInt(), 2);
+            QCOMPARE(migrated.value("version").toInt(), 3);
             QCOMPARE(migrated.value("density").toString(), QString("compact"));
-            QCOMPARE(migrated.value("sections").toList().size(), oldSections.size() + 3);
+            QCOMPARE(migrated.value("sections").toList().size(), oldSections.size() + 4);
             for (const QVariant &entry : migrated.value("sections").toList()) {
                 const QVariantMap section = entry.toMap();
-                if (section.value("id") == "dailyMix" || section.value("id").toString().endsWith("Albums"))
+                if (section.value("id") == "suggestedAlbums")
+                    QVERIFY(!section.value("visible").toBool());
+                else if (section.value("id") == "dailyMix" || section.value("id").toString().endsWith("Albums"))
                     QVERIFY(section.value("visible").toBool());
             }
             QVariantList hidden = defaults.value("sections").toList();
@@ -2389,7 +2433,8 @@ private slots:
             {"dailyMix", "Selected for today's deterministic Daily Mix"},
             {"onThisDay", "Recorded play on this date in a previous year"},
             {"unplayedAlbums", "No recorded plays in this album group"},
-            {"favoriteAlbums", "Contains a favorite track"}
+            {"favoriteAlbums", "Contains a favorite track"},
+            {"suggestedAlbums", "Shares a library artist group with an album containing a favorite track."}
         };
         for (auto it = reasons.cbegin(); it != reasons.cend(); ++it) {
             QVariant reason;
@@ -2426,6 +2471,86 @@ private slots:
         QCOMPARE(backend.queueModel()->rowCount(), queueSize);
         QCOMPARE(queueInserts.size(), 0);
         QCOMPARE(queueRemovals.size(), 0);
+    }
+
+    void homeSuggestedAlbumCardIsAccessibleAndPreservesQueue() {
+        QTemporaryDir dir;
+        QVERIFY(QDir().mkpath(dir.filePath("data")));
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        Database db;
+        QString error;
+        QVERIFY(db.open(dir.filePath("data/omelody.sqlite3"), &error));
+        QVector<Track> tracks;
+        for (const QString &album : {QStringLiteral("Seed"), QStringLiteral("Candidate")}) {
+            Track t;
+            t.path = "/music/" + album;
+            t.title = album;
+            t.album = album;
+            t.artist = "Singer";
+            t.albumArtist = "Various Artists";
+            tracks.append(t);
+        }
+        QVERIFY(db.reconcileSource("/music", tracks, &error).id > 0);
+        const qint64 seedId = db.trackByPath("/music/Seed").id;
+        QVERIFY(db.toggleFavorite(seedId, nullptr, &error));
+        QVERIFY(db.recordPlay(db.trackByPath("/music/Candidate").id, &error));
+        Backend backend(dir.filePath("data"), true, false);
+        QVariantMap preferences = backend.homePreferences();
+        QVariantList sections = preferences["sections"].toList();
+        for (QVariant &entry : sections) {
+            QVariantMap section = entry.toMap();
+            section["visible"] = section["id"] == "suggestedAlbums";
+            entry = section;
+        }
+        preferences["sections"] = sections;
+        QVERIFY(backend.setHomePreferences(preferences));
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(5))));
+        QTRY_VERIFY(item(window->contentItem(), "homeView"));
+        auto *home = item(window->contentItem(), "homeView");
+        QTRY_COMPARE(home->property("suggestedAlbums").toList().size(), 1);
+        auto *card = item(window->contentItem(), "homeAlbumCard");
+        QVERIFY(card && card->isVisible());
+        const QString reason = "Shares a library artist group with an album containing a favorite track.";
+        QCOMPARE(card->property("reason").toString(), reason);
+        auto *accessible = QAccessible::queryAccessibleInterface(card);
+        QVERIFY(accessible);
+        QCOMPARE(accessible->role(), QAccessible::Button);
+        QVERIFY(accessible->text(QAccessible::Name).contains(reason));
+        QVERIFY(card->property("activeFocusOnTab").toBool());
+        QCOMPARE(item(card, "homeCardReason")->property("text").toString(), reason);
+        QSignalSpy requested(home, SIGNAL(albumRequested(QString,QString)));
+        backend.enqueueTrack(seedId);
+        const int queueSize = backend.queueModel()->rowCount();
+        QVERIFY(queueSize > 0);
+        QSignalSpy inserts(backend.queueModel(), &QAbstractItemModel::rowsInserted);
+        QSignalSpy removals(backend.queueModel(), &QAbstractItemModel::rowsRemoved);
+        QVERIFY(QMetaObject::invokeMethod(card, "activate"));
+        QCOMPARE(requested.size(), 1);
+        QCOMPARE(requested[0][0].toString(), QString("Candidate"));
+        QCOMPARE(requested[0][1].toString(), QString("Various Artists"));
+        QCOMPARE(backend.queueModel()->rowCount(), queueSize);
+        QCOMPARE(inserts.size(), 0);
+        QCOMPARE(removals.size(), 0);
+        QVERIFY(write(dir.filePath("danish-language"), "da\n"));
+        Translator danish(dir.filePath("danish-language"));
+        for (const char *text : {
+                 "Albums sharing a library artist group with a favorite track",
+                 "Shares a library artist group with an album containing a favorite track.",
+                 "Uses the exact library artist grouping of an album containing a favorite track. The grouping uses album artist when present, otherwise track artist. Compilation groups may include unrelated performers.",
+                 "No eligible albums share a library artist group with an album containing a favorite track."}) {
+            const QString translated = danish.translate("HomeView", text);
+            QVERIFY(!translated.isEmpty());
+            QVERIFY(translated != QString::fromUtf8(text));
+        }
     }
 
     void windowLoadsScansPlaysAndAnswersTheKeyboard() {

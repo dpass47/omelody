@@ -1,4 +1,8 @@
 {
+  "Albums sharing a library artist group with a favorite track": "Album i samme kunstnergruppe i biblioteket som et favoritnummer",
+  "Shares a library artist group with an album containing a favorite track.": "Deler kunstnergruppe i biblioteket med et album, der indeholder et favoritnummer.",
+  "Uses the exact library artist grouping of an album containing a favorite track. The grouping uses album artist when present, otherwise track artist. Compilation groups may include unrelated performers.": "Bruger den præcise kunstnergruppering i biblioteket for et album med et favoritnummer. Grupperingen bruger albumkunstneren, hvis den findes, ellers nummerets kunstner. Samlealbumgrupper kan indeholde kunstnere uden indbyrdes forbindelse.",
+  "No eligible albums share a library artist group with an album containing a favorite track.": "Ingen egnede album deler kunstnergruppe i biblioteket med et album, der indeholder et favoritnummer.",
   "Search covers all genres and clears the genre filter.": "Søgning omfatter alle genrer og fjerner genrefilteret.",
   "Explore your genres": "Udforsk dine genrer",
   "Exact genre tag groups from your library; combined tags are shown as stored.": "Præcise genregrupper fra dit bibliotek; kombinerede tags vises som gemt.",

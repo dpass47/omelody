@@ -87,7 +87,7 @@ public:
     QVector<Track> discoveryTracks(int limit = 8) const;
     QVector<Track> homeRecommendationTracks(const QString &section, int limit = 24, QString *error = nullptr,
                                              qint64 nowSeconds = -1, const QTimeZone &zone = QTimeZone()) const;
-    QVector<Album> homeRecommendationAlbums(bool favorites, int limit = 24, QString *error = nullptr) const;
+    QVector<Album> homeRecommendationAlbums(bool favorites, int limit = 24, QString *error = nullptr, bool suggestions = false) const;
     QVector<Track> duplicateTracks() const;
     ListeningStats listeningStats(int days = 0) const;
     QVariantMap listeningMilestones(QString *error = nullptr, qint64 checkpointId = 0) const;

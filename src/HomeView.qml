@@ -24,6 +24,7 @@ Item {
     property var rotationTracks: []
     property var unplayedAlbums: []
     property var favoriteAlbums: []
+    property var suggestedAlbums: []
     signal browseRequested()
     signal albumRequested(string title, string artist)
     signal genreRequested(string tag)
@@ -46,6 +47,7 @@ Item {
         case "rotation": return qsTr("Heavy rotation")
         case "unplayedAlbums": return qsTr("Albums with no recorded plays")
         case "favoriteAlbums": return qsTr("Albums containing favorites")
+        case "suggestedAlbums": return qsTr("Albums sharing a library artist group with a favorite track")
         case "milestones": return qsTr("Listening milestones")
         case "genres": return qsTr("Explore your genres")
         }
@@ -61,6 +63,7 @@ Item {
         case "onThisDay": return qsTr("Recorded plays on this local calendar date in the previous 100 years.")
         case "unplayedAlbums": return qsTr("Every track in these album groups has no recorded plays.")
         case "favoriteAlbums": return qsTr("Album groups with at least one favorite track.")
+        case "suggestedAlbums": return qsTr("Uses the exact library artist grouping of an album containing a favorite track. The grouping uses album artist when present, otherwise track artist. Compilation groups may include unrelated performers.")
         case "genres": return qsTr("Exact genre tag groups from your library; combined tags are shown as stored.")
         }
         return ""
@@ -77,6 +80,7 @@ Item {
         case "onThisDay": return qsTr("Recorded play on this date in a previous year")
         case "unplayedAlbums": return qsTr("No recorded plays in this album group")
         case "favoriteAlbums": return qsTr("Contains a favorite track")
+        case "suggestedAlbums": return qsTr("Shares a library artist group with an album containing a favorite track.")
         }
         return ""
     }
@@ -97,6 +101,7 @@ Item {
         case "rotation": return qsTr("No tracks qualify based on recorded plays in the last 30 days.")
         case "unplayedAlbums": return qsTr("No album groups without recorded plays found.")
         case "favoriteAlbums": return qsTr("No album groups containing favorites found.")
+        case "suggestedAlbums": return qsTr("No eligible albums share a library artist group with an album containing a favorite track.")
         case "genres": return qsTr("No genre tags found in your library.")
         }
         return ""
@@ -104,7 +109,7 @@ Item {
     function updateSection(index, field, value) {
         const sections = preferences.sections.map(s => ({ id: s.id, visible: s.visible, pinned: s.pinned }))
         sections[index][field] = value
-        backend.setHomePreferences({ version: 2, density: preferences.density, sections: sections })
+        backend.setHomePreferences({ version: 3, density: preferences.density, sections: sections })
     }
     function moveSection(index, delta) {
         const sections = preferences.sections.map(s => ({ id: s.id, visible: s.visible, pinned: s.pinned }))
@@ -113,7 +118,7 @@ Item {
             return
         const item = sections.splice(index, 1)[0]
         sections.splice(target, 0, item)
-        backend.setHomePreferences({ version: 2, density: preferences.density, sections: sections })
+        backend.setHomePreferences({ version: 3, density: preferences.density, sections: sections })
     }
     function displayedSections() {
         const sections = preferences.sections.slice()
@@ -152,7 +157,7 @@ Item {
             }
             return result
         }
-        const results = { recent: [], added: [], dailyMix: [], onThisDay: [], favorites: [], forgotten: [], rotation: [], discover: [], unplayedAlbums: [], favoriteAlbums: [] }
+        const results = { recent: [], added: [], dailyMix: [], onThisDay: [], favorites: [], forgotten: [], rotation: [], discover: [], unplayedAlbums: [], favoriteAlbums: [], suggestedAlbums: [] }
         // Reserve forgotten favorites before the broader favorites shelf,
         // even when the latter is displayed first.
         let forgottenReserved = false
@@ -167,7 +172,7 @@ Item {
             }
             if (s.id === "milestones" || s.id === "genres")
                 continue
-            if (s.id === "unplayedAlbums" || s.id === "favoriteAlbums") {
+            if (s.id === "unplayedAlbums" || s.id === "favoriteAlbums" || s.id === "suggestedAlbums") {
                 if (s.visible) {
                     const albums = backend.homeRecommendations[s.id] || []
                     for (let j = 0; j < albums.length && results[s.id].length < 6; ++j) {
@@ -202,6 +207,7 @@ Item {
         onThisDay = results.onThisDay
         unplayedAlbums = results.unplayedAlbums
         favoriteAlbums = results.favoriteAlbums
+        suggestedAlbums = results.suggestedAlbums
     }
     Component.onCompleted: refresh()
     onAddedPeriodChanged: applyRecommendations()
@@ -290,7 +296,7 @@ Item {
                         objectName: "homeDensity"
                         model: [qsTr("Comfortable"), qsTr("Compact")]
                         currentIndex: root.compact ? 1 : 0
-                        onActivated: backend.setHomePreferences({ version: 2, density: currentIndex === 1 ? "compact" : "comfortable", sections: root.preferences.sections })
+                        onActivated: backend.setHomePreferences({ version: 3, density: currentIndex === 1 ? "compact" : "comfortable", sections: root.preferences.sections })
                     }
                     Button { objectName: "homeResetButton"; text: qsTr("Reset Home"); onClicked: backend.resetHomePreferences() }
                 }
@@ -314,8 +320,8 @@ Item {
                 delegate: ColumnLayout {
                     required property var modelData
                     readonly property string shelfId: modelData.id
-                    readonly property bool albumShelf: modelData.id === "unplayedAlbums" || modelData.id === "favoriteAlbums"
-                    readonly property var items: modelData.id === "genres" ? (backend.homeRecommendations.genres || []) : modelData.id === "recent" ? root.recent : modelData.id === "added" ? root.added : modelData.id === "onThisDay" ? root.onThisDay : modelData.id === "dailyMix" ? root.dailyMix : modelData.id === "favorites" ? root.favorites : modelData.id === "forgotten" ? root.forgotten : modelData.id === "rotation" ? root.rotationTracks : modelData.id === "discover" ? root.discovery : modelData.id === "unplayedAlbums" ? root.unplayedAlbums : modelData.id === "favoriteAlbums" ? root.favoriteAlbums : []
+                    readonly property bool albumShelf: modelData.id === "unplayedAlbums" || modelData.id === "favoriteAlbums" || modelData.id === "suggestedAlbums"
+                    readonly property var items: modelData.id === "genres" ? (backend.homeRecommendations.genres || []) : modelData.id === "recent" ? root.recent : modelData.id === "added" ? root.added : modelData.id === "onThisDay" ? root.onThisDay : modelData.id === "dailyMix" ? root.dailyMix : modelData.id === "favorites" ? root.favorites : modelData.id === "forgotten" ? root.forgotten : modelData.id === "rotation" ? root.rotationTracks : modelData.id === "discover" ? root.discovery : modelData.id === "unplayedAlbums" ? root.unplayedAlbums : modelData.id === "favoriteAlbums" ? root.favoriteAlbums : modelData.id === "suggestedAlbums" ? root.suggestedAlbums : []
                     visible: modelData.visible
                     Layout.fillWidth: true
                     spacing: 10

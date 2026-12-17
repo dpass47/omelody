@@ -1,4 +1,8 @@
 {
+  "Albums sharing a library artist group with a favorite track": "Albums sharing a library artist group with a favorite track",
+  "Shares a library artist group with an album containing a favorite track.": "Shares a library artist group with an album containing a favorite track.",
+  "Uses the exact library artist grouping of an album containing a favorite track. The grouping uses album artist when present, otherwise track artist. Compilation groups may include unrelated performers.": "Uses the exact library artist grouping of an album containing a favorite track. The grouping uses album artist when present, otherwise track artist. Compilation groups may include unrelated performers.",
+  "No eligible albums share a library artist group with an album containing a favorite track.": "No eligible albums share a library artist group with an album containing a favorite track.",
   "Search covers all genres and clears the genre filter.": "Search covers all genres and clears the genre filter.",
   "Explore your genres": "Explore your genres",
   "Exact genre tag groups from your library; combined tags are shown as stored.": "Exact genre tag groups from your library; combined tags are shown as stored.",

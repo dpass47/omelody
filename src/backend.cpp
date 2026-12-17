@@ -1864,10 +1864,10 @@ void Backend::requestHomeRecommendations() {
                                            {"accent", track.artworkAccent}});
             result.insert(section, entries);
         }
-        for (const QString &section : {QStringLiteral("unplayedAlbums"), QStringLiteral("favoriteAlbums")}) {
+        for (const QString &section : {QStringLiteral("unplayedAlbums"), QStringLiteral("favoriteAlbums"), QStringLiteral("suggestedAlbums")}) {
             if (!visibleSections.contains(section))
                 continue;
-            const auto albums = database.homeRecommendationAlbums(section == QStringLiteral("favoriteAlbums"), 24, &error);
+            const auto albums = database.homeRecommendationAlbums(section == QStringLiteral("favoriteAlbums"), 24, &error, section == QStringLiteral("suggestedAlbums"));
             if (!error.isEmpty())
                 return QVariantMap{{QStringLiteral("_error"), error}};
             QVariantList entries;
