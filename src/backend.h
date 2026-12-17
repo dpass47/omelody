@@ -108,6 +108,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool trackSortAscending READ trackSortAscending NOTIFY libraryChanged)
     Q_PROPERTY(QString smartFilter READ smartFilter NOTIFY libraryChanged)
     Q_PROPERTY(QVariantMap homeRecommendations READ homeRecommendations NOTIFY homeRecommendationsChanged)
+    Q_PROPERTY(QString homeRecommendationsState READ homeRecommendationsState NOTIFY homeRecommendationsStateChanged)
     Q_PROPERTY(qint64 activeSourceId READ activeSourceId NOTIFY libraryChanged)
     Q_PROPERTY(QString activeSourceName READ activeSourceName NOTIFY libraryChanged)
     Q_PROPERTY(bool scanning READ scanning NOTIFY busyChanged)
@@ -321,6 +322,7 @@ public:
     Q_INVOKABLE QVariantList homeTracks(const QString &section) const;
     Q_INVOKABLE void requestHomeRecommendations();
     QVariantMap homeRecommendations() const { return m_homeRecommendations; }
+    QString homeRecommendationsState() const { return m_homeRecommendationsState; }
     Q_INVOKABLE bool setHomePreferences(const QVariantMap &preferences);
     Q_INVOKABLE void resetHomePreferences();
     Q_INVOKABLE void stopPlayback();
@@ -395,6 +397,7 @@ signals:
     void homePreferencesChanged();
     void homeHistoryChanged();
     void homeRecommendationsChanged();
+    void homeRecommendationsStateChanged();
     void playbackChanged();
     void positionChanged();
     void durationChanged();
@@ -438,7 +441,7 @@ private:
     QNetworkAccessManager *sharedNetwork();
     void applyAllAudioSettings();
     void setStatus(const QString &message);
-    void setError(const QString &message);
+    void setError(const QString &message, bool homeOwned = false);
     void clearError();
     void pushMprisStatus();
     void pushMprisMetadata();
@@ -506,6 +509,8 @@ private:
     QTimer m_settingsSaveTimer;
     QFutureWatcher<QVariantMap> m_homeRecommendationsWatcher;
     QVariantMap m_homeRecommendations;
+    QString m_homeRecommendationsState = QStringLiteral("loading");
+    void setHomeRecommendationsState(const QString &state);
     bool m_homeRecommendationsPending = false;
     bool m_homeRecommendationsInFlight = false;
     quint64 m_homeRecommendationsGeneration = 0;
@@ -543,6 +548,7 @@ private:
     bool m_scanning = false;
     QString m_statusMessage;
     QString m_errorMessage;
+    bool m_errorIsHomeOwned = false;
     QVector<PendingScan> m_pendingScans;
     QFutureWatcher<ScanOutcome> m_scanWatcher;
     std::unique_ptr<QEventLoopLocker> m_scanLocker;

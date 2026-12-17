@@ -87,6 +87,7 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
 
     const auto invalidateHome = [this] {
         ++m_homeRecommendationsGeneration;
+        setHomeRecommendationsState(QStringLiteral("loading"));
         if (m_homeRecommendationsInFlight)
             m_homeRecommendationsPending = true;
     };
@@ -114,10 +115,14 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
             return;
         }
         if (result.contains(QStringLiteral("_error"))) {
-            setError(tr("Could not load Home recommendations: %1").arg(result.value(QStringLiteral("_error")).toString()));
+            setHomeRecommendationsState(QStringLiteral("error"));
+            setError(tr("Could not load Home recommendations: %1").arg(result.value(QStringLiteral("_error")).toString()), true);
         } else {
             m_homeRecommendations = result;
             emit homeRecommendationsChanged();
+            setHomeRecommendationsState(QStringLiteral("ready"));
+            if (m_errorIsHomeOwned)
+                clearError();
         }
     });
 
@@ -1315,6 +1320,7 @@ void Backend::dismissMessages() {
         return;
     m_statusMessage.clear();
     m_errorMessage.clear();
+    m_errorIsHomeOwned = false;
     emit messagesChanged();
 }
 
@@ -1736,15 +1742,24 @@ QVariantList Backend::homeTracks(const QString &section) const {
     return result;
 }
 
+void Backend::setHomeRecommendationsState(const QString &state) {
+    if (m_homeRecommendationsState == state)
+        return;
+    m_homeRecommendationsState = state;
+    emit homeRecommendationsStateChanged();
+}
+
 void Backend::requestHomeRecommendations() {
     Q_ASSERT(QThread::currentThread() == thread());
+    setHomeRecommendationsState(QStringLiteral("loading"));
     if (m_homeRecommendationsInFlight) {
         m_homeRecommendationsPending = true;
         return;
     }
     const QString path = m_database.path();
     if (path.isEmpty()) {
-        setError(tr("Could not load Home recommendations: %1").arg(tr("No database connection")));
+        setHomeRecommendationsState(QStringLiteral("error"));
+        setError(tr("Could not load Home recommendations: %1").arg(tr("No database connection")), true);
         return;
     }
     m_homeRecommendationsInFlight = true;
@@ -2997,12 +3012,14 @@ void Backend::setStatus(const QString &message) {
     emit messagesChanged();
 }
 
-void Backend::setError(const QString &message) {
+void Backend::setError(const QString &message, bool homeOwned) {
     m_errorMessage = message;
+    m_errorIsHomeOwned = homeOwned;
     emit messagesChanged();
 }
 
 void Backend::clearError() {
+    m_errorIsHomeOwned = false;
     if (m_errorMessage.isEmpty())
         return;
     m_errorMessage.clear();

@@ -2033,6 +2033,76 @@ private slots:
         auto *home = item(window->contentItem(), "homeView");
         QTRY_COMPARE(home->property("recent").toList().size() + home->property("added").toList().size()
                          + home->property("discovery").toList().size(), 1);
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        auto *recentEmpty = item(window->contentItem(), "homeEmpty_recent");
+        QVERIFY(recentEmpty && recentEmpty->isVisible());
+        QCOMPARE(recentEmpty->property("text").toString(), QString("No recorded listening history yet."));
+        auto *favoritesEmpty = item(window->contentItem(), "homeEmpty_favorites");
+        QVERIFY(favoritesEmpty && favoritesEmpty->isVisible());
+        QCOMPARE(favoritesEmpty->property("text").toString(), QString("No favorite tracks yet."));
+        auto *trackCard = item(window->contentItem(), "homeTrackCard");
+        QVERIFY(trackCard && trackCard->isVisible());
+        backend.requestHomeRecommendations();
+        QCOMPARE(backend.homeRecommendationsState(), QString("loading"));
+        QVERIFY(!recentEmpty->isVisible());
+        QVERIFY(!trackCard->isVisible());
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        QVERIFY(recentEmpty->isVisible());
+        trackCard = item(window->contentItem(), "homeTrackCard");
+        QVERIFY(trackCard && trackCard->isVisible());
+
+        // A failed snapshot must not expose stale cards, and a successful retry
+        // clears its own banner but never an error reported by another feature.
+        const QString dbPath = dir.filePath("data/omelody.sqlite3");
+        const QString heldDbPath = dbPath + ".held";
+        QVERIFY(QFile::rename(dbPath, heldDbPath));
+        backend.requestHomeRecommendations();
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("error"));
+        QVERIFY(!trackCard->isVisible());
+        QVERIFY(backend.errorMessage().contains("Could not load Home recommendations"));
+        QVERIFY(QFile::rename(heldDbPath, dbPath));
+        backend.requestHomeRecommendations();
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        QVERIFY(backend.errorMessage().isEmpty());
+        trackCard = item(window->contentItem(), "homeTrackCard");
+        QVERIFY(trackCard && trackCard->isVisible());
+
+        QVERIFY(QFile::rename(dbPath, heldDbPath));
+        backend.requestHomeRecommendations();
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("error"));
+        QVERIFY(!trackCard->isVisible());
+        backend.importYoutubePlaylist("https://evil.example/playlist?list=x", "Test", musicDir.path());
+        const QString unrelatedError = backend.errorMessage();
+        QVERIFY(!unrelatedError.isEmpty());
+        QVERIFY(!unrelatedError.contains("Could not load Home recommendations"));
+        QVERIFY(QFile::rename(heldDbPath, dbPath));
+        backend.requestHomeRecommendations();
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        QCOMPARE(backend.errorMessage(), unrelatedError);
+        backend.dismissMessages();
+
+        // Hidden is distinct from an empty snapshot, even at narrow widths.
+        const QVariantMap savedPreferences = backend.homePreferences();
+        QVariantMap hiddenPreferences = savedPreferences;
+        QVariantList hiddenSections = hiddenPreferences.value("sections").toList();
+        for (QVariant &entry : hiddenSections) {
+            QVariantMap section = entry.toMap();
+            section["visible"] = false;
+            entry = section;
+        }
+        hiddenPreferences["sections"] = hiddenSections;
+        QVERIFY(backend.setHomePreferences(hiddenPreferences));
+        window->setWidth(360);
+        auto *allHidden = item(window->contentItem(), "homeAllHidden");
+        QVERIFY(allHidden && allHidden->isVisible());
+        auto *showCustomization = item(window->contentItem(), "homeShowCustomization");
+        QVERIFY(showCustomization && showCustomization->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(showCustomization, "click"));
+        QVERIFY(home->property("customizing").toBool());
+        QVERIFY(home->setProperty("customizing", false));
+        QVERIFY(backend.setHomePreferences(savedPreferences));
+        window->setWidth(1000);
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
         QTRY_COMPARE(home->property("dailyMix").toList().size(), 1);
         auto *period = item(window->contentItem(), "homeAddedPeriod");
         QVERIFY(period);
@@ -2100,6 +2170,10 @@ private slots:
         backend.toggleFavorite(trackId);
         QTRY_COMPARE(home->property("forgotten").toList().size(), 1);
         QVERIFY(home->property("favorites").toList().isEmpty());
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        favoritesEmpty = item(window->contentItem(), "homeEmpty_favorites");
+        QVERIFY(favoritesEmpty && favoritesEmpty->isVisible());
+        QCOMPARE(favoritesEmpty->property("text").toString(), QString("Matching items are already shown in other Home sections."));
         for (QVariant &entry : favoriteSections) {
             QVariantMap section = entry.toMap();
             if (section.value("id").toString() == "forgotten")
@@ -2131,6 +2205,10 @@ private slots:
         QVERIFY(home->setProperty("addedPeriod", "week"));
         QCOMPARE(period->property("currentIndex").toInt(), 2);
         QVERIFY(home->property("added").toList().isEmpty()); // current track remains deduplicated
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        auto *addedEmpty = item(window->contentItem(), "homeEmpty_added");
+        QVERIFY(addedEmpty && addedEmpty->isVisible());
+        QCOMPARE(addedEmpty->property("text").toString(), QString("Matching items are already shown in other Home sections."));
         QCOMPARE(backend.currentQueueItemId(), queueItem);
         QCOMPARE(backend.queueModel()->rowCount(), queueSize);
         QCOMPARE(backend.playbackStatus(), QString("playing"));

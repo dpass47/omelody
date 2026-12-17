@@ -28,6 +28,7 @@ Item {
     property bool customizing: false
     readonly property var preferences: backend.homePreferences
     readonly property bool compact: preferences.density === "compact"
+    readonly property bool allSectionsHidden: !preferences.sections.some(s => s.visible)
     property var refreshedCurrentTrackId: 0
 
     function sectionTitle(id) {
@@ -54,6 +55,25 @@ Item {
         case "dailyMix": return qsTr("A daily selection from your local library, changing at midnight UTC.")
         case "unplayedAlbums": return qsTr("Every track in these album groups has no recorded plays.")
         case "favoriteAlbums": return qsTr("Album groups with at least one favorite track.")
+        }
+        return ""
+    }
+    function emptyMessage(id) {
+        const key = id === "added" && addedPeriod !== "all" ? "added_" + addedPeriod : id
+        if ((backend.homeRecommendations[key] || []).length > 0)
+            return qsTr("Matching items are already shown in other Home sections.")
+        switch (id) {
+        case "recent": return qsTr("No recorded listening history yet.")
+        case "added": return addedPeriod === "all"
+                    ? qsTr("No recent additions to show.")
+                    : qsTr("No additions with a known import date in this period.")
+        case "discover": return qsTr("No tracks available to rediscover.")
+        case "dailyMix": return qsTr("No tracks available for your Daily Mix.")
+        case "favorites": return qsTr("No favorite tracks yet.")
+        case "forgotten": return qsTr("No favorites qualify for this section yet.")
+        case "rotation": return qsTr("No tracks qualify based on recorded plays in the last 30 days.")
+        case "unplayedAlbums": return qsTr("No album groups without recorded plays found.")
+        case "favoriteAlbums": return qsTr("No album groups containing favorites found.")
         }
         return ""
     }
@@ -204,8 +224,9 @@ Item {
             width: Math.max(0, scroller.width - 56)
             spacing: 22
             Label { text: qsTr("YOUR MUSIC"); color: root.mutedColor; font.pixelSize: 10; font.bold: true; font.letterSpacing: 1.2 }
-            RowLayout {
+            GridLayout {
                 Layout.fillWidth: true
+                columns: width < 420 ? 2 : 3
                 Label { text: qsTr("Home"); color: root.appForeground; font.pixelSize: 30; font.bold: true; Layout.fillWidth: true }
                 Button { objectName: "homeRefreshButton"; text: qsTr("Refresh"); onClicked: root.refresh() }
                 Button { objectName: "homeCustomizeButton"; text: root.customizing ? qsTr("Done") : qsTr("Customize"); onClicked: root.customizing = !root.customizing }
@@ -263,17 +284,31 @@ Item {
                     Button { objectName: "homeResetButton"; text: qsTr("Reset Home"); onClicked: backend.resetHomePreferences() }
                 }
             }
+            ColumnLayout {
+                visible: root.allSectionsHidden
+                Layout.fillWidth: true
+                Label { objectName: "homeAllHidden"; text: qsTr("All Home sections are hidden."); color: root.mutedColor; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                Button { objectName: "homeShowCustomization"; text: qsTr("Customize"); onClicked: root.customizing = true }
+            }
+            Label {
+                objectName: "homeSnapshotStatus"
+                visible: !root.allSectionsHidden && backend.homeRecommendationsState !== "ready"
+                text: backend.homeRecommendationsState === "error" ? qsTr("Home recommendations could not be loaded.") : qsTr("Loading Home recommendations…")
+                color: root.mutedColor
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
             Repeater {
                 model: root.displayedSections()
                 delegate: ColumnLayout {
                     required property var modelData
                     readonly property bool albumShelf: modelData.id === "unplayedAlbums" || modelData.id === "favoriteAlbums"
                     readonly property var items: modelData.id === "recent" ? root.recent : modelData.id === "added" ? root.added : modelData.id === "dailyMix" ? root.dailyMix : modelData.id === "favorites" ? root.favorites : modelData.id === "forgotten" ? root.forgotten : modelData.id === "rotation" ? root.rotationTracks : modelData.id === "discover" ? root.discovery : modelData.id === "unplayedAlbums" ? root.unplayedAlbums : modelData.id === "favoriteAlbums" ? root.favoriteAlbums : []
-                    visible: modelData.visible && (modelData.id === "added" || (modelData.id === "continue" ? backend.hasCurrentTrack : items.length > 0))
+                    visible: modelData.visible
                     Layout.fillWidth: true
                     spacing: 10
                     Rectangle {
-                        visible: modelData.id === "continue"
+                        visible: modelData.id === "continue" && backend.hasCurrentTrack
                         Layout.fillWidth: true
                         implicitHeight: root.compact ? 80 : 110
                         radius: 12
@@ -292,9 +327,11 @@ Item {
                             Button { objectName: "homeResumeButton"; text: backend.playing ? qsTr("Pause") : qsTr("Resume"); onClicked: backend.playing ? backend.pausePlayback() : backend.resumePlayback() }
                         }
                     }
-                    RowLayout {
-                        visible: modelData.id !== "continue"
-                        Label { text: root.sectionTitle(modelData.id); color: root.appForeground; font.pixelSize: 19; font.bold: true }
+                    GridLayout {
+                        visible: modelData.id !== "continue" || !backend.hasCurrentTrack
+                        Layout.fillWidth: true
+                        columns: width < 450 ? 1 : 2
+                        Label { text: root.sectionTitle(modelData.id); color: root.appForeground; font.pixelSize: 19; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true }
                         ComboBox {
                             objectName: modelData.id === "added" ? "homeAddedPeriod" : ""
                             visible: modelData.id === "added"
@@ -304,10 +341,17 @@ Item {
                             onActivated: root.addedPeriod = ["all", "today", "week", "month"][currentIndex]
                         }
                     }
-                    Label { visible: modelData.id === "added" && items.length === 0; text: qsTr("No additions to show for this period."); color: root.mutedColor }
-                    Label { visible: modelData.id !== "continue" && root.sectionDescription(modelData.id) !== ""; text: root.sectionDescription(modelData.id); color: root.mutedColor; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                    Label {
+                        objectName: "homeEmpty_" + modelData.id
+                        visible: modelData.id === "continue" ? !backend.hasCurrentTrack : backend.homeRecommendationsState === "ready" && items.length === 0
+                        text: modelData.id === "continue" ? qsTr("Nothing to resume yet.") : root.emptyMessage(modelData.id)
+                        color: root.mutedColor
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                    Label { visible: modelData.id !== "continue" && backend.homeRecommendationsState === "ready" && items.length > 0 && root.sectionDescription(modelData.id) !== ""; text: root.sectionDescription(modelData.id); color: root.mutedColor; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
                     GridLayout {
-                        visible: modelData.id !== "continue"
+                        visible: modelData.id !== "continue" && backend.homeRecommendationsState === "ready"
                         Layout.fillWidth: true
                         columns: Math.max(1, Math.floor(width / 220))
                         columnSpacing: 10
@@ -357,20 +401,7 @@ Item {
                     }
                 }
             }
-            Label {
-                visible: Object.keys(backend.homeRecommendations).length > 0
-                         && !root.displayedSections().some(s => s.id === "added" && s.visible)
-                         && !(backend.hasCurrentTrack && root.displayedSections().some(s => s.id === "continue" && s.visible)) && root.recent.length === 0
-                         && root.added.length === 0 && root.favorites.length === 0
-                         && root.forgotten.length === 0 && root.rotationTracks.length === 0
-                           && root.discovery.length === 0 && root.dailyMix.length === 0
-                          && root.unplayedAlbums.length === 0 && root.favoriteAlbums.length === 0
-                text: qsTr("No sections to show yet. Browse your library or customize Home.")
-                color: root.mutedColor
-                wrapMode: Text.WordWrap
-                Layout.fillWidth: true
-            }
-            Button { text: qsTr("Browse all songs"); onClicked: root.browseRequested() }
+            Button { objectName: "homeBrowseButton"; text: qsTr("Browse all songs"); onClicked: root.browseRequested() }
         }
     }
 }
