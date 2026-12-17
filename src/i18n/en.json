@@ -1,4 +1,10 @@
 {
+  "Play starts: %1 — final milestone reached": "Play starts: %1 — final milestone reached",
+  "Measured minutes: %1 — final milestone reached": "Measured minutes: %1 — final milestone reached",
+  "Listening milestones": "Listening milestones",
+  "Private, retained local history. Plays are starts, not completed listens; time is measured since tracking began. Removing tracks can reduce totals.": "Private, retained local history. Plays are starts, not completed listens; time is measured since tracking began. Removing tracks can reduce totals.",
+  "Play starts: %1 / %2": "Play starts: %1 / %2",
+  "Measured minutes: %1 / %2": "Measured minutes: %1 / %2",
   "Recently recorded play": "Recently recorded play",
   "Recently added with a known import date": "Recently added with a known import date",
   "Saved as a favorite": "Saved as a favorite",

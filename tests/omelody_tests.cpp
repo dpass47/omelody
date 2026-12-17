@@ -625,6 +625,9 @@ private slots:
         {
             Database db;
             QVERIFY2(db.open(path, &error), qPrintable(error));
+            QCOMPARE(db.listeningMilestones(&error).value("starts").toLongLong(), 0);
+            QCOMPARE(db.listeningMilestones(&error).value("milliseconds").toLongLong(), 0);
+            QVERIFY(error.isEmpty());
             Track track;
             track.path = "/music/favorite.flac";
             track.title = "Favorite";
@@ -762,6 +765,8 @@ private slots:
             QVERIFY2(db.open(path, &error), qPrintable(error));
             QCOMPARE(db.listeningStats().unmeasuredPlays, 1);
             QCOMPARE(db.listeningStats().totalSeconds, qint64(0));
+            QCOMPARE(db.listeningMilestones(&error).value("starts").toLongLong(), 1);
+            QCOMPARE(db.listeningMilestones(&error).value("milliseconds").toLongLong(), 0);
             QVERIFY(db.recordPlay(trackId, &error, &measuredId));
             QVERIFY(measuredId > 0);
             QVERIFY(db.saveListeningTime(measuredId, 12500, &error));
@@ -770,6 +775,8 @@ private slots:
             QVERIFY(!db.saveListeningTime(measuredId, -1, &error));
             QVERIFY(!db.saveListeningTime(measuredId - 1, 1000, &error)); // legacy stays unknown
             const auto stats = db.listeningStats();
+            QCOMPARE(db.listeningMilestones(&error).value("starts").toLongLong(), 2);
+            QCOMPARE(db.listeningMilestones(&error).value("milliseconds").toLongLong(), 12500);
             QCOMPARE(stats.totalPlays, 2);
             QCOMPARE(stats.unmeasuredPlays, 1);
             QCOMPARE(stats.totalSeconds, qint64(12));
@@ -785,6 +792,77 @@ private slots:
         QCOMPARE(reopened.trackById(trackId).playCount, 2);
         QVERIFY(reopened.saveListeningTime(measuredId, 15500, &error));
         QCOMPARE(reopened.listeningStats(7).totalSeconds, qint64(15));
+    }
+
+    void milestoneSnapshotKeepsCheckpointBaselineAndRespectsDeletion() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("milestones.sqlite");
+        QString error;
+        Database writer;
+        QVERIFY2(writer.open(path, &error), qPrintable(error));
+        Track track;
+        track.path = "/music/snapshot.wav";
+        track.title = "Snapshot";
+        QVERIFY(writer.reconcileSource("/music", {track}, &error).id > 0);
+        const qint64 trackId = writer.allTracks().first().id;
+        qint64 historyId = 0;
+        QVERIFY(writer.recordPlay(trackId, &error, &historyId));
+        QVERIFY(writer.saveListeningTime(historyId, 10000, &error));
+        {
+            Database reader;
+            QVERIFY2(reader.openReadOnly(path, &error), qPrintable(error));
+            QVERIFY2(reader.beginReadSnapshot(&error), qPrintable(error));
+            const auto snapshot = reader.listeningMilestones(&error, historyId);
+            QCOMPARE(snapshot.value("milliseconds").toLongLong(), 10000);
+            QCOMPARE(snapshot.value("_checkpoint").toLongLong(), 10000);
+            QVERIFY(writer.saveListeningTime(historyId, 15000, &error));
+            QVERIFY(writer.saveListeningTime(historyId, 20000, &error));
+            const auto stillSnapshot = reader.listeningMilestones(&error, historyId);
+            QCOMPARE(stillSnapshot, snapshot);
+            QCOMPARE(snapshot.value("milliseconds").toLongLong() + 20000
+                         - snapshot.value("_checkpoint").toLongLong(), 20000);
+        }
+        QCOMPARE(writer.listeningMilestones(&error, historyId).value("_checkpoint").toLongLong(), 20000);
+        sqlite3 *sql = nullptr;
+        QCOMPARE(sqlite3_open(path.toUtf8().constData(), &sql), SQLITE_OK);
+        QCOMPARE(sqlite3_exec(sql, "PRAGMA foreign_keys=ON; DELETE FROM tracks", nullptr, nullptr, nullptr), SQLITE_OK);
+        sqlite3_close(sql);
+        const auto retained = writer.listeningMilestones(&error);
+        QCOMPARE(retained.value("starts").toLongLong(), 0);
+        QCOMPARE(retained.value("milliseconds").toLongLong(), 0);
+    }
+
+    void milestoneRefreshUsesTotalAcrossTracks() {
+        QTemporaryDir dataDir;
+        QTemporaryDir musicDir;
+        QVERIFY(writeSineWav(musicDir.filePath("a.wav"), 330.0, 20.0));
+        Backend backend(dataDir.path(), true, false, new FakeFilePicker({}));
+        backend.scanFolder(musicDir.path());
+        QTRY_COMPARE_WITH_TIMEOUT(backend.totalTrackCount(), 1, 5000);
+        const qint64 track = backend.tracksModel()->trackIdAt(0);
+        qint64 previous = 0;
+        QString error;
+        QVERIFY(backend.database().recordPlay(track, &error, &previous));
+        QVERIFY(backend.database().saveListeningTime(previous, 59000, &error));
+        backend.requestHomeRecommendations();
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        QCOMPARE(backend.homeRecommendations().value("milestones").toMap().value("milliseconds").toLongLong(), 59000);
+        connect(&backend, &Backend::homeHistoryChanged, &backend, &Backend::requestHomeRecommendations);
+        backend.playLibraryTrack(track);
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        QSignalSpy changed(&backend, &Backend::homeRecommendationsChanged);
+        QSignalSpy stateChanged(&backend, &Backend::homeRecommendationsStateChanged);
+        QSignalSpy historyChanged(&backend, &Backend::homeHistoryChanged);
+        QTRY_VERIFY_WITH_TIMEOUT(backend.homeRecommendations().value("milestones").toMap().value("milliseconds").toLongLong() >= 60000, 8000);
+        QCOMPARE(changed.size(), 1);
+        QCOMPARE(stateChanged.size(), 0);
+        QCOMPARE(historyChanged.size(), 0);
+        const qint64 firstCheckpoint = backend.homeRecommendations().value("milestones").toMap().value("milliseconds").toLongLong();
+        QTRY_VERIFY_WITH_TIMEOUT(backend.homeRecommendations().value("milestones").toMap().value("milliseconds").toLongLong() > firstCheckpoint, 8000);
+        QCOMPARE(changed.size(), 1);
+        QCOMPARE(stateChanged.size(), 0);
+        QCOMPARE(historyChanged.size(), 0);
+        QVERIFY(backend.database().listeningStats().totalSeconds < 80);
     }
 
     void backendMeasuresPlaybackWithoutCreditingPausesSeeksOrRestart() {
@@ -1822,6 +1900,25 @@ private slots:
             QCOMPARE(migrated.value("version").toInt(), 2);
             QCOMPARE(migrated.value("density").toString(), QString("compact"));
             QCOMPARE(migrated.value("sections").toList().size(), oldSections.size() + 3);
+            QVariantList hidden = defaults.value("sections").toList();
+            for (QVariant &entry : hidden) {
+                QVariantMap section = entry.toMap();
+                section["visible"] = false;
+                entry = section;
+            }
+            for (int i = hidden.size() - 1; i >= 0; --i)
+                if (hidden[i].toMap().value("id") == "milestones")
+                    hidden.removeAt(i);
+            legacy["sections"] = hidden;
+            QVERIFY(db.saveHomePreferences(legacy, &error));
+            const auto migratedHidden = db.homePreferences().value("sections").toList();
+            bool foundMilestones = false;
+            for (const QVariant &entry : migratedHidden) {
+                const auto section = entry.toMap();
+                if (section.value("id") == "milestones") foundMilestones = true;
+                QCOMPARE(section.value("visible").toBool(), false);
+            }
+            QVERIFY(foundMilestones);
         }
         {
             Database db;
@@ -2138,6 +2235,47 @@ private slots:
                          + home->property("discovery").toList().size(), 1);
         QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
         auto *recentEmpty = item(window->contentItem(), "homeEmpty_recent");
+        auto *milestones = item(window->contentItem(), "homeMilestones");
+        QVERIFY(milestones && milestones->isVisible());
+        auto *starts = item(window->contentItem(), "homeMilestoneStarts");
+        auto *time = item(window->contentItem(), "homeMilestoneTime");
+        QVERIFY(starts && time);
+        QCOMPARE(starts->property("text").toString(), QString("Play starts: 0 / 1"));
+        QCOMPARE(time->property("text").toString(), QString("Measured minutes: 0 / 1"));
+        auto *startsBar = item(window->contentItem(), "homeMilestoneStartsProgress");
+        auto *timeBar = item(window->contentItem(), "homeMilestoneTimeProgress");
+        QVERIFY(startsBar && timeBar);
+        auto *startsAccessible = QAccessible::queryAccessibleInterface(startsBar);
+        auto *timeAccessible = QAccessible::queryAccessibleInterface(timeBar);
+        QVERIFY(startsAccessible && timeAccessible);
+        QCOMPARE(startsAccessible->text(QAccessible::Name), starts->property("text").toString());
+        QCOMPARE(timeAccessible->text(QAccessible::Name), time->property("text").toString());
+        QCOMPARE(timeBar->property("to").toDouble(), 1.0);
+        sqlite3 *milestoneSql = nullptr;
+        QCOMPARE(sqlite3_open(backend.database().path().toUtf8().constData(), &milestoneSql), SQLITE_OK);
+        QCOMPARE(sqlite3_exec(milestoneSql,
+            "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<999) "
+            "INSERT INTO play_history(track_id, played_at, listened_ms) SELECT (SELECT id FROM tracks LIMIT 1), 1, CASE WHEN x=1 THEN 359999999 ELSE 0 END FROM n",
+            nullptr, nullptr, nullptr), SQLITE_OK);
+        backend.requestHomeRecommendations();
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        QCOMPARE(starts->property("text").toString(), QString("Play starts: 999 / 1,000"));
+        QCOMPARE(time->property("text").toString(), QString("Measured minutes: 5,999 / 6,000"));
+        QCOMPARE(timeBar->property("to").toDouble(), 6000.0);
+        QCOMPARE(sqlite3_exec(milestoneSql, "UPDATE play_history SET listened_ms=360000000 WHERE listened_ms=359999999; INSERT INTO play_history(track_id,played_at,listened_ms) SELECT id,1,0 FROM tracks LIMIT 1", nullptr, nullptr, nullptr), SQLITE_OK);
+        backend.requestHomeRecommendations();
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        QCOMPARE(starts->property("text").toString(), QString("Play starts: 1,000 — final milestone reached"));
+        QCOMPARE(time->property("text").toString(), QString("Measured minutes: 6,000 — final milestone reached"));
+        QCOMPARE(sqlite3_exec(milestoneSql, "UPDATE play_history SET listened_ms=360060000 WHERE listened_ms=360000000; INSERT INTO play_history(track_id,played_at,listened_ms) SELECT id,1,0 FROM tracks LIMIT 1", nullptr, nullptr, nullptr), SQLITE_OK);
+        backend.requestHomeRecommendations();
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        QCOMPARE(starts->property("text").toString(), QString("Play starts: 1,001 — final milestone reached"));
+        QCOMPARE(time->property("text").toString(), QString("Measured minutes: 6,001 — final milestone reached"));
+        QCOMPARE(sqlite3_exec(milestoneSql, "DELETE FROM play_history", nullptr, nullptr, nullptr), SQLITE_OK);
+        sqlite3_close(milestoneSql);
+        backend.requestHomeRecommendations();
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
         QVERIFY(recentEmpty && recentEmpty->isVisible());
         QCOMPARE(recentEmpty->property("text").toString(), QString("No recorded listening history yet."));
         auto *favoritesEmpty = item(window->contentItem(), "homeEmpty_favorites");
@@ -2147,6 +2285,7 @@ private slots:
         QVERIFY(trackCard && trackCard->isVisible());
         backend.requestHomeRecommendations();
         QCOMPARE(backend.homeRecommendationsState(), QString("loading"));
+        QVERIFY(!milestones->isVisible());
         QVERIFY(!recentEmpty->isVisible());
         QVERIFY(!trackCard->isVisible());
         QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
@@ -2252,6 +2391,8 @@ private slots:
         QTRY_VERIFY(item(window->contentItem(), "homeSectionVisible_continue")->hasActiveFocus());
         QVERIFY(!backend.hasCurrentTrack());
         backend.resetHomePreferences();
+        QCOMPARE(backend.homePreferences(), savedPreferences);
+        QTRY_VERIFY(item(window->contentItem(), "homeMilestones")->isVisible());
         QVERIFY(QMetaObject::invokeMethod(customize, "click"));
 
         // Favorite-change notifications refresh the asynchronous Home data.

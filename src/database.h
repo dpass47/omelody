@@ -88,6 +88,7 @@ public:
     QVector<Album> homeRecommendationAlbums(bool favorites, int limit = 24, QString *error = nullptr) const;
     QVector<Track> duplicateTracks() const;
     ListeningStats listeningStats(int days = 0) const;
+    QVariantMap listeningMilestones(QString *error = nullptr, qint64 checkpointId = 0) const;
     QVariantMap homePreferences() const;
     bool saveHomePreferences(const QVariantMap &preferences, QString *error = nullptr);
 

@@ -121,3 +121,12 @@ cmake --install build --prefix ~/.local
 ```
 
 An Arch Linux packaging recipe is also included in [packaging/PKGBUILD](packaging/PKGBUILD).
+
+# Listening milestones
+
+Home shows private progress based on retained local play starts and measured
+listening time. Removing tracks can remove their history and reduce these totals.
+Starts do not mean a track was completed. Older listening
+history has no measured duration and is never estimated; time only accumulates
+since duration tracking was introduced. Milestones can be hidden, pinned, or
+reordered in Home customization.

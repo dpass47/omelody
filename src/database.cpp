@@ -19,7 +19,7 @@ QVariantMap defaultHomePreferences() {
     for (const QString &id : {QStringLiteral("continue"), QStringLiteral("recent"),
                               QStringLiteral("added"), QStringLiteral("onThisDay"), QStringLiteral("dailyMix"), QStringLiteral("favorites"),
                               QStringLiteral("forgotten"), QStringLiteral("rotation"), QStringLiteral("discover"),
-                              QStringLiteral("unplayedAlbums"), QStringLiteral("favoriteAlbums")})
+                              QStringLiteral("unplayedAlbums"), QStringLiteral("favoriteAlbums"), QStringLiteral("milestones")})
         sections.append(QVariantMap{{"id", id}, {"visible", true}, {"pinned", false}});
     return {{"version", 2}, {"density", "comfortable"}, {"sections", sections}};
 }
@@ -33,7 +33,7 @@ bool validHomePreferences(const QJsonObject &object) {
     if (!object.value("sections").isArray())
         return false;
     const QJsonArray sections = object.value("sections").toArray();
-    const QSet<QString> allowed = {"continue", "recent", "added", "onThisDay", "dailyMix", "favorites", "forgotten", "rotation", "discover", "unplayedAlbums", "favoriteAlbums"};
+    const QSet<QString> allowed = {"continue", "recent", "added", "onThisDay", "dailyMix", "favorites", "forgotten", "rotation", "discover", "unplayedAlbums", "favoriteAlbums", "milestones"};
     QSet<QString> seen;
     for (const QJsonValue &value : sections) {
         if (!value.isObject())
@@ -613,6 +613,25 @@ bool Database::migrate(QString *error) {
     return true;
 }
 
+QVariantMap Database::listeningMilestones(QString *error, qint64 checkpointId) const {
+    QMutexLocker lock(&m_mutex);
+    if (error) error->clear();
+    if (!m_db) {
+        if (error) *error = QStringLiteral("No database connection");
+        return {};
+    }
+    Stmt query(m_db, "SELECT COUNT(*), COALESCE(SUM(listened_ms), 0), "
+                     "COALESCE(MAX(CASE WHEN id = ?1 THEN listened_ms END), 0) FROM play_history");
+    if (query.valid())
+        query.bindInt64(1, checkpointId);
+    if (!query.valid() || query.step() != SQLITE_ROW) {
+        if (error) *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+        return {};
+    }
+    return {{"starts", query.colInt64(0)}, {"milliseconds", query.colInt64(1)},
+            {"_checkpoint", query.colInt64(2)}};
+}
+
 QVariantMap Database::homePreferences() const {
     QMutexLocker lock(&m_mutex);
     if (!m_db)
@@ -629,8 +648,12 @@ QVariantMap Database::homePreferences() const {
     for (const QVariant &item : sections)
         existing.insert(item.toMap().value("id").toString());
     for (const QVariant &item : defaultHomePreferences().value("sections").toList()) {
-        if (!existing.contains(item.toMap().value("id").toString()))
-            sections.append(item);
+        QVariantMap section = item.toMap();
+        if (!existing.contains(section.value("id").toString())) {
+            if (section.value("id").toString() == "milestones")
+                section.insert("visible", false);
+            sections.append(section);
+        }
     }
     result.insert("sections", sections);
     result.insert("version", 2);

@@ -105,7 +105,7 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
             requestHomeRecommendations();
             return;
         }
-        const QVariantMap result = m_homeRecommendationsWatcher.result();
+        QVariantMap result = m_homeRecommendationsWatcher.result();
         if (m_homeRecommendationsJobGeneration != m_homeRecommendationsGeneration)
             return;
         const QTimeZone zone = QTimeZone::systemTimeZone();
@@ -119,6 +119,13 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
             setHomeRecommendationsState(QStringLiteral("error"));
             setError(tr("Could not load Home recommendations: %1").arg(result.value(QStringLiteral("_error")).toString()), true);
         } else {
+            QVariantMap milestones = result.value(QStringLiteral("milestones")).toMap();
+            const qint64 snapshotId = result.take(QStringLiteral("_historyId")).toLongLong();
+            const qint64 checkpoint = milestones.take(QStringLiteral("_checkpoint")).toLongLong();
+            if (snapshotId > 0 && snapshotId == m_listeningHistoryId)
+                milestones[QStringLiteral("milliseconds")] = milestones.value(QStringLiteral("milliseconds")).toLongLong()
+                    + qMax(qint64(0), m_savedListenedMs - checkpoint);
+            result.insert(QStringLiteral("milestones"), milestones);
             m_homeRecommendations = result;
             emit homeRecommendationsChanged();
             setHomeRecommendationsState(QStringLiteral("ready"));
@@ -1656,9 +1663,21 @@ void Backend::flushListeningTime() {
     if (m_listeningHistoryId <= 0 || m_savedListenedMs == m_listenedMs)
         return;
     QString error;
-    if (m_database.saveListeningTime(m_listeningHistoryId, m_listenedMs, &error))
+    if (m_database.saveListeningTime(m_listeningHistoryId, m_listenedMs, &error)) {
+        const qint64 delta = m_listenedMs - m_savedListenedMs;
         m_savedListenedMs = m_listenedMs;
-    else if (!error.isEmpty())
+        if (!m_homeRecommendationsInFlight && m_homeRecommendationsState == QStringLiteral("ready")) {
+            QVariantMap milestones = m_homeRecommendations.value(QStringLiteral("milestones")).toMap();
+            const qint64 previous = milestones.value(QStringLiteral("milliseconds")).toLongLong();
+            const qint64 total = previous + delta;
+            milestones.insert(QStringLiteral("milliseconds"), total);
+            m_homeRecommendations.insert(QStringLiteral("milestones"), milestones);
+            // Update the aggregate cache on every checkpoint, but only wake
+            // the view when its displayed whole-minute value changes.
+            if (previous / 60000 != total / 60000)
+                emit homeRecommendationsChanged();
+        }
+    } else if (!error.isEmpty())
         setError(error);
 }
 
@@ -1699,6 +1718,7 @@ void Backend::finishListening(bool naturalEnd) {
     m_listeningHistoryId = 0;
     m_listenedMs = 0;
     m_savedListenedMs = 0;
+    emit homeHistoryChanged();
 }
 
 bool Backend::setHomePreferences(const QVariantMap &preferences) {
@@ -1716,7 +1736,7 @@ void Backend::resetHomePreferences() {
     for (const QString &id : {QStringLiteral("continue"), QStringLiteral("recent"),
                               QStringLiteral("added"), QStringLiteral("onThisDay"), QStringLiteral("dailyMix"), QStringLiteral("favorites"),
                               QStringLiteral("forgotten"), QStringLiteral("rotation"), QStringLiteral("discover"),
-                              QStringLiteral("unplayedAlbums"), QStringLiteral("favoriteAlbums")})
+                              QStringLiteral("unplayedAlbums"), QStringLiteral("favoriteAlbums"), QStringLiteral("milestones")})
         sections.append(QVariantMap{{"id", id}, {"visible", true}, {"pinned", false}});
     setHomePreferences({{"version", 2}, {"density", "comfortable"}, {"sections", sections}});
 }
@@ -1779,17 +1799,22 @@ void Backend::requestHomeRecommendations() {
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     const QTimeZone zone = QTimeZone::systemTimeZone();
     const QDateTime localNow = QDateTime::fromSecsSinceEpoch(now, zone);
+    const qint64 historyId = m_listeningHistoryId;
     m_homeJobZone = zone;
     m_homeJobDate = localNow.date();
     m_homeJobUtcDay = now / 86400;
-    m_homeRecommendationsWatcher.setFuture(QtConcurrent::run([path, now, localNow, zone] {
+    m_homeRecommendationsWatcher.setFuture(QtConcurrent::run([path, now, localNow, zone, historyId] {
         QVariantMap result;
         result.insert(QStringLiteral("_day"), now / 86400);
         result.insert(QStringLiteral("_localDate"), localNow.date());
         result.insert(QStringLiteral("_timeZone"), QString::fromUtf8(zone.id()));
+        result.insert(QStringLiteral("_historyId"), historyId);
         Database database;
         QString error;
         if (!database.openReadOnly(path, &error) || !database.beginReadSnapshot(&error))
+            return QVariantMap{{QStringLiteral("_error"), error}};
+        result.insert(QStringLiteral("milestones"), database.listeningMilestones(&error, historyId));
+        if (!error.isEmpty())
             return QVariantMap{{QStringLiteral("_error"), error}};
         for (const QString &section : {QStringLiteral("recent"), QStringLiteral("added"),
                                        QStringLiteral("favorites"), QStringLiteral("forgotten"),

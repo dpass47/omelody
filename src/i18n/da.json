@@ -1,4 +1,10 @@
 {
+  "Play starts: %1 — final milestone reached": "Startede afspilninger: %1 — sidste milepæl nået",
+  "Measured minutes: %1 — final milestone reached": "Målte minutter: %1 — sidste milepæl nået",
+  "Listening milestones": "Lyttemilepæle",
+  "Private, retained local history. Plays are starts, not completed listens; time is measured since tracking began. Removing tracks can reduce totals.": "Privat, bevaret lokal historik. Afspilninger er starter, ikke gennemførte lyt; tiden måles, siden registreringen begyndte. Fjernelse af numre kan mindske tallene.",
+  "Play starts: %1 / %2": "Startede afspilninger: %1 / %2",
+  "Measured minutes: %1 / %2": "Målte minutter: %1 / %2",
   "Recently recorded play": "Nyligt registreret afspilning",
   "Recently added with a known import date": "Nyligt tilføjet med kendt importdato",
   "Saved as a favorite": "Gemt som favorit",

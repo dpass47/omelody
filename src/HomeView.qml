@@ -45,6 +45,7 @@ Item {
         case "rotation": return qsTr("Heavy rotation")
         case "unplayedAlbums": return qsTr("Albums with no recorded plays")
         case "favoriteAlbums": return qsTr("Albums containing favorites")
+        case "milestones": return qsTr("Listening milestones")
         }
         return ""
     }
@@ -160,6 +161,8 @@ Item {
                     results.dailyMix = (backend.homeRecommendations.dailyMix || []).slice(0, 8)
                 continue
             }
+            if (s.id === "milestones")
+                continue
             if (s.id === "unplayedAlbums" || s.id === "favoriteAlbums") {
                 if (s.visible) {
                     const albums = backend.homeRecommendations[s.id] || []
@@ -348,15 +351,53 @@ Item {
                     }
                     Label {
                         objectName: "homeEmpty_" + modelData.id
-                        visible: modelData.id === "continue" ? !backend.hasCurrentTrack : backend.homeRecommendationsState === "ready" && items.length === 0
+                        visible: modelData.id !== "milestones" && (modelData.id === "continue" ? !backend.hasCurrentTrack : backend.homeRecommendationsState === "ready" && items.length === 0)
                         text: modelData.id === "continue" ? qsTr("Nothing to resume yet.") : root.emptyMessage(modelData.id)
                         color: root.mutedColor
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }
                     Label { visible: modelData.id !== "continue" && backend.homeRecommendationsState === "ready" && items.length > 0 && root.sectionDescription(modelData.id) !== ""; text: root.sectionDescription(modelData.id); color: root.mutedColor; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                    ColumnLayout {
+                        id: milestonePanel
+                        objectName: modelData.id === "milestones" ? "homeMilestones" : ""
+                        visible: modelData.id === "milestones" && backend.homeRecommendationsState === "ready"
+                        Layout.fillWidth: true
+                        readonly property var stats: backend.homeRecommendations.milestones || ({ starts: 0, milliseconds: 0 })
+                        function target(value, levels) {
+                            for (let i = 0; i < levels.length; ++i)
+                                if (value < levels[i]) return levels[i]
+                            return levels[levels.length - 1]
+                        }
+                        Label {
+                            text: qsTr("Private, retained local history. Plays are starts, not completed listens; time is measured since tracking began. Removing tracks can reduce totals.")
+                            color: root.mutedColor
+                            wrapMode: Text.WordWrap
+                            Layout.fillWidth: true
+                        }
+                        Label {
+                            id: startsLabel
+                            objectName: modelData.id === "milestones" ? "homeMilestoneStarts" : ""
+                            text: parent.stats.starts >= 1000
+                                  ? qsTr("Play starts: %1 — final milestone reached").arg(Number(parent.stats.starts).toLocaleString(Qt.locale(), 'f', 0))
+                                  : qsTr("Play starts: %1 / %2").arg(Number(parent.stats.starts).toLocaleString(Qt.locale(), 'f', 0)).arg(parent.target(parent.stats.starts, [1, 10, 50, 100, 500, 1000]).toLocaleString(Qt.locale(), 'f', 0))
+                            color: root.appForeground
+                            Layout.fillWidth: true
+                        }
+                        ProgressBar { objectName: modelData.id === "milestones" ? "homeMilestoneStartsProgress" : ""; Layout.fillWidth: true; Accessible.name: startsLabel.text; from: 0; to: milestonePanel.target(milestonePanel.stats.starts, [1, 10, 50, 100, 500, 1000]); value: Math.min(to, milestonePanel.stats.starts) }
+                        Label {
+                            id: timeLabel
+                            objectName: modelData.id === "milestones" ? "homeMilestoneTime" : ""
+                            text: parent.stats.milliseconds >= 360000000
+                                  ? qsTr("Measured minutes: %1 — final milestone reached").arg(Math.floor(parent.stats.milliseconds / 60000).toLocaleString(Qt.locale(), 'f', 0))
+                                  : qsTr("Measured minutes: %1 / %2").arg(Math.floor(parent.stats.milliseconds / 60000).toLocaleString(Qt.locale(), 'f', 0)).arg((parent.target(parent.stats.milliseconds, [60000, 600000, 3600000, 36000000, 360000000]) / 60000).toLocaleString(Qt.locale(), 'f', 0))
+                            color: root.appForeground
+                            Layout.fillWidth: true
+                        }
+                        ProgressBar { objectName: modelData.id === "milestones" ? "homeMilestoneTimeProgress" : ""; Layout.fillWidth: true; Accessible.name: timeLabel.text; from: 0; to: milestonePanel.target(milestonePanel.stats.milliseconds, [60000, 600000, 3600000, 36000000, 360000000]) / 60000; value: Math.min(to, milestonePanel.stats.milliseconds / 60000) }
+                    }
                     GridLayout {
-                        visible: modelData.id !== "continue" && backend.homeRecommendationsState === "ready"
+                        visible: modelData.id !== "continue" && modelData.id !== "milestones" && backend.homeRecommendationsState === "ready"
                         Layout.fillWidth: true
                         columns: Math.max(1, Math.floor(width / 220))
                         columnSpacing: 10
