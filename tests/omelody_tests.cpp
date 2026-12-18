@@ -288,6 +288,54 @@ private slots:
         wheel(QPoint(0, -20), QPoint(0, -120), &touchpad);
         QCOMPARE(scroll->property("contentY").toDouble(), 29.0);
     }
+    void trackListWheelAndScrollbarAllowNavigation() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("data"), true, false);
+        backend.setReducedMotion(true);
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import "."
+            Window {
+                width: 800; height: 400; visible: true
+                ListModel { id: tracks }
+                function clearTracks() { tracks.clear() }
+                Component.onCompleted: {
+                    for (let i = 0; i < 100; ++i)
+                        tracks.append({trackId: i + 1, title: "Song " + i, artist: "Artist",
+                                       album: "Album", trackNumber: i + 1, durationSeconds: 180,
+                                       artworkUrl: "", artworkAccent: "", favorite: false})
+                }
+                TrackListView { anchors.fill: parent; model: tracks }
+            }
+        )", QUrl("qrc:/TrackListTest.qml"));
+        QScopedPointer<QObject> instance(component.create());
+        QVERIFY2(instance, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(instance.data());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *list = window->findChild<QQuickItem *>("trackList");
+        auto *bar = window->findChild<QQuickItem *>("trackScrollBar");
+        QVERIFY(list && bar);
+        QTRY_VERIFY(bar->isVisible());
+        const QPointF local = list->mapToScene(QPointF(300, 80));
+        QWheelEvent wheel(local, window->mapToGlobal(local.toPoint()), QPoint(0, -5), QPoint(0, -120),
+                          Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(window, &wheel);
+        QCOMPARE(list->property("contentY").toDouble(), 336.0);
+        const QPointF start = bar->mapToScene(QPointF(bar->width() / 2, 10));
+        const QPointF finish = bar->mapToScene(QPointF(bar->width() / 2, bar->height() - 10));
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, start.toPoint());
+        QTest::mouseMove(window, finish.toPoint(), 50);
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, finish.toPoint());
+        QVERIFY(list->property("contentY").toDouble() > 1000.0);
+        QVERIFY(QMetaObject::invokeMethod(window, "clearTracks"));
+        QTRY_VERIFY(!bar->isVisible());
+    }
     void youtubeImportIndexesCompletedDownloadsInOrder() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

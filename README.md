@@ -69,7 +69,9 @@ omelody status [--json]     # Print current playback status or compact JSON
 ## Keyboard Shortcuts
 
 Discrete mouse-wheel scrolling travels 50% farther than the original default;
-precision touchpad pixel scrolling is unchanged.
+precision touchpad pixel scrolling is unchanged. Track lists also keep a
+draggable scrollbar visible when there are more songs than fit on screen.
+Use search (`Ctrl+F`) to find a specific track, artist, or album.
 
 | Key | Action |
 | :--- | :--- |

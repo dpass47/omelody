@@ -198,9 +198,17 @@ Item {
             model: root.model
             bottomMargin: root.selectedIds.length > 1 ? 64 : 8
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: ScrollBar {
+                id: trackScrollBar
+                objectName: "trackScrollBar"
+                policy: ScrollBar.AlwaysOn
+                visible: list.contentHeight > list.height
+                width: 14
+                onPressedChanged: if (pressed) wheelScroll.cancel()
+            }
 
             SmoothWheelScroll {
+                id: wheelScroll
                 flickable: list
                 stepSize: 224
                 duration: 165
@@ -223,7 +231,7 @@ Item {
                 readonly property bool isCurrent: trackId === root.currentTrackId
                 readonly property bool selected: root.selectedIds.indexOf(trackId) >= 0
 
-                width: ListView.view.width
+                width: ListView.view.width - (trackScrollBar.visible ? trackScrollBar.width : 0)
                 height: 56
                 radius: 6
                 color: {
