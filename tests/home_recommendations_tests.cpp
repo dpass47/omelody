@@ -1,10 +1,12 @@
 #include "../src/homerecommendations.h"
+#include "../src/database.h"
 
 #include <sqlite3.h>
 
 #include <QSet>
 #include <QDateTime>
 #include <QTimeZone>
+#include <QTemporaryDir>
 
 #include <cassert>
 
@@ -192,4 +194,129 @@ int main() {
     assert(sqlite3_exec(db, "DROP TABLE favorites", nullptr, nullptr, nullptr) == SQLITE_OK);
     assert(trackIds(db, Shelf::Favorites, 1, now, &error).isEmpty() && !error.isEmpty());
     sqlite3_close(db);
+
+    QTemporaryDir dir;
+    assert(dir.isValid());
+    const QString path = dir.filePath("library.db");
+    {
+        Database library;
+        assert(library.open(path, &error));
+    }
+    // Recreate the previous schema version and exercise the upgrade.
+    sqlite3 *disk = nullptr;
+    assert(sqlite3_open(path.toUtf8().constData(), &disk) == SQLITE_OK);
+    assert(sqlite3_exec(disk, "ALTER TABLE tracks DROP COLUMN album_artist_override;"
+                              "DELETE FROM schema_migrations WHERE version=16;",
+                        nullptr, nullptr, nullptr) == SQLITE_OK);
+    sqlite3_close(disk);
+    Database library;
+    assert(library.open(path, &error));
+    Track a, b, c;
+    a.path = dir.filePath("a"); a.title = "One"; a.artist = "Singer A"; a.album = "Shared";
+    b.path = dir.filePath("b"); b.title = "Two"; b.artist = "Singer B"; b.album = "Shared"; b.artworkPath = "cover-b";
+    c.path = dir.filePath("c"); c.title = "Three"; c.artist = "Singer C"; c.album = "Shared";
+    const auto source = library.reconcileSource(dir.path(), {a, b, c}, &error);
+    assert(source.id > 0);
+    a = library.trackByPath(a.path); b = library.trackByPath(b.path); c = library.trackByPath(c.path);
+    assert(library.albums().size() == 3);
+    assert(library.setAlbumArtistOverride({a.id, b.id}, "Ensemble", &error));
+    assert(library.albumArtistOverride(a.id) == "Ensemble");
+    assert(library.albumArtistOverride(c.id).isEmpty());
+    assert(library.albums().size() == 2);
+    assert(library.albumTracks("Shared", "Ensemble").size() == 2);
+    assert(library.artistTracks("Ensemble").size() == 2);
+    assert(library.artistAlbums("Ensemble").first().trackCount == 2);
+    assert(library.search("Ensemble").tracks.size() == 2);
+    assert(library.search("Ensemble").albums.first().trackCount == 2);
+    assert(library.search("Ensemble").artists.first().trackCount == 2);
+    const auto featuredSearch = library.search("Singer A");
+    assert(featuredSearch.tracks.size() == 1);
+    assert(featuredSearch.albums.size() == 1 && featuredSearch.albums.first().trackCount == 2);
+    assert(featuredSearch.albums.first().artworkPath == "cover-b");
+    assert(featuredSearch.artists.size() == 1 && featuredSearch.artists.first().trackCount == 2);
+    assert(library.setAlbumArtwork("Shared", "Ensemble", "cover", "accent", &error));
+    assert(library.trackById(a.id).artworkPath == "cover");
+    assert(library.trackById(c.id).artworkPath.isEmpty());
+    assert(library.setTracksFavorite({a.id, b.id}, true, &error) == 2);
+    assert(library.homeRecommendationAlbums(true).first().trackCount == 2);
+    assert(library.recordPlay(a.id, &error));
+    assert(library.recordPlay(b.id, &error));
+    const auto stats = library.listeningStats();
+    assert(stats.totalPlays == 2 && stats.uniqueArtists == 1);
+    assert(stats.topArtists.size() == 1 && stats.topArtists.first().name == "Ensemble");
+    assert(stats.topAlbums.size() == 1 && stats.topAlbums.first().artist == "Ensemble");
+    {
+        Database reader;
+        assert(reader.openReadOnly(path, &error));
+        assert(reader.albumArtistOverride(a.id) == "Ensemble");
+        assert(reader.albumTracks("Shared", "Ensemble").size() == 2);
+        assert(!reader.setAlbumArtistOverride({a.id}, "Wrong", &error) && !error.isEmpty());
+        assert(library.albumArtistOverride(a.id) == "Ensemble");
+    }
+    assert(!library.setAlbumArtistOverride({a.id, 999999}, "Wrong", &error) && !error.isEmpty());
+    assert(library.albumTracks("Shared", "Ensemble").size() == 2);
+    assert(!library.setAlbumArtistOverride({0}, "Wrong", &error));
+    assert(!library.setAlbumArtistOverride({a.id}, "   ", &error));
+    assert(!library.setAlbumArtistOverride({a.id}, QString(513, 'x'), &error));
+    assert(!library.setAlbumArtistOverride({}, "x", &error));
+    assert(library.reconcileSource(dir.path(), {a, b, c}, &error).id == source.id);
+    assert(library.albumTracks("Shared", "Ensemble").size() == 2);
+    assert(library.trackById(a.id).albumArtist.isEmpty());
+    assert(library.setAlbumArtistOverride({a.id, b.id}, "", &error));
+    assert(library.albumArtistOverride(a.id).isEmpty());
+    assert(library.albums().size() == 3);
+    assert(library.setAlbumArtistOverride({a.id}, "Ensemble", &error));
+    assert(library.reconcileSource(dir.path(), {b, c}, &error).id == source.id);
+    bool found = true;
+    library.trackById(a.id, &found);
+    assert(!found);
+    assert(!library.setAlbumArtistOverride({a.id}, "", &error));
+
+    Database identity;
+    assert(identity.open(dir.filePath("identity.db"), &error));
+    Track x, y, z;
+    x.path = dir.filePath("x"); x.title = "X"; x.artist = "Raw X"; x.album = "Album";
+    y.path = dir.filePath("y"); y.title = "Y"; y.artist = "Raw Y"; y.album = "album";
+    z.path = dir.filePath("z"); z.title = "Z"; z.artist = "Raw Z"; z.album = " Album ";
+    assert(identity.reconcileSource(dir.path(), {x, y, z}, &error).id > 0);
+    x = identity.trackByPath(x.path); y = identity.trackByPath(y.path); z = identity.trackByPath(z.path);
+    assert(identity.setAlbumArtistOverride({x.id}, "Band", &error));
+    assert(identity.setAlbumArtistOverride({y.id}, "band", &error));
+    assert(identity.setAlbumArtistOverride({z.id}, " Band ", &error));
+    qint64 historyId = 0;
+    assert(identity.recordPlay(x.id, &error, &historyId));
+    assert(identity.saveListeningTime(historyId, 12345, &error));
+    assert(identity.recordPlay(y.id, &error));
+    assert(identity.recordPlay(z.id, &error));
+    const auto exactStats = identity.listeningStats();
+    assert(exactStats.totalPlays == 3 && exactStats.totalSeconds == 12);
+    assert(exactStats.uniqueArtists == 3 && exactStats.topArtists.size() == 3);
+    assert(exactStats.topAlbums.size() == 3);
+    for (const auto &artist : exactStats.topArtists) {
+        const auto tracks = identity.artistTracks(artist.name);
+        assert(tracks.size() == 1 && artist.plays == 1);
+    }
+    for (const auto &album : exactStats.topAlbums) {
+        const auto tracks = identity.albumTracks(album.title, album.artist);
+        assert(tracks.size() == 1 && album.plays == 1);
+        assert((album.title == "Album" && album.artist == "Band" && tracks.first().id == x.id)
+            || (album.title == "album" && album.artist == "band" && tracks.first().id == y.id)
+            || (album.title == " Album " && album.artist == " Band " && tracks.first().id == z.id));
+    }
+    Database unknown;
+    assert(unknown.open(dir.filePath("unknown.db"), &error));
+    Track tagged, missing;
+    tagged.path = dir.filePath("tagged"); tagged.title = "Tagged";
+    tagged.artist = "Unknown artist"; tagged.album = "Tagged album";
+    missing.path = dir.filePath("missing"); missing.title = "Missing"; missing.album = "Missing album";
+    assert(unknown.reconcileSource(dir.path(), {tagged, missing}, &error).id > 0);
+    tagged = unknown.trackByPath(tagged.path);
+    missing = unknown.trackByPath(missing.path);
+    assert(unknown.recordPlay(tagged.id, &error));
+    assert(unknown.recordPlay(missing.id, &error));
+    const auto unknownStats = unknown.listeningStats();
+    assert(unknownStats.totalPlays == 2 && unknownStats.uniqueArtists == 1);
+    assert(unknownStats.topArtists.size() == 1);
+    assert(unknownStats.topArtists.first().name == "Unknown artist");
+    assert(unknownStats.topArtists.first().plays == 1);
 }

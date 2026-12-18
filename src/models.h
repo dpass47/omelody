@@ -215,6 +215,7 @@ public:
     const QVector<Track> &tracks() const { return m_tracks; }
     Q_INVOKABLE qint64 trackIdAt(int index) const;
     Q_INVOKABLE int indexOfTrackId(qint64 id) const;
+    Q_INVOKABLE QVariantList filterTrackIds(const QVariantList &ids) const;
 
 signals:
     void countChanged();

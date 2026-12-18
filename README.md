@@ -160,6 +160,7 @@ reordered in Home customization.
 - [Historical project milestones](docs/PROJECT_HISTORY.md)
 - [Discover status and historical audit](docs/discover/ROADMAP.md)
 - [Home recommendation behavior](docs/discover/HOME_RECOMMENDATIONS.md)
+- [Album grouping corrections](docs/ALBUM_GROUPING.md)
 - [Performance notes](docs/discover/PERFORMANCE.md)
 - [Project handoff](docs/HANDOFF.md)
 - [Website and GitHub Pages](docs/WEBSITE.md)

@@ -134,6 +134,11 @@ Item {
             wheelScroll.cancel()
         }
         function onModelReset() {
+            root.anchorIndex = -1
+            if (root.selectedIds.length > 0) {
+                root.selectedIds = root.model && root.model.filterTrackIds
+                        ? root.model.filterTrackIds(root.selectedIds) : []
+            }
             const generation = root.resetGeneration
             const model = root.model
             const trackId = root.resetTrackId

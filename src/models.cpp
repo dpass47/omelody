@@ -97,6 +97,26 @@ int TrackListModel::indexOfTrackId(qint64 id) const {
     return -1;
 }
 
+QVariantList TrackListModel::filterTrackIds(const QVariantList &ids) const {
+    if (ids.isEmpty())
+        return {};
+
+    QSet<qint64> visibleIds;
+    visibleIds.reserve(m_tracks.size());
+    for (const Track &track : m_tracks)
+        visibleIds.insert(track.id);
+
+    QVariantList filtered;
+    filtered.reserve(ids.size());
+    for (const QVariant &id : ids) {
+        bool ok = false;
+        const qint64 trackId = id.toLongLong(&ok);
+        if (ok && visibleIds.contains(trackId))
+            filtered.append(id);
+    }
+    return filtered;
+}
+
 void TrackListModel::setFavoriteIds(const QSet<qint64> &ids, bool emitSignal) {
     m_favorites = ids;
     if (emitSignal && !m_tracks.isEmpty())

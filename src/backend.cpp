@@ -204,7 +204,12 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
             scanFolder(path);
         }
     });
-    connect(m_picker, &FilePicker::canceled, this, [this] { m_choosingYoutubeDestination = false; });
+    connect(m_picker, &FilePicker::canceled, this, [this] {
+        m_choosingYoutubeDestination = false;
+        m_pendingCoverPicker = false;
+        m_pendingCoverAlbumTitle.clear();
+        m_pendingCoverAlbumArtist.clear();
+    });
     connect(m_picker, &FilePicker::fileChosen, this, [this](const QString &purpose, const QString &path) {
         if (purpose == QStringLiteral("import_m3u")) {
             importPlaylistFile(path);
@@ -215,10 +220,14 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
             setAlbumCoverFile(m_pendingCoverAlbumTitle, m_pendingCoverAlbumArtist, path);
             m_pendingCoverAlbumTitle.clear();
             m_pendingCoverAlbumArtist.clear();
+            m_pendingCoverPicker = false;
         }
     });
     connect(m_picker, &FilePicker::failed, this, [this](const QString &error) {
         m_choosingYoutubeDestination = false;
+        m_pendingCoverPicker = false;
+        m_pendingCoverAlbumTitle.clear();
+        m_pendingCoverAlbumArtist.clear();
         setError(error);
     });
 
@@ -737,6 +746,65 @@ bool Backend::openExternalPath(const QString &rawPath) {
     return true;
 }
 
+QVariantMap Backend::albumArtistGroupingPreview(const QVariantList &trackIds) const {
+    QVariantList rows;
+    QSet<qint64> seen;
+    if (trackIds.isEmpty() || trackIds.size() > 500)
+        return {{QStringLiteral("error"), tr("Select between 1 and 500 tracks.")}};
+    for (const QVariant &value : trackIds) {
+        bool ok = false;
+        const qint64 id = value.toLongLong(&ok);
+        // Reject fractional, malformed, duplicate and unsafe JavaScript IDs.
+        bool numberOk = false;
+        const double number = value.toDouble(&numberOk);
+        if (!ok || !numberOk || id <= 0 || number != static_cast<double>(id) ||
+            number > 9007199254740991.0 || seen.contains(id))
+            return {{QStringLiteral("error"), tr("The selection contains invalid or duplicate tracks.")}};
+        seen.insert(id);
+        bool found = false;
+        const Track track = m_database.trackById(id, &found);
+        if (!found)
+            return {{QStringLiteral("error"), tr("A selected track is no longer in the library.")}};
+        rows.append(QVariantMap{{QStringLiteral("id"), id}, {QStringLiteral("title"), track.title},
+                                {QStringLiteral("album"), track.album}, {QStringLiteral("artist"), track.artist},
+                                {QStringLiteral("albumArtist"), track.albumArtist},
+                                {QStringLiteral("override"), m_database.albumArtistOverride(id)}});
+    }
+    return {{QStringLiteral("tracks"), rows}};
+}
+
+bool Backend::setAlbumArtistGrouping(const QVariantList &trackIds, const QString &artist, bool restore) {
+    const auto groupingError = [this](const QString &message) {
+        setError(message);
+        m_errorIsGroupingOwned = true;
+        return false;
+    };
+    if (m_artworkFetcher.running() || m_metadataMatcher.running() || m_pendingCoverPicker) {
+        return groupingError(tr("Wait for artwork fetching, metadata matching, or the cover picker to finish before changing grouping."));
+    }
+    const QVariantMap preview = albumArtistGroupingPreview(trackIds);
+    if (preview.contains(QStringLiteral("error")))
+        return groupingError(preview.value(QStringLiteral("error")).toString());
+    if (!restore && artist.trimmed().isEmpty()) {
+        return groupingError(tr("Enter a grouping album artist."));
+    }
+    QVector<qint64> ids;
+    for (const QVariant &value : trackIds)
+        ids.append(value.toLongLong());
+    QString error;
+    if (!m_database.setAlbumArtistOverride(ids, restore ? QString() : artist.trimmed(), &error))
+        return groupingError(error);
+    if (!m_selectedAlbumTitle.isEmpty() && m_database.albumTracks(m_selectedAlbumTitle, m_selectedAlbumArtist).isEmpty())
+        closeAlbum();
+    if (!m_selectedArtistName.isEmpty() && m_database.artistTracks(m_selectedArtistName).isEmpty()
+        && m_database.artistAlbums(m_selectedArtistName).isEmpty())
+        closeArtist();
+    reloadLibrary();
+    if (m_errorIsGroupingOwned)
+        clearError();
+    return true;
+}
+
 void Backend::reloadLibrary() {
     m_favoriteIds = m_database.favoriteTrackIds();
     m_tracksModel.setFavoriteIds(m_favoriteIds, false);
@@ -1045,6 +1113,7 @@ void Backend::advanceLaunchEnrichment(int stage) {
 }
 
 void Backend::chooseAlbumCover(const QString &title, const QString &artist) {
+    m_pendingCoverPicker = true;
     m_pendingCoverAlbumTitle = title;
     m_pendingCoverAlbumArtist = artist;
     m_picker->chooseOpenFile(QStringLiteral("album_cover"), tr("Choose album cover image"));
@@ -1382,6 +1451,22 @@ void Backend::openAlbum(const QString &title, const QString &artist) {
                                     : QString();
     m_selectedAlbumAccent = tracks.isEmpty() ? QString() : tracks.first().artworkAccent;
     emit detailChanged();
+}
+
+bool Backend::openAlbumForTrack(qint64 trackId) {
+    bool found = false;
+    const Track track = m_database.trackById(trackId, &found);
+    if (!found) {
+        setError(tr("That track is no longer in your library."));
+        return false;
+    }
+    const QString overrideArtist = m_database.albumArtistOverride(trackId);
+    const QString artist = !overrideArtist.isEmpty() ? overrideArtist
+                           : !track.albumArtist.isEmpty() ? track.albumArtist
+                           : !track.artist.isEmpty() ? track.artist : QStringLiteral("Unknown artist");
+    const QString title = track.album.isEmpty() ? QStringLiteral("Unknown album") : track.album;
+    openAlbum(title, artist);
+    return true;
 }
 
 void Backend::closeAlbum() {
@@ -3133,11 +3218,13 @@ void Backend::setStatus(const QString &message) {
 void Backend::setError(const QString &message, bool homeOwned) {
     m_errorMessage = message;
     m_errorIsHomeOwned = homeOwned;
+    m_errorIsGroupingOwned = false;
     emit messagesChanged();
 }
 
 void Backend::clearError() {
     m_errorIsHomeOwned = false;
+    m_errorIsGroupingOwned = false;
     if (m_errorMessage.isEmpty())
         return;
     m_errorMessage.clear();

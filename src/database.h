@@ -54,6 +54,9 @@ public:
                          const QString &artworkAccent, QString *error = nullptr);
     bool updateTrackMetadata(qint64 trackId, const Track &updated, QString *error = nullptr);
     bool applyMatchedTrackMetadata(qint64 trackId, const Track &matched, QString *error = nullptr);
+    // Empty value clears the library-only override. All IDs must exist.
+    bool setAlbumArtistOverride(const QVector<qint64> &trackIds, const QString &value, QString *error = nullptr);
+    QString albumArtistOverride(qint64 trackId) const;
     QSet<QString> referencedArtworkPaths() const;
     bool updateArtworkAccents(const QHash<QString, QString> &accentByPath, QString *error = nullptr);
 

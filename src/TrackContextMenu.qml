@@ -32,10 +32,11 @@ Menu {
     }
 
     signal playRequested(real trackId)
-    signal goToAlbumRequested(string album, string artist)
+    signal goToAlbumRequested(real trackId)
     signal goToArtistRequested(string artist)
     signal infoRequested(real trackId)
     signal newPlaylistRequested(var trackIds)
+    signal groupingRequested(var trackIds)
 
     readonly property bool isBulk: trackIds.length > 1
     readonly property int trackCount: trackIds.length > 0 ? trackIds.length : (primaryTrackId > 0 ? 1 : 0)
@@ -251,15 +252,23 @@ Menu {
     }
 
     StyledMenuItem {
+        objectName: "contextGoToAlbum"
         visible: !menu.isBulk && menu.primaryAlbum !== ""
         text: qsTr("Go to album")
-        onTriggered: menu.goToAlbumRequested(menu.primaryAlbum, menu.primaryArtist)
+        onTriggered: menu.goToAlbumRequested(menu.primaryTrackId)
     }
 
     StyledMenuItem {
         visible: !menu.isBulk && menu.primaryArtist !== ""
         text: qsTr("Go to artist")
         onTriggered: menu.goToArtistRequested(menu.primaryArtist)
+    }
+
+    StyledMenuItem {
+        objectName: "contextAlbumArtistGrouping"
+        enabled: menu.trackCount > 0
+        text: qsTr("Group album artist…")
+        onTriggered: menu.groupingRequested(menu.trackIds.slice())
     }
 
     StyledMenuItem {

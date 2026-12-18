@@ -297,6 +297,9 @@ public:
     Q_INVOKABLE void closeSourceFolder();
     Q_INVOKABLE void revealTrackInFolder(qint64 trackId);
     Q_INVOKABLE void inspectTrack(qint64 trackId);
+    Q_INVOKABLE QVariantMap albumArtistGroupingPreview(const QVariantList &trackIds) const;
+    Q_INVOKABLE bool setAlbumArtistGrouping(const QVariantList &trackIds, const QString &artist, bool restore = false);
+    Q_INVOKABLE bool openAlbumForTrack(qint64 trackId);
     Q_INVOKABLE void loadListeningStats(const QString &range = QStringLiteral("all"));
     Q_INVOKABLE bool saveTrackTags(qint64 trackId, const QString &title, const QString &artist,
                                    const QString &albumArtist, const QString &album, const QString &genre,
@@ -556,12 +559,14 @@ private:
     qint64 m_pendingExportPlaylistId = 0;
     QString m_pendingCoverAlbumTitle;
     QString m_pendingCoverAlbumArtist;
+    bool m_pendingCoverPicker = false;
     QString m_pendingOpenFilePath;
 
     bool m_scanning = false;
     QString m_statusMessage;
     QString m_errorMessage;
     bool m_errorIsHomeOwned = false;
+    bool m_errorIsGroupingOwned = false;
     QVector<PendingScan> m_pendingScans;
     QFutureWatcher<ScanOutcome> m_scanWatcher;
     std::unique_ptr<QEventLoopLocker> m_scanLocker;

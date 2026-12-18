@@ -9,6 +9,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQmlContext>
+#include <QJSValue>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -73,6 +74,13 @@ public:
 
 private:
     QString m_path;
+};
+
+class PendingFilePicker : public FilePicker {
+public:
+    void chooseDirectory(const QString &) override {}
+    void chooseOpenFile(const QString &, const QString &) override {}
+    void chooseSaveFile(const QString &, const QString &, const QString &) override {}
 };
 
 bool write(const QString &path, const QByteArray &contents) {
@@ -246,6 +254,197 @@ class OmelodyTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void albumArtistGroupingPreviewApplyRestorePreservesQueue() {
+        QTemporaryDir dir;
+        Backend backend(dir.path(), true, false);
+        Track first;
+        first.path = dir.filePath("one.flac");
+        first.title = "One";
+        first.album = "Album";
+        first.artist = "Singer";
+        first.albumArtist = "Original";
+        Track second = first;
+        second.path = dir.filePath("two.flac");
+        second.title = "Two";
+        QVERIFY(write(first.path, "original-one"));
+        QVERIFY(write(second.path, "original-two"));
+        QString error;
+        QVERIFY(backend.database().reconcileSource(dir.path(), {first, second}, &error).id > 0);
+        const auto tracks = backend.database().allTracks();
+        QCOMPARE(tracks.size(), 2);
+        const QVariantList ids{tracks[0].id, tracks[1].id};
+        QVERIFY(backend.database().toggleFavorite(tracks[0].id, nullptr, &error));
+        QVERIFY(backend.database().recordPlay(tracks[0].id, &error));
+        const auto historyBefore = backend.database().listeningStats();
+        backend.enqueueTracks(ids);
+        const auto queueBefore = backend.database().loadQueue();
+        const auto preview = backend.albumArtistGroupingPreview(ids);
+        QCOMPARE(preview.value("tracks").toList().size(), 2);
+        QVERIFY(backend.database().albumArtistOverride(tracks[0].id).isEmpty());
+        QVERIFY(backend.albumArtistGroupingPreview({}).contains("error"));
+        QVERIFY(backend.albumArtistGroupingPreview({tracks[0].id, -1}).contains("error"));
+        QVERIFY(!backend.setAlbumArtistGrouping({tracks[0].id, -1}, "Group"));
+        QVERIFY(backend.database().albumArtistOverride(tracks[0].id).isEmpty());
+        QVERIFY(backend.setAlbumArtistGrouping(ids, "Group"));
+        QVERIFY(backend.openAlbumForTrack(tracks[0].id));
+        QCOMPARE(backend.selectedAlbumArtist(), QString("Group"));
+        QCOMPARE(backend.detailTracksModel()->rowCount(), 2);
+        QVERIFY(!backend.openAlbumForTrack(999999));
+        QCOMPARE(backend.selectedAlbumArtist(), QString("Group"));
+        QFile original(first.path);
+        QVERIFY(original.open(QIODevice::ReadOnly));
+        QCOMPARE(original.readAll(), QByteArray("original-one"));
+        QCOMPARE(backend.database().listeningStats().totalPlays, historyBefore.totalPlays);
+        QCOMPARE(backend.database().favoriteTracks().size(), 1);
+        QCOMPARE(backend.database().albumArtistOverride(tracks[0].id), QString("Group"));
+        QCOMPARE(backend.albumArtistGroupingPreview(ids).value("tracks").toList().first().toMap().value("albumArtist").toString(), QString("Original"));
+        QCOMPARE(backend.database().loadQueue().items.size(), queueBefore.items.size());
+        QVERIFY(backend.setAlbumArtistGrouping(ids, {}, true));
+        QVERIFY(backend.database().albumArtistOverride(tracks[0].id).isEmpty());
+        QCOMPARE(backend.database().loadQueue().items.size(), queueBefore.items.size());
+    }
+
+    void groupingWaitsForPendingCoverPicker() {
+        QTemporaryDir dir;
+        PendingFilePicker picker;
+        Backend backend(dir.filePath("data"), true, false, &picker);
+        Track track;
+        track.path = dir.filePath("song.flac");
+        track.title = "Song";
+        track.artist = "Artist";
+        track.album = "Album";
+        QString error;
+        QVERIFY(backend.database().reconcileSource(dir.path(), {track}, &error).id > 0);
+        const qint64 id = backend.database().trackByPath(track.path).id;
+        backend.chooseAlbumCover("Album", "Artist");
+        QVERIFY(!backend.setAlbumArtistGrouping({id}, "Group"));
+        QVERIFY(!backend.errorMessage().isEmpty());
+        QVERIFY(backend.database().albumArtistOverride(id).isEmpty());
+        emit picker.canceled();
+        QVERIFY(backend.setAlbumArtistGrouping({id}, "Group"));
+        QVERIFY(backend.errorMessage().isEmpty());
+        QCOMPARE(backend.database().albumArtistOverride(id), QString("Group"));
+        backend.importYoutubePlaylist("https://evil.example/", "", dir.path());
+        const QString unrelatedError = backend.errorMessage();
+        QVERIFY(!unrelatedError.isEmpty());
+        QVERIFY(backend.setAlbumArtistGrouping({id}, {}, true));
+        QCOMPARE(backend.errorMessage(), unrelatedError);
+    }
+
+    void groupingDialogRequiresReviewAndPreservesSelection() {
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("data"), true, false);
+        backend.completeOnboarding();
+        Track first;
+        first.path = dir.filePath("one.flac");
+        first.title = "First song";
+        first.album = "Example album";
+        first.artist = "Main artist";
+        Track second = first;
+        second.path = dir.filePath("two.flac");
+        second.title = "Second song";
+        second.artist = "Main artist, Guest";
+        QString error;
+        QVERIFY(backend.database().reconcileSource(dir.path(), {first, second}, &error).id > 0);
+        const auto tracks = backend.database().allTracks();
+        QCOMPARE(tracks.size(), 2);
+        const QVariantList ids{tracks[0].id, tracks[1].id};
+        backend.enqueueTracks(ids);
+        const auto queueBefore = backend.database().loadQueue();
+        if (qEnvironmentVariableIsSet("OMED_TEST_GROUPING_LIGHT")) {
+            QVERIFY(QDir().mkpath(dir.filePath("theme")));
+            QVERIFY(write(dir.filePath("theme/colors.toml"),
+                          "background = \"#f5f5f5\"\nforeground = \"#222222\"\n"
+                          "accent = \"#345a94\"\nselection = \"#d0d8e0\"\nmuted = \"#555555\"\n"));
+        }
+        Theme theme(dir.path());
+        if (qEnvironmentVariableIsSet("OMED_TEST_GROUPING_DA"))
+            QVERIFY(write(dir.filePath("language"), "da\n"));
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        const auto removeTranslator = qScopeGuard([&] { QCoreApplication::removeTranslator(&translator); });
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        window->resize(780, 560);
+        auto *dialog = window->findChild<QObject *>("albumArtistGroupingDialog");
+        QVERIFY(dialog);
+        auto open = [&] {
+            return QMetaObject::invokeMethod(dialog, "openForTracks", Q_ARG(QVariant, ids));
+        };
+        QVERIFY(open());
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QCOMPARE(dialog->property("rows").toList().size(), 2);
+        auto *input = window->findChild<QObject *>("groupingArtistInput");
+        auto *cancel = window->findChild<QObject *>("groupingCancel");
+        auto *apply = window->findChild<QObject *>("groupingApply");
+        auto *restore = window->findChild<QObject *>("groupingRestore");
+        QVERIFY(input && cancel && apply && restore);
+        auto *previewScrollBar = window->findChild<QQuickItem *>("groupingPreviewScrollBar");
+        QVERIFY(previewScrollBar);
+        QTRY_VERIFY(previewScrollBar->isVisible());
+        QVERIFY(previewScrollBar->height() > previewScrollBar->width());
+        QVERIFY(!apply->property("enabled").toBool());
+        const QString screenshot = qEnvironmentVariable("OMED_TEST_GROUPING_SHOT");
+        if (!screenshot.isEmpty()) {
+            QTest::qWait(300);
+            QVERIFY(window->grabWindow().save(screenshot));
+        }
+        window->setMinimumHeight(300);
+        window->resize(780, 420);
+        QTRY_COMPARE(window->height(), 420);
+        auto *applyItem = qobject_cast<QQuickItem *>(apply);
+        QVERIFY(applyItem);
+        QTRY_VERIFY(applyItem->mapToScene(QPointF(0, applyItem->height())).y() <= window->height());
+        QVERIFY(applyItem->mapToScene(QPointF()).y() >= 0);
+        auto *formScroller = window->findChild<QQuickItem *>("groupingFormScroller");
+        auto *inputItem = qobject_cast<QQuickItem *>(input);
+        QVERIFY(formScroller && inputItem);
+        inputItem->forceActiveFocus();
+        QTRY_VERIFY(inputItem->mapToItem(formScroller, QPointF()).y() >= -1);
+        QTRY_VERIFY(inputItem->mapToItem(formScroller, QPointF(0, inputItem->height())).y()
+                    <= formScroller->height() + 1);
+        window->resize(780, 560);
+        QVERIFY(QMetaObject::invokeMethod(cancel, "click"));
+        QTRY_VERIFY(!dialog->property("opened").toBool());
+        QVERIFY(backend.database().albumArtistOverride(tracks[0].id).isEmpty());
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY(open());
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY(input->setProperty("text", "Main artist"));
+        QTRY_VERIFY(apply->property("enabled").toBool());
+        QVERIFY(QMetaObject::invokeMethod(apply, "click"));
+        QTRY_VERIFY(!dialog->property("opened").toBool());
+        QCOMPARE(backend.database().albumTracks("Example album", "Main artist").size(), 2);
+        const auto queueAfter = backend.database().loadQueue();
+        QCOMPARE(queueAfter.items.size(), queueBefore.items.size());
+        for (int i = 0; i < queueBefore.items.size(); ++i) {
+            QCOMPARE(queueAfter.items[i].id, queueBefore.items[i].id);
+            QCOMPARE(queueAfter.items[i].track.id, queueBefore.items[i].track.id);
+        }
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY(open());
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY(QMetaObject::invokeMethod(restore, "click"));
+        QTRY_VERIFY(!dialog->property("opened").toBool());
+        QVERIFY(backend.database().albumArtistOverride(tracks[0].id).isEmpty());
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY(open());
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY(input->setProperty("text", "New grouping"));
+        QVERIFY(backend.database().setAlbumArtistOverride({tracks[0].id}, "Changed elsewhere", &error));
+        QVERIFY(QMetaObject::invokeMethod(apply, "click"));
+        QVERIFY(dialog->property("opened").toBool());
+        QVERIFY(!dialog->property("operationError").toString().isEmpty());
+        QCOMPARE(backend.database().albumArtistOverride(tracks[0].id), QString("Changed elsewhere"));
+        QVERIFY(backend.database().albumArtistOverride(tracks[1].id).isEmpty());
+    }
+
     void mouseWheelScrollIsFasterWithoutChangingTouchpad() {
         QQmlEngine engine;
         QQmlComponent component(&engine);
@@ -373,7 +572,7 @@ private slots:
             import "."
             Window {
                 width: 800; height: 400; visible: true
-                TrackListView { anchors.fill: parent; model: testTracks }
+                TrackListView { objectName: "trackRoot"; anchors.fill: parent; model: testTracks }
             }
         )", QUrl("qrc:/TrackRefreshTest.qml"));
         QScopedPointer<QObject> instance(component.create());
@@ -389,6 +588,17 @@ private slots:
         rows.prepend(added);
         tracks.setTracks(rows);
         QTRY_COMPARE(list->property("contentY").toDouble(), 21 * 56.0 + 10);
+        auto *root = window->findChild<QQuickItem *>("trackRoot");
+        QVERIFY(root);
+        QVERIFY(root->setProperty("selectedIds", QVariantList{qint64(21), qint64(5)}));
+        QVERIFY(root->setProperty("anchorIndex", 4));
+        rows.removeIf([](const Track &track) { return track.id == 5; });
+        tracks.setTracks(rows);
+        const QVariant selected = root->property("selectedIds");
+        const QVariantList retained = selected.metaType().id() == qMetaTypeId<QJSValue>()
+                                          ? selected.value<QJSValue>().toVariant().toList() : selected.toList();
+        QCOMPARE(retained, (QVariantList{qint64(21)}));
+        QCOMPARE(root->property("anchorIndex").toInt(), -1);
     }
     void importProgressCardShowsLiveStatus() {
         QQmlEngine engine;
@@ -510,6 +720,72 @@ private slots:
         QTest::mouseMove(window, playNext->mapToScene(QPointF(playNext->width() / 2, playNext->height() / 2)).toPoint());
         QTRY_VERIFY(hover->property("hovered").toBool());
         QTRY_VERIFY(background->property("color").value<QColor>().alpha() > 0);
+    }
+    void groupingContextMenuEmitsSelectedIds() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("data"), true, false);
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import "."
+            Window {
+                width: 800; height: 800; visible: true
+                TrackContextMenu { }
+            }
+        )", QUrl("qrc:/GroupingMenuTest.qml"));
+        QScopedPointer<QObject> instance(component.create());
+        QVERIFY2(instance, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(instance.data());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        auto *menu = window->findChild<QObject *>("trackContextMenu");
+        QVERIFY(menu);
+        QSignalSpy spy(menu, SIGNAL(groupingRequested(QVariant)));
+        QVERIFY(spy.isValid());
+        QVERIFY(QMetaObject::invokeMethod(menu, "openForTracks",
+            Q_ARG(QVariant, (QVariantList{11, 22})), Q_ARG(QVariant, 11), Q_ARG(QVariant, "One"),
+            Q_ARG(QVariant, "Artist"), Q_ARG(QVariant, "Album"), Q_ARG(QVariant, false),
+            Q_ARG(QVariant, false), Q_ARG(QVariant, 0)));
+        auto *action = qobject_cast<QQuickItem *>(menu->findChild<QObject *>("contextAlbumArtistGrouping"));
+        QVERIFY(action);
+        QTest::qWait(300);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          action->mapToScene(QPointF(action->width() / 2, action->height() / 2)).toPoint());
+        QTRY_COMPARE(spy.size(), 1);
+        const QVariant firstIds = spy.takeFirst().first();
+        QCOMPARE(firstIds.metaType().id() == qMetaTypeId<QJSValue>()
+                     ? firstIds.value<QJSValue>().toVariant().toList() : firstIds.toList(),
+                 (QVariantList{11, 22}));
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(menu, "openForTracks",
+            Q_ARG(QVariant, QVariantList{33}), Q_ARG(QVariant, 33), Q_ARG(QVariant, "One"),
+            Q_ARG(QVariant, "Artist"), Q_ARG(QVariant, "Album"), Q_ARG(QVariant, false),
+            Q_ARG(QVariant, false), Q_ARG(QVariant, 0)));
+        QTest::qWait(300);
+        action->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(spy.size(), 1);
+        const QVariant secondIds = spy.takeFirst().first();
+        QCOMPARE(secondIds.metaType().id() == qMetaTypeId<QJSValue>()
+                     ? secondIds.value<QJSValue>().toVariant().toList() : secondIds.toList(),
+                 (QVariantList{33}));
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QSignalSpy albumSpy(menu, SIGNAL(goToAlbumRequested(double)));
+        QVERIFY(albumSpy.isValid());
+        QVERIFY(QMetaObject::invokeMethod(menu, "openForTracks",
+            Q_ARG(QVariant, QVariantList{33}), Q_ARG(QVariant, 33), Q_ARG(QVariant, "One"),
+            Q_ARG(QVariant, "Featured artist"), Q_ARG(QVariant, "Album"), Q_ARG(QVariant, false),
+            Q_ARG(QVariant, false), Q_ARG(QVariant, 0)));
+        QTest::qWait(300);
+        auto *albumAction = qobject_cast<QQuickItem *>(menu->findChild<QObject *>("contextGoToAlbum"));
+        QVERIFY(albumAction);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          albumAction->mapToScene(QPointF(albumAction->width() / 2, albumAction->height() / 2)).toPoint());
+        QTRY_COMPARE(albumSpy.size(), 1);
+        QCOMPARE(albumSpy.first().first().toDouble(), 33.0);
     }
     void youtubeImportIndexesCompletedDownloadsInOrder() {
         QTemporaryDir dir;
@@ -937,6 +1213,7 @@ private slots:
             "ALTER TABLE play_history DROP COLUMN outcome;"
             "DROP TABLE home_preferences;"
             "DROP INDEX idx_favorites_added_at;"
+            "ALTER TABLE tracks DROP COLUMN album_artist_override;"
             "DELETE FROM schema_migrations WHERE version >= 11;"
             "UPDATE tracks SET indexed_at = 9999999999;",
             nullptr, nullptr, nullptr), SQLITE_OK);
@@ -989,7 +1266,8 @@ private slots:
         QCOMPARE(sqlite3_open(path.toUtf8().constData(), &sql), SQLITE_OK);
         const auto closeSql = qScopeGuard([&] { sqlite3_close(sql); });
         QCOMPARE(sqlite3_exec(sql, "DROP INDEX idx_favorites_added_at;"
-                                  "DELETE FROM schema_migrations WHERE version = 15;",
+                                  "ALTER TABLE tracks DROP COLUMN album_artist_override;"
+                                  "DELETE FROM schema_migrations WHERE version >= 15;",
                               nullptr, nullptr, nullptr), SQLITE_OK);
         for (int i = 0; i < 2; ++i) {
             Database db;
@@ -1107,6 +1385,7 @@ private slots:
             "ALTER TABLE play_history DROP COLUMN outcome;"
             "DROP TABLE home_preferences;"
             "DROP INDEX idx_favorites_added_at;"
+            "ALTER TABLE tracks DROP COLUMN album_artist_override;"
             "DELETE FROM schema_migrations WHERE version >= 12;",
             nullptr, nullptr, nullptr), SQLITE_OK);
         qint64 measuredId = 0;

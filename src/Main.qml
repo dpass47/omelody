@@ -180,6 +180,18 @@ ApplicationWindow {
         backend.openAlbum(albumTitle, albumArtist)
     }
 
+    function goToTrackAlbum(trackId) {
+        if (!backend.openAlbumForTrack(trackId))
+            return
+        fullscreenVisualizer = false
+        visualizerOpen = false
+        lyricsOpen = false
+        settingsOpen = false
+        if (backend.searchActive)
+            backend.clearSearch()
+        currentView = 1
+    }
+
     function goToArtist(artistName) {
         fullscreenVisualizer = false
         visualizerOpen = false
@@ -332,33 +344,33 @@ ApplicationWindow {
     }
 
     // Keyboard shortcuts
-    Shortcut { sequence: "Space"; enabled: !win.typing; onActivated: backend.togglePlayback() }
-    Shortcut { sequence: "Left"; enabled: !win.typing; onActivated: backend.seekRelative(-5) }
-    Shortcut { sequence: "Right"; enabled: !win.typing; onActivated: backend.seekRelative(5) }
-    Shortcut { sequence: "Ctrl+Left"; onActivated: backend.previousTrack() }
-    Shortcut { sequence: "Ctrl+Right"; onActivated: backend.nextTrack() }
-    Shortcut { sequence: "Ctrl+M"; onActivated: backend.toggleMute() }
-    Shortcut { sequence: "Ctrl+,"; onActivated: { if (!win.miniPlayer) win.toggleSettings() } }
-    Shortcut { sequence: "S"; enabled: !win.typing && !win.miniPlayer && !win.settingsOpen; onActivated: win.toggleStats() }
-    Shortcut { sequence: "Ctrl+F"; onActivated: { win.fullscreenVisualizer = false; win.visualizerOpen = false; win.lyricsOpen = false; win.settingsOpen = false; searchField.forceActiveFocus(); searchField.selectAll() } }
-    Shortcut { sequence: "1"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(0) }
-    Shortcut { sequence: "2"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(1) }
-    Shortcut { sequence: "3"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(2) }
-    Shortcut { sequence: "4"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(3) }
-    Shortcut { sequence: "5"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(4) }
-    Shortcut { sequence: "V"; enabled: !win.typing && !win.miniPlayer && !win.settingsOpen; onActivated: win.toggleVisualizer() }
-    Shortcut { sequence: "C"; enabled: !win.typing && !win.miniPlayer && win.visualizerOpen && !win.fullscreenVisualizer; onActivated: win.visualizerCustomizeOpen = !win.visualizerCustomizeOpen }
-    Shortcut { sequence: "["; enabled: !win.typing && !win.miniPlayer && (win.visualizerOpen || win.fullscreenVisualizer); onActivated: backend.setVisualizerMode((backend.visualizerMode + 10) % 11) }
-    Shortcut { sequence: "]"; enabled: !win.typing && !win.miniPlayer && (win.visualizerOpen || win.fullscreenVisualizer); onActivated: backend.setVisualizerMode((backend.visualizerMode + 1) % 11) }
-    Shortcut { sequence: "U"; enabled: !win.typing && !win.miniPlayer; onActivated: win.toggleQueue() }
-    Shortcut { sequence: "L"; enabled: !win.typing && !win.miniPlayer; onActivated: win.toggleLyrics() }
-    Shortcut { sequence: "N"; enabled: !win.typing && !win.miniPlayer; onActivated: win.toggleNowPlaying() }
-    Shortcut { sequence: "M"; enabled: !win.typing; onActivated: win.toggleMiniPlayer() }
-    Shortcut { sequence: "E"; enabled: !win.typing; onActivated: eqPopup.opened ? eqPopup.close() : eqPopup.open() }
-    Shortcut { sequence: "I"; enabled: !win.typing && backend.hasCurrentTrack; onActivated: trackInfoDialog.openForTrack(backend.currentTrackId) }
+    Shortcut { sequence: "Space"; enabled: !groupingDialog.opened && !win.typing; onActivated: backend.togglePlayback() }
+    Shortcut { sequence: "Left"; enabled: !groupingDialog.opened && !win.typing; onActivated: backend.seekRelative(-5) }
+    Shortcut { sequence: "Right"; enabled: !groupingDialog.opened && !win.typing; onActivated: backend.seekRelative(5) }
+    Shortcut { sequence: "Ctrl+Left"; enabled: !groupingDialog.opened; onActivated: backend.previousTrack() }
+    Shortcut { sequence: "Ctrl+Right"; enabled: !groupingDialog.opened; onActivated: backend.nextTrack() }
+    Shortcut { sequence: "Ctrl+M"; enabled: !groupingDialog.opened; onActivated: backend.toggleMute() }
+    Shortcut { sequence: "Ctrl+,"; enabled: !groupingDialog.opened; onActivated: { if (!win.miniPlayer) win.toggleSettings() } }
+    Shortcut { sequence: "S"; enabled: !groupingDialog.opened && !win.typing && !win.miniPlayer && !win.settingsOpen; onActivated: win.toggleStats() }
+    Shortcut { sequence: "Ctrl+F"; enabled: !groupingDialog.opened; onActivated: { win.fullscreenVisualizer = false; win.visualizerOpen = false; win.lyricsOpen = false; win.settingsOpen = false; searchField.forceActiveFocus(); searchField.selectAll() } }
+    Shortcut { sequence: "1"; enabled: !groupingDialog.opened && !win.typing && !win.settingsOpen; onActivated: win.selectView(0) }
+    Shortcut { sequence: "2"; enabled: !groupingDialog.opened && !win.typing && !win.settingsOpen; onActivated: win.selectView(1) }
+    Shortcut { sequence: "3"; enabled: !groupingDialog.opened && !win.typing && !win.settingsOpen; onActivated: win.selectView(2) }
+    Shortcut { sequence: "4"; enabled: !groupingDialog.opened && !win.typing && !win.settingsOpen; onActivated: win.selectView(3) }
+    Shortcut { sequence: "5"; enabled: !groupingDialog.opened && !win.typing && !win.settingsOpen; onActivated: win.selectView(4) }
+    Shortcut { sequence: "V"; enabled: !groupingDialog.opened && !win.typing && !win.miniPlayer && !win.settingsOpen; onActivated: win.toggleVisualizer() }
+    Shortcut { sequence: "C"; enabled: !groupingDialog.opened && !win.typing && !win.miniPlayer && win.visualizerOpen && !win.fullscreenVisualizer; onActivated: win.visualizerCustomizeOpen = !win.visualizerCustomizeOpen }
+    Shortcut { sequence: "["; enabled: !groupingDialog.opened && !win.typing && !win.miniPlayer && (win.visualizerOpen || win.fullscreenVisualizer); onActivated: backend.setVisualizerMode((backend.visualizerMode + 10) % 11) }
+    Shortcut { sequence: "]"; enabled: !groupingDialog.opened && !win.typing && !win.miniPlayer && (win.visualizerOpen || win.fullscreenVisualizer); onActivated: backend.setVisualizerMode((backend.visualizerMode + 1) % 11) }
+    Shortcut { sequence: "U"; enabled: !groupingDialog.opened && !win.typing && !win.miniPlayer; onActivated: win.toggleQueue() }
+    Shortcut { sequence: "L"; enabled: !groupingDialog.opened && !win.typing && !win.miniPlayer; onActivated: win.toggleLyrics() }
+    Shortcut { sequence: "N"; enabled: !groupingDialog.opened && !win.typing && !win.miniPlayer; onActivated: win.toggleNowPlaying() }
+    Shortcut { sequence: "M"; enabled: !groupingDialog.opened && !win.typing; onActivated: win.toggleMiniPlayer() }
+    Shortcut { sequence: "E"; enabled: !groupingDialog.opened && !win.typing; onActivated: eqPopup.opened ? eqPopup.close() : eqPopup.open() }
+    Shortcut { sequence: "I"; enabled: !groupingDialog.opened && !win.typing && backend.hasCurrentTrack; onActivated: trackInfoDialog.openForTrack(backend.currentTrackId) }
     Shortcut {
         sequence: "F"
-        enabled: !win.typing && !win.miniPlayer && !win.settingsOpen
+        enabled: !groupingDialog.opened && !win.typing && !win.miniPlayer && !win.settingsOpen
         onActivated: {
             if (win.fullscreenVisualizer) {
                 win.fullscreenVisualizer = false
@@ -371,7 +383,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Escape"
-        enabled: !helpPopup.opened && !newPlaylistDialog.opened && !renamePlaylistDialog.opened && !youtubeImportDialog.opened && !youtubeFailuresDialog.opened
+        enabled: !groupingDialog.opened && !helpPopup.opened && !newPlaylistDialog.opened && !renamePlaylistDialog.opened && !youtubeImportDialog.opened && !youtubeFailuresDialog.opened
                  && !playlistPickerPopup.opened && !eqPopup.opened && !trackInfoDialog.opened
         onActivated: {
             if (win.onboardingOpen) {
@@ -403,8 +415,8 @@ ApplicationWindow {
             }
         }
     }
-    Shortcut { sequence: "?"; enabled: !win.typing; onActivated: helpPopup.opened ? helpPopup.close() : helpPopup.open() }
-    Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: Qt.quit() }
+    Shortcut { sequence: "?"; enabled: !groupingDialog.opened && !win.typing; onActivated: helpPopup.opened ? helpPopup.close() : helpPopup.open() }
+    Shortcut { sequence: "Q"; enabled: !groupingDialog.opened && !win.typing; onActivated: Qt.quit() }
 
     Item {
         anchors.fill: parent
@@ -5768,6 +5780,175 @@ ApplicationWindow {
     }
 
     // Unified right-click context menus (tracks, albums, artists)
+    Dialog {
+        id: groupingDialog
+        objectName: "albumArtistGroupingDialog"
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(680, win.width - 32)
+        modal: true
+        focus: true
+        title: qsTr("Library album artist grouping")
+        closePolicy: Popup.CloseOnEscape
+        property var ids: []
+        property var rows: []
+        property string previewError: ""
+        property string operationError: ""
+        function openForTracks(ids) {
+            groupingDialog.ids = Array.from(ids)
+            let result = backend.albumArtistGroupingPreview(groupingDialog.ids)
+            rows = result.tracks || []
+            previewError = result.error || ""
+            operationError = ""
+            groupingArtist.text = ""
+            open()
+        }
+        function applyGrouping(restore) {
+            const latest = backend.albumArtistGroupingPreview(ids)
+            if (latest.error) {
+                previewError = latest.error
+                return
+            }
+            if (JSON.stringify(latest.tracks) !== JSON.stringify(rows)) {
+                rows = latest.tracks
+                operationError = qsTr("Selected track details changed. Review them again before applying.")
+                return
+            }
+            operationError = ""
+            if (backend.setAlbumArtistGrouping(ids, groupingArtist.text, restore))
+                close()
+            else
+                operationError = backend.errorMessage
+        }
+        background: Rectangle {
+            color: win.appBackground
+            border.color: win.selectionColor
+            radius: Math.max(8, theme.radius)
+        }
+        contentItem: ColumnLayout {
+            spacing: 10
+            Flickable {
+                id: groupingFormScroller
+                objectName: "groupingFormScroller"
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(groupingForm.implicitHeight, Math.max(100, win.height - 180))
+                contentWidth: width
+                contentHeight: groupingForm.implicitHeight
+                boundsBehavior: Flickable.StopAtBounds
+                clip: true
+                function reveal(item) {
+                    const top = item.mapToItem(contentItem, 0, 0).y
+                    const bottom = top + item.height
+                    if (top < contentY)
+                        contentY = Math.max(0, top)
+                    else if (bottom > contentY + height)
+                        contentY = Math.min(Math.max(0, contentHeight - height), bottom - height)
+                }
+                ScrollBar.vertical: LibraryScrollBar {
+                    flickable: groupingFormScroller
+                    foregroundColor: win.mutedColor
+                    accentColor: win.appAccent
+                    reducedMotion: backend.reducedMotion
+                }
+                ColumnLayout {
+                    id: groupingForm
+                    width: Math.max(0, groupingFormScroller.width - 16)
+                    spacing: 10
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: qsTr("Grouping uses the exact album title and the entered artist. Selected tracks may join unselected tracks with the same title and artist, including unrelated editions; different titles do not merge. This correction is lost if a track is removed and reimported. Restore automatic grouping clears the override only for the selected tracks. Audio files, queue and listening history are not changed.")
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: qsTr("Restoring grouping does not undo cover changes made after grouping.")
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: groupingDialog.previewError !== ""
+                        wrapMode: Text.Wrap
+                        text: groupingDialog.previewError
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: groupingDialog.rows.length > 0
+                        text: qsTr("Selected tracks: %1").arg(Number(groupingDialog.rows.length).toLocaleString(Qt.locale(), 'f', 0))
+                        color: win.appAccent
+                        font.bold: true
+                    }
+                    Flickable {
+                        id: groupingPreview
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.min(260, Math.max(80, win.height * 0.26))
+                        contentWidth: width
+                        contentHeight: groupingPreviewContent.implicitHeight
+                        boundsBehavior: Flickable.StopAtBounds
+                        clip: true
+                        ScrollBar.vertical: LibraryScrollBar {
+                            objectName: "groupingPreviewScrollBar"
+                            flickable: groupingPreview
+                            foregroundColor: win.mutedColor
+                            accentColor: win.appAccent
+                            reducedMotion: backend.reducedMotion
+                        }
+                        Column {
+                            id: groupingPreviewContent
+                            width: Math.max(0, groupingPreview.width - 16)
+                            Repeater {
+                                model: groupingDialog.rows
+                                delegate: Label {
+                                    required property var modelData
+                                    width: parent.width
+                                    padding: 8
+                                    wrapMode: Text.Wrap
+                                    text: qsTr("Title: %1\nAlbum: %2\nOriginal artist: %3\nOriginal album artist: %4\nExisting override: %5")
+                                          .arg(modelData.title || "—").arg(modelData.album || "—")
+                                          .arg(modelData.artist || "—").arg(modelData.albumArtist || "—")
+                                          .arg(modelData.override || "—")
+                                    Accessible.name: text
+                                }
+                            }
+                        }
+                    }
+                    Label { text: qsTr("Grouping album artist") }
+                    TextField {
+                        id: groupingArtist
+                        objectName: "groupingArtistInput"
+                        Layout.fillWidth: true
+                        Accessible.name: qsTr("Grouping album artist")
+                        onActiveFocusChanged: if (activeFocus) Qt.callLater(() => groupingFormScroller.reveal(groupingArtist))
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: groupingDialog.operationError !== ""
+                        text: groupingDialog.operationError
+                        wrapMode: Text.Wrap
+                    }
+                }
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Button {
+                    objectName: "groupingCancel"
+                    text: qsTr("Cancel")
+                    onClicked: groupingDialog.close()
+                }
+                Button {
+                    objectName: "groupingRestore"
+                    text: qsTr("Restore automatic grouping")
+                    enabled: groupingDialog.previewError === "" && groupingDialog.rows.length > 0
+                    onClicked: groupingDialog.applyGrouping(true)
+                }
+                Button {
+                    objectName: "groupingApply"
+                    text: qsTr("Apply grouping")
+                    enabled: groupingDialog.previewError === "" && groupingDialog.rows.length > 0 && groupingArtist.text.trim() !== ""
+                    onClicked: groupingDialog.applyGrouping(false)
+                }
+            }
+        }
+    }
+
     TrackContextMenu {
         id: trackContextMenu
         appBackground: win.appBackground
@@ -5778,9 +5959,10 @@ ApplicationWindow {
         mutedColor: win.mutedColor
         selectionColor: win.selectionColor
         onPlayRequested: trackId => backend.playTrack(trackId)
-        onGoToAlbumRequested: (album, artist) => win.goToAlbum(album, artist)
+        onGoToAlbumRequested: trackId => win.goToTrackAlbum(trackId)
         onGoToArtistRequested: artist => win.goToArtist(artist)
         onInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
+        onGroupingRequested: ids => groupingDialog.openForTracks(ids)
         onNewPlaylistRequested: ids => {
             win.pendingPlaylistTrackIds = ids
             newPlaylistDialog.open()

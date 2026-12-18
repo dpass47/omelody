@@ -1,0 +1,50 @@
+# Album grouping corrections
+
+Omelody normally groups albums by their title and effective album artist: the
+embedded album artist when present, otherwise the track artist. When an album
+has no album-artist tags, collaborations can therefore appear as separate
+albums. Matching titles do not prove that two recordings are the same release.
+
+In a track list, select one or more tracks (Ctrl-click or Shift-click for
+multiple tracks), right-click the selection, and choose **Group album
+artist…**. Review the original tags and existing overrides, enter the desired
+grouping artist, and choose **Apply grouping**. Choose **Restore automatic
+grouping** for selected tracks to clear their overrides. Each operation accepts
+up to 500 tracks and is all-or-nothing if a selected track no longer exists.
+
+The grouping correction workflow is an explicit library-only override for the
+selected tracks. It does not change audio files or their original artist and
+album-artist tags, and it does not guess which artists are featured performers.
+Users should review the selected tracks, their original metadata and current
+overrides before choosing an album artist. Tracks with the same album title and
+effective album artist are grouped together: choosing a value already in use
+may also group the selected tracks with existing tracks. Different editions
+with the same title and artist cannot be reliably distinguished by this model.
+
+Restoring automatic grouping removes the selected tracks' overrides rather
+than trying to reconstruct their original tags. The override survives normal
+rescans of tracks that remain in the library. If a track is removed from all
+sources and later reimported, its track identity and override are not retained;
+moving a file can likewise create a new identity. Newly imported tracks do not
+automatically inherit a correction. The workflow does not change the active
+queue, playlists, favorites, or listening history.
+Grouping a track differently can change which album or artist receives its
+existing plays in aggregate views; the underlying play records are not reset.
+Album and artist statistics use exact grouping keys, so capitalization and
+whitespace variants that were previously combined can appear as distinct
+groups. Grouping changes are blocked while artwork fetching, metadata matching
+or a cover picker is in progress. Cover changes made after grouping are not
+reverted when an override is removed.
+
+Album and artist search now aggregates complete groups before selecting matches,
+so a featured-artist match does not report only the matching tracks' counts.
+This requires grouping the library during search. The existing 10,000-track
+test passed; one in-memory synthetic SQLite album-search query over 100,000
+tracks took about 51 ms on the development machine. This is not an end-to-end
+or cold-cache measurement, and larger libraries and slower machines remain a
+performance watchpoint.
+
+Artist-alias grouping is a separate problem: album-artist corrections group
+album views using the chosen value, but do not claim that a featured artist
+is an alias of the main artist. Do not use punctuation or featured-artist
+parsing as proof that two artists or editions are the same.

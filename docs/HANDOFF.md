@@ -15,6 +15,10 @@ backward-compatible migrations remain important.
 
 ## Current state
 
+- The `feat/reviewable-album-grouping` branch contains a reviewable first
+  album-grouping slice using a schema-16 library-only per-track override. It
+  preserves source tags and listening history; see [album grouping](ALBUM_GROUPING.md).
+  Artist aliases and reliable edition identities are still separate work.
 - Desktop feedback improvements include Home refresh stability, faster mouse
   scrolling, themed scrollbars, stable track-list position during imports,
   import progress and an in-memory failure report, readable context menus and

@@ -203,7 +203,10 @@ constexpr const char *kJoinedTrackColumns =
     "t.year, t.genre, t.bitrate, t.sample_rate, t.codec";
 
 constexpr const char *kAlbumArtistExpr =
-    "COALESCE(NULLIF(album_artist, ''), NULLIF(artist, ''), 'Unknown artist')";
+    "COALESCE(NULLIF(album_artist_override, ''), NULLIF(album_artist, ''), NULLIF(artist, ''), 'Unknown artist')";
+
+constexpr const char *kKnownAlbumArtistExpr =
+    "COALESCE(NULLIF(album_artist_override, ''), NULLIF(album_artist, ''), artist, '')";
 
 constexpr const char *kAlbumTitleExpr = "COALESCE(NULLIF(album, ''), 'Unknown album')";
 
@@ -607,6 +610,15 @@ bool Database::migrate(QString *error) {
             COMMIT;
         )SQL";
         if (!exec(ddl15, error)) {
+            exec("ROLLBACK;");
+            return false;
+        }
+    }
+    if (version < 16) {
+        if (!exec("BEGIN IMMEDIATE;"
+                  "ALTER TABLE tracks ADD COLUMN album_artist_override TEXT;"
+                  "INSERT INTO schema_migrations(version) VALUES (16);"
+                  "COMMIT;", error)) {
             exec("ROLLBACK;");
             return false;
         }
@@ -1236,7 +1248,7 @@ SearchResults Database::search(const QString &query) const {
         const QByteArray sql =
             QByteArray("SELECT ") + kTrackColumns
             + " FROM tracks WHERE title LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
-              "OR album_artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR album LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
+              "OR album_artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR album_artist_override LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR album LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
               "ORDER BY title COLLATE NOCASE LIMIT 80";
         Stmt s(m_db, sql.constData());
         s.bindText(1, needle);
@@ -1247,9 +1259,11 @@ SearchResults Database::search(const QString &query) const {
         const QByteArray sql =
             QByteArray("SELECT ") + kAlbumTitleExpr + ", " + kAlbumArtistExpr
             + ", COUNT(*), COALESCE(SUM(duration_seconds), 0), MIN(artwork_path), MIN(artwork_accent) "
-              "FROM tracks WHERE album LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
-              "OR album_artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE GROUP BY "
-            + kAlbumTitleExpr + ", " + kAlbumArtistExpr + " ORDER BY " + kAlbumTitleExpr + " COLLATE NOCASE LIMIT 24";
+              "FROM tracks GROUP BY "
+            + kAlbumTitleExpr + ", " + kAlbumArtistExpr
+            + " HAVING MAX(CASE WHEN album LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
+              "OR album_artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR album_artist_override LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
+              "THEN 1 ELSE 0 END) = 1 ORDER BY " + kAlbumTitleExpr + " COLLATE NOCASE LIMIT 24";
         Stmt s(m_db, sql.constData());
         s.bindText(1, needle);
         while (s.valid() && s.step() == SQLITE_ROW)
@@ -1258,15 +1272,79 @@ SearchResults Database::search(const QString &query) const {
     {
         const QByteArray sql =
             QByteArray("SELECT ") + kAlbumArtistExpr + ", COUNT(DISTINCT " + kAlbumTitleExpr
-            + "), COUNT(*) FROM tracks WHERE artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR album_artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
-              "GROUP BY "
-            + kAlbumArtistExpr + " ORDER BY " + kAlbumArtistExpr + " COLLATE NOCASE LIMIT 24";
+            + "), COUNT(*) FROM tracks GROUP BY "
+            + kAlbumArtistExpr
+            + " HAVING MAX(CASE WHEN artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR album_artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
+              "OR album_artist_override LIKE ?1 ESCAPE '\\' COLLATE NOCASE THEN 1 ELSE 0 END) = 1 ORDER BY "
+            + kAlbumArtistExpr + " COLLATE NOCASE LIMIT 24";
         Stmt s(m_db, sql.constData());
         s.bindText(1, needle);
         while (s.valid() && s.step() == SQLITE_ROW)
             out.artists.append(readArtist(s));
     }
     return out;
+}
+
+QString Database::albumArtistOverride(qint64 trackId) const {
+    QMutexLocker lock(&m_mutex);
+    if (!m_db || trackId <= 0)
+        return {};
+    Stmt query(m_db, "SELECT album_artist_override FROM tracks WHERE id = ?1");
+    if (!query.valid())
+        return {};
+    query.bindInt64(1, trackId);
+    return query.step() == SQLITE_ROW ? query.colText(0) : QString();
+}
+
+bool Database::setAlbumArtistOverride(const QVector<qint64> &trackIds, const QString &value, QString *error) {
+    QMutexLocker lock(&m_mutex);
+    if (error) error->clear();
+    if (!m_db) {
+        if (error) *error = QStringLiteral("No database connection");
+        return false;
+    }
+    if (trackIds.isEmpty() || trackIds.size() > 10000 || value.size() > 512
+        || (!value.isEmpty() && (value.trimmed().isEmpty() || value.contains(QChar::Null)))) {
+        if (error) *error = QStringLiteral("Invalid track selection or album artist override");
+        return false;
+    }
+    for (qint64 id : trackIds) {
+        if (id <= 0) {
+            if (error) *error = QStringLiteral("Invalid track ID");
+            return false;
+        }
+    }
+    if (!exec("BEGIN IMMEDIATE", error))
+        return false;
+    Stmt update(m_db, "UPDATE tracks SET album_artist_override = ?1 WHERE id = ?2");
+    if (!update.valid()) {
+        if (error) *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+        exec("ROLLBACK");
+        return false;
+    }
+    for (qint64 id : trackIds) {
+        const QByteArray utf8 = value.toUtf8();
+        const int bound = value.isEmpty()
+            ? sqlite3_bind_null(update.get(), 1)
+            : sqlite3_bind_text(update.get(), 1, utf8.constData(), int(utf8.size()), SQLITE_TRANSIENT);
+        if (bound != SQLITE_OK || sqlite3_bind_int64(update.get(), 2, id) != SQLITE_OK
+            || update.step() != SQLITE_DONE) {
+            if (error) *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+            exec("ROLLBACK");
+            return false;
+        }
+        if (sqlite3_changes(m_db) != 1) {
+            if (error) *error = QStringLiteral("Track ID %1 does not exist").arg(id);
+            exec("ROLLBACK");
+            return false;
+        }
+        update.reset();
+    }
+    if (!exec("COMMIT", error)) {
+        exec("ROLLBACK");
+        return false;
+    }
+    return true;
 }
 
 bool Database::setAlbumArtwork(const QString &title, const QString &artist, const QString &artworkPath,
@@ -1725,15 +1803,15 @@ ListeningStats Database::listeningStats(int days) const {
 
     // 1. Summary totals
     {
-        Stmt s(m_db,
-               "SELECT COUNT(*), "
+        const QByteArray sql = QByteArray("SELECT COUNT(*), "
                "COALESCE(SUM(h.listened_ms), 0) / 1000, "
-               "COUNT(DISTINCT h.track_id), "
-               "COUNT(DISTINCT NULLIF(TRIM(COALESCE(NULLIF(t.album_artist, ''), t.artist, '')), '')), "
+               "COUNT(DISTINCT h.track_id), COUNT(DISTINCT CASE WHEN trim(") + kKnownAlbumArtistExpr
+               + ") <> '' THEN " + kAlbumArtistExpr + " END), "
                "SUM(h.listened_ms IS NULL) "
                "FROM play_history h "
                "JOIN tracks t ON t.id = h.track_id "
-               "WHERE h.played_at >= ?1");
+               "WHERE h.played_at >= ?1";
+        Stmt s(m_db, sql.constData());
         s.bindInt64(1, cutoff);
         if (s.valid() && s.step() == SQLITE_ROW) {
             stats.totalPlays = s.colInt(0);
@@ -1774,18 +1852,17 @@ ListeningStats Database::listeningStats(int days) const {
 
     // 3. Top artists
     {
-        Stmt s(m_db,
-               "SELECT TRIM(COALESCE(NULLIF(t.album_artist, ''), t.artist, '')) AS artist_name, "
+        const QByteArray sql = QByteArray("SELECT ") + kAlbumArtistExpr + " AS artist_name, "
                "COUNT(*) AS plays, "
                "COALESCE(SUM(h.listened_ms), 0) / 1000 AS secs, "
                "MAX(COALESCE(t.artwork_path, '')), MAX(COALESCE(t.artwork_accent, '')) "
                "FROM play_history h "
                "JOIN tracks t ON t.id = h.track_id "
-               "WHERE h.played_at >= ?1 "
-               "AND TRIM(COALESCE(NULLIF(t.album_artist, ''), t.artist, '')) <> '' "
-               "GROUP BY artist_name COLLATE NOCASE "
+               "WHERE h.played_at >= ?1 AND trim(" + kKnownAlbumArtistExpr + ") <> '' "
+               "GROUP BY artist_name COLLATE BINARY "
                "ORDER BY plays DESC, secs DESC "
-               "LIMIT 6");
+               "LIMIT 6";
+        Stmt s(m_db, sql.constData());
         s.bindInt64(1, cutoff);
         while (s.valid() && s.step() == SQLITE_ROW) {
             TopArtistStat row;
@@ -1800,9 +1877,8 @@ ListeningStats Database::listeningStats(int days) const {
 
     // 4. Top albums
     {
-        Stmt s(m_db,
-               "SELECT TRIM(t.album) AS album_name, "
-               "TRIM(COALESCE(NULLIF(t.album_artist, ''), t.artist, '')) AS artist_name, "
+        const QByteArray sql = QByteArray("SELECT ") + kAlbumTitleExpr + " AS album_name, "
+               + kAlbumArtistExpr + " AS artist_name, "
                "COUNT(*) AS plays, "
                "COALESCE(SUM(h.listened_ms), 0) / 1000 AS secs, "
                "MAX(COALESCE(t.artwork_path, '')), MAX(COALESCE(t.artwork_accent, '')) "
@@ -1810,9 +1886,10 @@ ListeningStats Database::listeningStats(int days) const {
                "JOIN tracks t ON t.id = h.track_id "
                "WHERE h.played_at >= ?1 "
                "AND TRIM(COALESCE(t.album, '')) <> '' "
-               "GROUP BY album_name COLLATE NOCASE, artist_name COLLATE NOCASE "
+               "GROUP BY album_name COLLATE BINARY, artist_name COLLATE BINARY "
                "ORDER BY plays DESC, secs DESC "
-               "LIMIT 6");
+               "LIMIT 6";
+        Stmt s(m_db, sql.constData());
         s.bindInt64(1, cutoff);
         while (s.valid() && s.step() == SQLITE_ROW) {
             TopAlbumStat row;
