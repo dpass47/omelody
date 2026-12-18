@@ -74,17 +74,20 @@ Menu {
         topPadding: 0
         bottomPadding: 0
         HoverHandler {
+            id: actionHover
             objectName: "contextActionHover"
             cursorShape: actionItem.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
         }
         background: Rectangle {
             radius: 6
-            color: actionItem.highlighted ? Qt.alpha(trackMenuPalette.accent, 0.16) : "transparent"
+            color: actionItem.enabled && (actionItem.highlighted || actionHover.hovered)
+                   ? Qt.alpha(trackMenuPalette.accent, 0.24) : "transparent"
         }
         contentItem: Label {
             text: actionItem.text
             font.pixelSize: 12
-            color: actionItem.highlighted ? trackMenuPalette.accent : trackMenuPalette.foreground
+            color: actionItem.enabled && (actionItem.highlighted || actionHover.hovered)
+                   ? trackMenuPalette.accent : trackMenuPalette.foreground
             elide: Text.ElideRight
             verticalAlignment: Text.AlignVCenter
         }
@@ -100,13 +103,14 @@ Menu {
         bottomPadding: 0
         font.pixelSize: 12
         HoverHandler {
+            id: menuHover
             objectName: "contextSubmenuHover"
             cursorShape: menuItem.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
         }
 
         background: Rectangle {
             radius: 6
-            color: menuItem.highlighted ? Qt.alpha(menu.appAccent, 0.16) : "transparent"
+            color: menuItem.enabled && (menuItem.highlighted || menuHover.hovered) ? Qt.alpha(menu.appAccent, 0.24) : "transparent"
         }
 
         contentItem: RowLayout {
@@ -115,7 +119,7 @@ Menu {
                 Layout.fillWidth: true
                 text: menuItem.text
                 font.pixelSize: 12
-                color: menuItem.highlighted ? menu.appAccent : menu.appForeground
+                color: menuItem.enabled && (menuItem.highlighted || menuHover.hovered) ? menu.appAccent : menu.appForeground
                 elide: Text.ElideRight
                 verticalAlignment: Text.AlignVCenter
             }
@@ -123,7 +127,7 @@ Menu {
                 visible: menuItem.subMenu !== null
                 text: "›"
                 font.pixelSize: 14
-                color: menuItem.highlighted ? menu.appAccent : menu.mutedColor
+                color: menuItem.enabled && (menuItem.highlighted || menuHover.hovered) ? menu.appAccent : menu.mutedColor
             }
         }
     }
@@ -174,15 +178,15 @@ Menu {
             implicitHeight: 30
             leftPadding: 10
             rightPadding: 10
-            HoverHandler { cursorShape: subItem.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
+            HoverHandler { id: subHover; cursorShape: subItem.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
             background: Rectangle {
                 radius: 6
-                color: subItem.highlighted ? Qt.alpha(menu.appAccent, 0.16) : "transparent"
+                color: subItem.enabled && (subItem.highlighted || subHover.hovered) ? Qt.alpha(menu.appAccent, 0.24) : "transparent"
             }
             contentItem: Label {
                 text: subItem.text
                 font.pixelSize: 12
-                color: subItem.highlighted ? menu.appAccent : menu.appForeground
+                color: subItem.enabled && (subItem.highlighted || subHover.hovered) ? menu.appAccent : menu.appForeground
                 elide: Text.ElideRight
                 verticalAlignment: Text.AlignVCenter
             }

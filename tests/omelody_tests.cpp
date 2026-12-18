@@ -501,6 +501,15 @@ private slots:
         }
         QCOMPARE(menu->findChild<QObject *>("contextTrackInfo")->property("text").toString(),
                  QString("Track info & tags"));
+        auto *playNext = qobject_cast<QQuickItem *>(menu->findChild<QObject *>("contextPlayNext"));
+        QVERIFY(playNext);
+        auto *hover = playNext->findChild<QObject *>("contextActionHover");
+        auto *background = playNext->property("background").value<QObject *>();
+        QVERIFY(hover && background);
+        QTest::qWait(300); // Allow the popup's opening animation to finish.
+        QTest::mouseMove(window, playNext->mapToScene(QPointF(playNext->width() / 2, playNext->height() / 2)).toPoint());
+        QTRY_VERIFY(hover->property("hovered").toBool());
+        QTRY_VERIFY(background->property("color").value<QColor>().alpha() > 0);
     }
     void youtubeImportIndexesCompletedDownloadsInOrder() {
         QTemporaryDir dir;
