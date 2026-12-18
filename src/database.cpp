@@ -2011,7 +2011,7 @@ QVector<Track> Database::homeRecommendationTracks(const QString &section, int li
         return out;
     }
     QString queryError;
-    const auto ids = HomeRecommendations::trackIds(m_db, shelf, qBound(1, limit, 32),
+    const auto ids = HomeRecommendations::trackIds(m_db, shelf, qBound(1, limit, 53),
                                                     nowSeconds == -1 ? QDateTime::currentSecsSinceEpoch() : nowSeconds, &queryError, zone);
     if (!queryError.isEmpty()) {
         if (error)

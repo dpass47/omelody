@@ -1838,6 +1838,9 @@ void Backend::requestHomeRecommendations() {
             if (!error.isEmpty())
                 return QVariantMap{{QStringLiteral("_error"), error}};
         }
+        // At most 53 distinct tracks can be displayed across all track shelves
+        // (including Continue). Keep this bounded: sampled shelves probe at
+        // most eight indexed rows per candidate, even in large libraries.
         for (const QString &section : {QStringLiteral("recent"), QStringLiteral("added"),
                                        QStringLiteral("favorites"), QStringLiteral("forgotten"),
                                        QStringLiteral("rotation"), QStringLiteral("discover"), QStringLiteral("dailyMix"),
@@ -1846,13 +1849,13 @@ void Backend::requestHomeRecommendations() {
                 continue;
             QVector<Track> tracks;
             if (section == QStringLiteral("recent"))
-                tracks = database.recentlyPlayedTracks(24, &error);
+                tracks = database.recentlyPlayedTracks(53, &error);
             else if (section == QStringLiteral("added"))
                 // Enough candidates to fill the shelf even if every track
                 // displayed by earlier track shelves has already been seen.
-                tracks = database.recentlyAddedTracks(48, &error);
+                tracks = database.recentlyAddedTracks(53, &error);
             else
-                tracks = database.homeRecommendationTracks(section, 24, &error, now, zone);
+                tracks = database.homeRecommendationTracks(section, 53, &error, now, zone);
             if (!error.isEmpty())
                 return QVariantMap{{QStringLiteral("_error"), error}};
             QVariantList entries;
@@ -1881,7 +1884,7 @@ void Backend::requestHomeRecommendations() {
         for (const QString &period : {QStringLiteral("today"), QStringLiteral("week"), QStringLiteral("month")}) {
             if (!visibleSections.contains(QStringLiteral("added")))
                 break;
-            const auto tracks = database.recentlyAddedTracksForPeriod(period, localNow, 48, &error);
+            const auto tracks = database.recentlyAddedTracksForPeriod(period, localNow, 53, &error);
             if (!error.isEmpty())
                 return QVariantMap{{QStringLiteral("_error"), error}};
             QVariantList entries;

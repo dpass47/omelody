@@ -129,14 +129,14 @@ Item {
     function emptyMessage(id) {
         const key = id === "added" && addedPeriod !== "all" ? "added_" + addedPeriod : id
         if ((backend.homeRecommendations[key] || []).length > 0)
-            return qsTr("Matching items are already shown in other Home sections.")
+            return qsTr("Items in this selection are already shown in earlier Home sections.")
         switch (id) {
         case "recent": return qsTr("No recorded listening history yet.")
         case "added": return addedPeriod === "all"
                     ? qsTr("No recent additions to show.")
                     : qsTr("No additions with a known import date in this period.")
-        case "discover": return qsTr("No tracks available to rediscover.")
-        case "dailyMix": return qsTr("No tracks available for your Daily Mix.")
+        case "discover": return qsTr("No tracks found in this rediscovery sample.")
+        case "dailyMix": return qsTr("No tracks found in today's Daily Mix sample.")
         case "onThisDay": return qsTr("No recorded plays on this date in previous years.")
         case "favorites": return qsTr("No favorite tracks yet.")
         case "forgotten": return qsTr("No favorites qualify for this section yet.")
@@ -302,7 +302,7 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
-                Button { objectName: "homeRefreshButton"; text: qsTr("Refresh"); onClicked: root.refresh() }
+                Button { objectName: "homeRefreshButton"; text: backend.homeRecommendationsState === "error" ? qsTr("Retry") : qsTr("Refresh"); onClicked: root.refresh() }
                 Button { objectName: "homeCustomizeButton"; text: root.customizing ? qsTr("Done") : qsTr("Customize"); onClicked: root.customizing = !root.customizing }
             }
             ColumnLayout {
@@ -370,8 +370,16 @@ Item {
             }
             Label {
                 objectName: "homeSnapshotStatus"
-                visible: !root.allSectionsHidden && backend.homeRecommendationsState !== "ready"
-                text: backend.homeRecommendationsState === "error" ? qsTr("Home recommendations could not be loaded.") : qsTr("Loading Home recommendations…")
+                visible: backend.homeRecommendationsState === "error" || (!root.allSectionsHidden && backend.homeRecommendationsState !== "ready")
+                text: backend.homeRecommendationsState === "error" ? qsTr("Home recommendations could not be loaded. Select Retry to try again.") : backend.homeRecommendations._day !== undefined ? qsTr("Refreshing Home recommendations…") : qsTr("Loading Home recommendations…")
+                color: root.secondaryText
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
+            Label {
+                objectName: "homeSelectionNotice"
+                visible: !root.allSectionsHidden && backend.homeRecommendationsState === "ready"
+                text: qsTr("Home shows limited selections; earlier visible sections take priority. Rediscovery and Daily Mix use samples.")
                 color: root.secondaryText
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
@@ -488,6 +496,7 @@ Item {
                                 readonly property bool albumCard: albumShelf
                                 readonly property string reason: root.cardReason(shelfId)
                                 function activate() {
+                                    if (backend.homeRecommendationsState !== "ready") return
                                     if (albumCard) root.albumRequested(modelData.title, modelData.artist)
                                     else backend.playTrack(modelData.id)
                                 }

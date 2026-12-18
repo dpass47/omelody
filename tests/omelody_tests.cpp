@@ -2313,6 +2313,110 @@ private slots:
         QCOMPARE(backend.homeRecommendations().value("_timeZone").toString(), QString::fromUtf8(utc.id()));
     }
 
+    void homeTrackCandidateBudgetCoversDisplayedOverlap() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(QDir().mkpath(dir.filePath("data")));
+        Database db;
+        QString error;
+        const QString path = dir.filePath("data/omelody.sqlite3");
+        QVERIFY2(db.open(path, &error), qPrintable(error));
+        QVector<Track> tracks;
+        for (int i = 0; i < 60; ++i) {
+            Track track;
+            track.path = dir.filePath(QString("music/%1.wav").arg(i));
+            track.title = QString::number(i);
+            tracks.append(track);
+        }
+        QVERIFY2(db.reconcileSource(dir.filePath("music"), tracks, &error).id > 0, qPrintable(error));
+        sqlite3 *sql = nullptr;
+        QCOMPARE(sqlite3_open(path.toUtf8().constData(), &sql), SQLITE_OK);
+        const char *setup = R"SQL(
+            UPDATE tracks SET added_at = unixepoch(), last_played_at = NULL;
+            UPDATE tracks SET last_played_at = unixepoch() WHERE id BETWEEN 55 AND 60;
+            UPDATE tracks SET last_played_at = 1 WHERE id BETWEEN 49 AND 54;
+            INSERT INTO favorites(track_id, added_at) SELECT id, 1 FROM tracks;
+            INSERT INTO play_history(track_id, played_at)
+                SELECT id, unixepoch() FROM tracks WHERE id BETWEEN 43 AND 48;
+        )SQL";
+        QCOMPARE(sqlite3_exec(sql, setup, nullptr, nullptr, nullptr), SQLITE_OK);
+        sqlite3_close(sql);
+        Backend backend(dir.filePath("data"), true, false);
+        QVariantMap preferences = backend.homePreferences();
+        const QVariantList original = preferences.value("sections").toList();
+        QVariantList sections;
+        const QStringList order{"recent", "forgotten", "rotation", "added", "favorites"};
+        for (const QString &id : order) {
+            for (const QVariant &entry : original) {
+                QVariantMap section = entry.toMap();
+                if (section.value("id").toString() != id)
+                    continue;
+                section["visible"] = true;
+                section["pinned"] = false;
+                sections.append(section);
+            }
+        }
+        for (const QVariant &entry : original) {
+            QVariantMap section = entry.toMap();
+            if (order.contains(section.value("id").toString()))
+                continue;
+            section["visible"] = false;
+            section["pinned"] = false;
+            sections.append(section);
+        }
+        preferences["sections"] = sections;
+        QVERIFY(backend.setHomePreferences(preferences));
+        Translator translator(dir.filePath("language"));
+        Theme theme(dir.path());
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(5))));
+        QTRY_VERIFY(item(window->contentItem(), "homeView"));
+        auto *home = item(window->contentItem(), "homeView");
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        QCOMPARE(backend.homeRecommendations().value("favorites").toList().size(), 53);
+        const auto ids = [home](const char *property) {
+            QSet<qint64> result;
+            for (const QVariant &entry : home->property(property).toList())
+                result.insert(entry.toMap().value("id").toLongLong());
+            return result;
+        };
+        QCOMPARE(ids("recent"), (QSet<qint64>{55, 56, 57, 58, 59, 60}));
+        QCOMPARE(ids("forgotten"), (QSet<qint64>{49, 50, 51, 52, 53, 54}));
+        QCOMPARE(ids("rotationTracks"), (QSet<qint64>{43, 44, 45, 46, 47, 48}));
+        QCOMPARE(ids("added"), (QSet<qint64>{37, 38, 39, 40, 41, 42}));
+        // The first 24 favorite candidates are all claimed. The next six
+        // must still fill the later shelf rather than producing an empty state.
+        QCOMPARE(ids("favorites"), (QSet<qint64>{31, 32, 33, 34, 35, 36}));
+        const int queueSize = backend.queueModel()->rowCount();
+        QSignalSpy queueResets(backend.queueModel(), &QAbstractItemModel::modelReset);
+
+        // A hidden shelf must not claim anything; a pinned shelf moves ahead
+        // of the others without changing stored order or the playback queue.
+        for (QVariant &entry : sections) {
+            QVariantMap section = entry.toMap();
+            if (section.value("id").toString() == "recent")
+                section["visible"] = false;
+            if (section.value("id").toString() == "favorites")
+                section["pinned"] = true;
+            entry = section;
+        }
+        preferences["sections"] = sections;
+        QVERIFY(backend.setHomePreferences(preferences));
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        QCOMPARE(ids("favorites"), (QSet<qint64>{55, 56, 57, 58, 59, 60}));
+        QVERIFY(ids("recent").isEmpty());
+        QCOMPARE(ids("forgotten"), (QSet<qint64>{49, 50, 51, 52, 53, 54}));
+        QCOMPARE(backend.queueModel()->rowCount(), queueSize);
+        QCOMPARE(queueResets.count(), 0);
+    }
+
     void homeRecentlyAddedDeduplicatesBeyondFirst24Candidates() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -2420,7 +2524,7 @@ private slots:
         auto *onThisDayEmpty = item(window->contentItem(), "homeEmpty_onThisDay");
         QVERIFY(onThisDayEmpty && onThisDayEmpty->isVisible());
         QCOMPARE(onThisDayEmpty->property("text").toString(),
-                 QString("Matching items are already shown in other Home sections."));
+                 QString("Items in this selection are already shown in earlier Home sections."));
         QCOMPARE(home->property("forgotten").toList().size(), 6);
         QCOMPARE(home->property("favorites").toList().size(), 6);
         QCOMPARE(home->property("rotationTracks").toList().size(), 6);
@@ -3000,7 +3104,7 @@ private slots:
         QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
         favoritesEmpty = item(window->contentItem(), "homeEmpty_forgotten");
         QVERIFY(favoritesEmpty && favoritesEmpty->isVisible());
-        QCOMPARE(favoritesEmpty->property("text").toString(), QString("Matching items are already shown in other Home sections."));
+        QCOMPARE(favoritesEmpty->property("text").toString(), QString("Items in this selection are already shown in earlier Home sections."));
         for (QVariant &entry : favoriteSections) {
             QVariantMap section = entry.toMap();
             if (section.value("id").toString() == "forgotten")
@@ -3035,7 +3139,7 @@ private slots:
         QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
         auto *addedEmpty = item(window->contentItem(), "homeEmpty_added");
         QVERIFY(addedEmpty && addedEmpty->isVisible());
-        QCOMPARE(addedEmpty->property("text").toString(), QString("Matching items are already shown in other Home sections."));
+        QCOMPARE(addedEmpty->property("text").toString(), QString("Items in this selection are already shown in earlier Home sections."));
         QCOMPARE(backend.currentQueueItemId(), queueItem);
         QCOMPARE(backend.queueModel()->rowCount(), queueSize);
         QCOMPARE(backend.playbackStatus(), QString("playing"));
@@ -3069,6 +3173,10 @@ private slots:
         auto *continueEmpty = item(window->contentItem(), "homeEmpty_continue");
         QVERIFY(continueEmpty && !continueEmpty->isVisible());
         QTRY_COMPARE(backend.homeRecommendationsState(), QString("error"));
+        auto *status = item(window->contentItem(), "homeSnapshotStatus");
+        auto *retry = item(window->contentItem(), "homeRefreshButton");
+        QVERIFY(status && status->isVisible());
+        QCOMPARE(retry->property("text").toString(), QString("Retry"));
         QVERIFY(resume->isVisible());
         QVERIFY(!continueEmpty->isVisible());
         QVERIFY(QMetaObject::invokeMethod(resume, "click"));
@@ -3078,7 +3186,7 @@ private slots:
         QCOMPARE(backend.currentQueueItemId(), queueItem);
         QCOMPARE(backend.queueModel()->rowCount(), queueSize);
         QVERIFY(QFile::rename(heldDbPath, dbPath));
-        backend.requestHomeRecommendations();
+        QVERIFY(QMetaObject::invokeMethod(retry, "click"));
         QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
         QVERIFY(resume->isVisible());
         QCOMPARE(backend.currentQueueItemId(), queueItem);
