@@ -450,12 +450,27 @@ ApplicationWindow {
                         anchors.margins: win.sidebarCollapsed ? 10 : 16
                         spacing: 5
 
+                        Rectangle {
+                            objectName: "collapsedSidebarLogo"
+                            visible: win.sidebarCollapsed
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.preferredWidth: 30
+                            Layout.preferredHeight: 30
+                            Layout.bottomMargin: 4
+                            radius: 15
+                            color: Qt.alpha(win.appAccent, 0.16)
+                            border.color: Qt.alpha(win.appAccent, 0.45)
+                            border.width: 1
+                            Icon { anchors.centerIn: parent; name: "disc"; size: 18; color: win.appAccent }
+                        }
+
                         // Brand header
                         RowLayout {
+                            objectName: "sidebarHeader"
                             Layout.fillWidth: true
                             Layout.leftMargin: win.sidebarCollapsed ? 0 : 6
                             Layout.bottomMargin: 18
-                            spacing: 10
+                            spacing: win.sidebarCollapsed ? 0 : 10
 
                             Rectangle {
                                 visible: !win.sidebarCollapsed
@@ -497,6 +512,7 @@ ApplicationWindow {
                                 reducedMotion: backend.reducedMotion
                                 onClicked: win.sidebarCollapsed = !win.sidebarCollapsed
                             }
+                            Item { visible: win.sidebarCollapsed; Layout.fillWidth: true }
                         }
 
                         Label {

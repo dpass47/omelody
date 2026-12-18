@@ -3161,6 +3161,12 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(sidebarToggle, "click"));
         QTRY_VERIFY(window->property("sidebarCollapsed").toBool());
         QTRY_COMPARE(sidebar->width(), 64.0);
+        auto *collapsedLogo = item(window->contentItem(), "collapsedSidebarLogo");
+        QVERIFY(collapsedLogo && collapsedLogo->isVisible());
+        QTRY_VERIFY(std::abs(sidebarToggle->mapToItem(sidebar, QPointF(sidebarToggle->width() / 2, 0)).x()
+                             - sidebar->width() / 2) < 1.0);
+        QVERIFY(std::abs(collapsedLogo->mapToItem(sidebar, QPointF(collapsedLogo->width() / 2, 0)).x()
+                         - sidebar->width() / 2) < 1.0);
         auto *nav = item(window->contentItem(), "sidebarNav_0");
         QVERIFY(nav && nav->isVisible());
         auto *accessibleNav = QAccessible::queryAccessibleInterface(nav);
