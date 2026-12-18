@@ -362,6 +362,55 @@ private slots:
 
     // --- Scanner & Artwork Cache ---
 
+    void scannerPreservesTaggedMetadataForDiscovery() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(QDir().mkpath(dir.filePath("music")));
+        const QString path = dir.filePath("music/tagged.wav");
+        QVERIFY(writeSineWav(path));
+        Track tagged;
+        tagged.title = "Song";
+        tagged.artist = "Guest Artist";
+        tagged.albumArtist = "Album Artist";
+        tagged.album = "Album";
+        tagged.genre = "Jazz";
+        tagged.year = 2020;
+        tagged.trackNumber = 3;
+        tagged.discNumber = 2;
+        QString error;
+        QVERIFY2(LibraryScanner::writeTrackTags(path, tagged, &error), qPrintable(error));
+        QFile source(path);
+        QVERIFY(source.open(QIODevice::ReadOnly));
+        const QByteArray original = source.readAll();
+        source.close();
+        ArtworkCache artwork(dir.filePath("art"));
+        const auto result = LibraryScanner::scanFolder(dir.filePath("music"), artwork);
+        QVERIFY2(result.ok, qPrintable(result.error));
+        QCOMPARE(result.tracks.size(), 1);
+        const Track track = result.tracks.first();
+        QCOMPARE(track.title, tagged.title);
+        QCOMPARE(track.artist, tagged.artist);
+        QCOMPARE(track.albumArtist, tagged.albumArtist);
+        QCOMPARE(track.album, tagged.album);
+        QCOMPARE(track.genre, tagged.genre);
+        QCOMPARE(track.year, tagged.year);
+        QCOMPARE(track.trackNumber, tagged.trackNumber);
+        QCOMPARE(track.discNumber, tagged.discNumber);
+        QVERIFY(source.open(QIODevice::ReadOnly));
+        QCOMPARE(source.readAll(), original);
+        Database database;
+        QVERIFY2(database.open(dir.filePath("library.sqlite3"), &error), qPrintable(error));
+        QVERIFY(database.reconcileSource(dir.filePath("music"), result.tracks, &error).id > 0);
+        const auto stored = database.allTracks();
+        QCOMPARE(stored.size(), 1);
+        QCOMPARE(stored.first().albumArtist, tagged.albumArtist);
+        QCOMPARE(stored.first().album, tagged.album);
+        QCOMPARE(stored.first().genre, tagged.genre);
+        QCOMPARE(stored.first().year, tagged.year);
+        QCOMPARE(stored.first().trackNumber, tagged.trackNumber);
+        QCOMPARE(stored.first().discNumber, tagged.discNumber);
+    }
+
     void scannerIndexesRealAudioSidecarArtAndReusesCache() {
         QTemporaryDir musicDir;
         QTemporaryDir cacheDir;

@@ -4,8 +4,9 @@
 
 Schema migration 12 adds nullable `play_history.listened_ms`. NULL means
 unmeasured, including all pre-migration records. New playback attempts have a
-measured record starting at zero. Play counts still count starts, not completion;
-no skip or completion classification is introduced here.
+measured record starting at zero. Play counts still count starts, not completion.
+Schema 13 separately adds nullable playback outcomes; see
+[playback outcomes](PLAYBACK_OUTCOMES.md).
 
 Each playback attempt has its own history ID, including repeats, gapless
 transitions and restarting a saved queue. A restored position is never credited
@@ -49,8 +50,8 @@ notice in Statistics.
 
 Existing history range/day attribution remains based on the play's start time,
 not a split of progress across midnight. Daily activity retains the existing
-2,000-event window. Full event/session modeling, time-boundary splitting, skip
-and completion semantics and retention controls remain possible desktop work.
+2,000-event window. Full event/session modeling, time-boundary splitting,
+exposing outcomes in statistics, and retention controls remain possible desktop work.
 
 ## Regression coverage
 
