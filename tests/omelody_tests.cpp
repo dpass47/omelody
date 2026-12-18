@@ -421,6 +421,45 @@ private slots:
         QCOMPARE(text->property("text").toString(), QString("Indexing downloaded tracks…"));
         QVERIFY(track->isVisible());
     }
+    void trackContextMenuShowsReadableActions() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("data"), true, false);
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import "."
+            Window {
+                width: 800; height: 600; visible: true
+                TrackContextMenu { }
+            }
+        )", QUrl("qrc:/MenuTest.qml"));
+        QScopedPointer<QObject> instance(component.create());
+        QVERIFY2(instance, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(instance.data());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        auto *menu = window->findChild<QObject *>("trackContextMenu");
+        QVERIFY(menu);
+        QVERIFY(QMetaObject::invokeMethod(menu, "openForTracks",
+            Q_ARG(QVariant, QVariantList{1}), Q_ARG(QVariant, 1), Q_ARG(QVariant, "Song"),
+            Q_ARG(QVariant, "Artist"), Q_ARG(QVariant, "Album"), Q_ARG(QVariant, false),
+            Q_ARG(QVariant, false), Q_ARG(QVariant, 0)));
+        for (const char *name : {"contextPlayNow", "contextPlayNext", "contextEnqueue", "contextFavorite", "contextTrackInfo"}) {
+            auto *action = menu->findChild<QObject *>(name);
+            QVERIFY(action);
+            auto *label = action->property("contentItem").value<QObject *>();
+            QVERIFY(label);
+            QVERIFY(action->property("visible").toBool());
+            QVERIFY(action->property("height").toDouble() > 0);
+            QCOMPARE(label->property("text"), action->property("text"));
+            QCOMPARE(label->property("color").value<QColor>(), theme.foreground());
+        }
+        QCOMPARE(menu->findChild<QObject *>("contextTrackInfo")->property("text").toString(),
+                 QString("Track info & tags"));
+    }
     void youtubeImportIndexesCompletedDownloadsInOrder() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

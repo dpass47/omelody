@@ -15,11 +15,14 @@ backward-compatible migrations remain important.
 
 ## Current state
 
-- Work in progress is stacked on `docs/recommendation-data-audit`, not merged
+- Work in progress is stacked on `fix/track-context-menu`, not merged
   into `main`: Home keeps its last applied shelves during loading, discrete
   mouse-wheel travel is increased, and YouTube imports show the current item
-  and total when known. Tests pass, but these changes have not yet been
-  installed or validated with the user's mouse and a real playlist import.
+  and total when known. Those earlier changes were installed; the user reported
+  that import functions looked good and scrolling improved somewhat.
+  Later changes add a themed scrollbar, preserve the visible track across model
+  refresh, polish import activity, show an in-memory downloader failure report,
+  and fix unreadable context menu labels. They have not yet been installed.
   The user's large import was running when this work began; do not restart the
   player or disturb it without checking first.
 - The user explicitly requires preserving end-user listening metrics. Do not

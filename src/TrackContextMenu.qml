@@ -6,6 +6,7 @@ import QtQuick.Layouts
 // Unified right-click context menu for single or multi-selected tracks.
 Menu {
     id: menu
+    objectName: "trackContextMenu"
 
     property var trackIds: []
     property real primaryTrackId: 0
@@ -23,6 +24,12 @@ Menu {
     property color appAccent: theme.accent
     property color mutedColor: theme.colors.muted
     property color selectionColor: theme.colors.selection
+
+    QtObject {
+        id: trackMenuPalette
+        property color foreground: menu.appForeground
+        property color accent: menu.appAccent
+    }
 
     signal playRequested(real trackId)
     signal goToAlbumRequested(string album, string artist)
@@ -56,6 +63,27 @@ Menu {
         color: menu.panelColor
         border.color: menu.borderColor
         border.width: 1
+    }
+
+    component StyledMenuItem: MenuItem {
+        id: actionItem
+        implicitHeight: visible ? 32 : 0
+        height: visible ? 32 : 0
+        leftPadding: 10
+        rightPadding: 10
+        topPadding: 0
+        bottomPadding: 0
+        background: Rectangle {
+            radius: 6
+            color: actionItem.highlighted ? Qt.alpha(trackMenuPalette.accent, 0.16) : "transparent"
+        }
+        contentItem: Label {
+            text: actionItem.text
+            font.pixelSize: 12
+            color: actionItem.highlighted ? trackMenuPalette.accent : trackMenuPalette.foreground
+            elide: Text.ElideRight
+            verticalAlignment: Text.AlignVCenter
+        }
     }
 
     delegate: MenuItem {
@@ -92,18 +120,21 @@ Menu {
         }
     }
 
-    MenuItem {
+    StyledMenuItem {
+        objectName: "contextPlayNow"
         visible: !menu.isBulk && menu.primaryTrackId > 0
         text: qsTr("Play now")
         onTriggered: menu.playRequested(menu.primaryTrackId)
     }
 
-    MenuItem {
+    StyledMenuItem {
+        objectName: "contextPlayNext"
         text: menu.isBulk ? qsTr("Play %Ln tracks next", "", menu.trackCount) : qsTr("Play next")
         onTriggered: backend.enqueueTracks(menu.trackIds, true)
     }
 
-    MenuItem {
+    StyledMenuItem {
+        objectName: "contextEnqueue"
         text: menu.isBulk ? qsTr("Add %Ln tracks to queue", "", menu.trackCount) : qsTr("Add to queue")
         onTriggered: backend.enqueueTracks(menu.trackIds, false)
     }
@@ -150,7 +181,7 @@ Menu {
 
         Instantiator {
             model: backend.playlistsModel
-            delegate: MenuItem {
+            delegate: StyledMenuItem {
                 required property var playlistId
                 required property string name
                 text: name
@@ -169,13 +200,14 @@ Menu {
             }
         }
 
-        MenuItem {
+        StyledMenuItem {
             text: qsTr("+ New playlist")
             onTriggered: menu.newPlaylistRequested(menu.trackIds)
         }
     }
 
-    MenuItem {
+    StyledMenuItem {
+        objectName: "contextFavorite"
         text: menu.isBulk
               ? qsTr("Add to favorites")
               : (menu.primaryFavorite ? qsTr("Remove from favorites") : qsTr("Add to favorites"))
@@ -187,7 +219,7 @@ Menu {
         }
     }
 
-    MenuItem {
+    StyledMenuItem {
         visible: menu.playlistMode && menu.playlistId > 0
         text: qsTr("Remove from playlist")
         onTriggered: {
@@ -205,25 +237,26 @@ Menu {
         }
     }
 
-    MenuItem {
+    StyledMenuItem {
         visible: !menu.isBulk && menu.primaryAlbum !== ""
         text: qsTr("Go to album")
         onTriggered: menu.goToAlbumRequested(menu.primaryAlbum, menu.primaryArtist)
     }
 
-    MenuItem {
+    StyledMenuItem {
         visible: !menu.isBulk && menu.primaryArtist !== ""
         text: qsTr("Go to artist")
         onTriggered: menu.goToArtistRequested(menu.primaryArtist)
     }
 
-    MenuItem {
+    StyledMenuItem {
+        objectName: "contextTrackInfo"
         visible: !menu.isBulk && menu.primaryTrackId > 0
         text: qsTr("Track info & tags")
         onTriggered: menu.infoRequested(menu.primaryTrackId)
     }
 
-    MenuItem {
+    StyledMenuItem {
         visible: !menu.isBulk && menu.primaryTrackId > 0
         text: qsTr("Show in folder")
         onTriggered: backend.revealTrackInFolder(menu.primaryTrackId)
