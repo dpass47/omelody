@@ -98,7 +98,8 @@ ApplicationWindow {
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property bool compactLayout: win.width < 940
     readonly property bool mediumLayout: win.width < 1140
-    readonly property int sidebarWidth: win.width < 880 ? 184 : (win.width < 1120 ? 206 : 228)
+    property bool sidebarCollapsed: false
+    readonly property int sidebarWidth: sidebarCollapsed ? 64 : (win.width < 880 ? 184 : (win.width < 1120 ? 206 : 228))
     readonly property int rightPaneWidth: win.width < 940 ? 248 : (win.width < 1200 ? 276 : 300)
     readonly property int uiAnimMs: backend.reducedMotion ? 0 : 180
 
@@ -423,6 +424,7 @@ ApplicationWindow {
                 // Left Navigation Sidebar
                 Rectangle {
                     id: sidebar
+                    objectName: "librarySidebar"
                     visible: !win.fullscreenVisualizer
                     Layout.preferredWidth: win.sidebarWidth
                     Layout.fillHeight: true
@@ -445,17 +447,18 @@ ApplicationWindow {
 
                     ColumnLayout {
                         anchors.fill: parent
-                        anchors.margins: 16
+                        anchors.margins: win.sidebarCollapsed ? 10 : 16
                         spacing: 5
 
                         // Brand header
                         RowLayout {
                             Layout.fillWidth: true
-                            Layout.leftMargin: 6
+                            Layout.leftMargin: win.sidebarCollapsed ? 0 : 6
                             Layout.bottomMargin: 18
                             spacing: 10
 
                             Rectangle {
+                                visible: !win.sidebarCollapsed
                                 Layout.preferredWidth: 30
                                 Layout.preferredHeight: 30
                                 radius: 15
@@ -471,6 +474,7 @@ ApplicationWindow {
                                 }
                             }
                             Label {
+                                visible: !win.sidebarCollapsed
                                 text: "omelody"
                                 font.pixelSize: 19
                                 font.bold: true
@@ -478,9 +482,25 @@ ApplicationWindow {
                                 color: win.appForeground
                             }
                             Item { Layout.fillWidth: true }
+                            SleekIconButton {
+                                objectName: "sidebarToggle"
+                                Layout.preferredWidth: 30
+                                Layout.preferredHeight: 30
+                                iconName: win.sidebarCollapsed ? "chevron-right" : "chevron-left"
+                                tooltipText: win.sidebarCollapsed ? qsTr("Expand sidebar") : qsTr("Collapse sidebar")
+                                Accessible.name: tooltipText
+                                focusPolicy: Qt.StrongFocus
+                                active: activeFocus
+                                accentColor: win.appAccent
+                                foregroundColor: win.appForeground
+                                mutedColor: win.mutedColor
+                                reducedMotion: backend.reducedMotion
+                                onClicked: win.sidebarCollapsed = !win.sidebarCollapsed
+                            }
                         }
 
                         Label {
+                            visible: !win.sidebarCollapsed
                             text: qsTr("LIBRARY")
                             font.pixelSize: 10
                             font.bold: true
@@ -502,11 +522,14 @@ ApplicationWindow {
                             delegate: Rectangle {
                                 id: navItem
                                 required property var modelData
+                                objectName: "sidebarNav_" + modelData.idx
                                 readonly property bool active: win.currentView === modelData.idx && !win.visualizerOpen && !win.lyricsOpen && !win.settingsOpen
 
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 36
                                 radius: 8
+                                border.width: activeFocus ? 1 : 0
+                                border.color: win.appAccent
                                 color: active ? Qt.alpha(win.appAccent, win.appLight ? 0.14 : 0.16)
                                               : (navHover.hovered ? Qt.alpha(win.selectionColor, 0.55) : "transparent")
 
@@ -518,6 +541,19 @@ ApplicationWindow {
                                 }
 
                                 HoverHandler { id: navHover }
+                                ToolTip.visible: win.sidebarCollapsed && (navHover.hovered || navItem.activeFocus)
+                                ToolTip.delay: 400
+                                ToolTip.text: navItem.modelData.label
+                                Accessible.role: Accessible.Button
+                                Accessible.name: navItem.modelData.label
+                                Accessible.onPressAction: win.selectView(navItem.modelData.idx)
+                                activeFocusOnTab: true
+                                Keys.onReturnPressed: win.selectView(navItem.modelData.idx)
+                                Keys.onSpacePressed: win.selectView(navItem.modelData.idx)
+                                Keys.onShortcutOverride: function(event) {
+                                    if (event.key === Qt.Key_Space)
+                                        event.accepted = true
+                                }
 
                                 Rectangle {
                                     anchors.left: parent.left
@@ -561,6 +597,7 @@ ApplicationWindow {
                                         color: navItem.active ? win.appAccent : win.mutedColor
                                     }
                                     Label {
+                                        visible: !win.sidebarCollapsed
                                         Layout.fillWidth: true
                                         text: navItem.modelData.label
                                         font.pixelSize: 13
@@ -574,7 +611,7 @@ ApplicationWindow {
 
                         // 1-Click Sidebar Playlists (also drag-and-drop targets for tracks!)
                         Label {
-                            visible: backend.playlistsModel.count > 0
+                            visible: !win.sidebarCollapsed && backend.playlistsModel.count > 0
                             text: qsTr("PLAYLISTS")
                             font.pixelSize: 10
                             font.bold: true
@@ -587,7 +624,7 @@ ApplicationWindow {
 
                         ListView {
                             id: sidebarPlaylistsList
-                            visible: backend.playlistsModel.count > 0
+                            visible: !win.sidebarCollapsed && backend.playlistsModel.count > 0
                             Layout.fillWidth: true
                             Layout.preferredHeight: Math.min(168, count * 32)
                             clip: true
@@ -672,7 +709,7 @@ ApplicationWindow {
 
                         // Music library folders list (1-click filters All songs to that folder)
                         Label {
-                            visible: backend.sourcesModel.count > 0
+                            visible: !win.sidebarCollapsed && backend.sourcesModel.count > 0
                             text: qsTr("FOLDERS")
                             font.pixelSize: 10
                             font.bold: true
@@ -685,7 +722,7 @@ ApplicationWindow {
 
                         ListView {
                             id: sidebarSourcesList
-                            visible: backend.sourcesModel.count > 0
+                            visible: !win.sidebarCollapsed && backend.sourcesModel.count > 0
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             Layout.maximumHeight: 140
@@ -778,9 +815,11 @@ ApplicationWindow {
 
                         Item { Layout.fillHeight: true }
 
-                        RowLayout {
+                        GridLayout {
                             Layout.fillWidth: true
-                            spacing: 6
+                            columns: win.sidebarCollapsed ? 1 : 3
+                            columnSpacing: 6
+                            rowSpacing: 6
 
                             SleekButton {
                                 id: addFolderSidebarBtn
@@ -788,7 +827,7 @@ ApplicationWindow {
                                 variant: "subtle"
                                 iconName: "folder-plus"
                                 iconSize: 14
-                                text: backend.scanning ? qsTr("Scanning…") : qsTr("Add folder")
+                                text: win.sidebarCollapsed ? "" : (backend.scanning ? qsTr("Scanning…") : qsTr("Add folder"))
                                 tooltipText: qsTr("Add music folder")
                                 implicitHeight: 34
                                 horizontalPadding: 10

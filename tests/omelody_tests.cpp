@@ -3102,6 +3102,23 @@ private slots:
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
 
+        auto *sidebar = item(window->contentItem(), "librarySidebar");
+        auto *sidebarToggle = item(window->contentItem(), "sidebarToggle");
+        QVERIFY(sidebar && sidebarToggle);
+        const qreal expandedWidth = sidebar->width();
+        QVERIFY(expandedWidth > 100);
+        QVERIFY(QMetaObject::invokeMethod(sidebarToggle, "click"));
+        QTRY_VERIFY(window->property("sidebarCollapsed").toBool());
+        QTRY_COMPARE(sidebar->width(), 64.0);
+        auto *nav = item(window->contentItem(), "sidebarNav_0");
+        QVERIFY(nav && nav->isVisible());
+        auto *accessibleNav = QAccessible::queryAccessibleInterface(nav);
+        QVERIFY(accessibleNav);
+        QCOMPARE(accessibleNav->text(QAccessible::Name), QString("All songs"));
+        QVERIFY(QMetaObject::invokeMethod(sidebarToggle, "click"));
+        QTRY_VERIFY(!window->property("sidebarCollapsed").toBool());
+        QTRY_COMPARE(sidebar->width(), expandedWidth);
+
         // Fresh profile opens the First-Run Setup Walkthrough; Escape completes and dismisses it.
         auto *onboardingSheet = item(window->contentItem(), "onboardingSheet");
         QVERIFY(onboardingSheet);

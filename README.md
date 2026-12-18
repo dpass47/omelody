@@ -78,6 +78,9 @@ Discrete mouse-wheel scrolling travels 50% farther than the original default;
 precision touchpad pixel scrolling is unchanged. Track lists also keep a
 draggable scrollbar visible when there are more songs than fit on screen.
 Use search (`Ctrl+F`) to find a specific track, artist, or album.
+Use the chevron at the top of the sidebar to collapse it to icons for more
+space; hover or focus an icon for its label. Expand it to access individual
+folder and playlist shortcuts. The sidebar state lasts for the current session.
 
 | Key | Action |
 | :--- | :--- |

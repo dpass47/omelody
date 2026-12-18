@@ -1,4 +1,6 @@
 {
+  "Collapse sidebar": "Collapse sidebar",
+  "Expand sidebar": "Expand sidebar",
   "Import report": "Import report",
   "Downloader errors may identify tracks by video ID rather than title. This report stays in memory until the next import or app exit; it may contain private links. Up to 200 errors are shown.": "Downloader errors may identify tracks by video ID rather than title. This report stays in memory until the next import or app exit; it may contain private links. Up to 200 errors are shown.",
   "Importing audio": "Importing audio",
