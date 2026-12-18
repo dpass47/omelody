@@ -4,13 +4,13 @@
 
 The project includes an integrated 10,000-track benchmark in
 `tests/omelody_tests.cpp` and an offscreen real-window test. CI builds and runs
-the suite in an Arch container (`.github/workflows/test.yml`). README figures
-for startup and query times are historical claims, not measurements made in
-this audit or guaranteed budgets on every machine.
+the suite in an Arch container (`.github/workflows/test.yml`). Figures in the
+historical project milestones are past claims, not guaranteed budgets on every
+machine.
 
-On the audit machine, `./bin/test` built successfully and CTest reported one
-test executable passing in 4.37 seconds. This confirms the current test run,
-not individual production performance or comprehensive UI coverage.
+An earlier audit ran `./bin/test` successfully. CMake now registers two CTest
+executables. Passing tests confirm that run, not individual production
+performance or comprehensive UI coverage.
 
 ## Before feature implementation
 

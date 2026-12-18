@@ -16,10 +16,10 @@ history; completion and skip weighting must wait for prospectively recorded
 events. Define ranking, freshness, diversity, caching, exclusions and refresh
 semantics with test fixtures before introducing further algorithms.
 
-Persist section preferences locally. A session-resume action must restore the
-existing queue and position rather than silently replacing them with a new mix.
-Do not present the current single saved queue position as per-album or per-track
-resume history.
+Persist section preferences locally. The shipped Continue action resumes the
+current queue and position; separate album or playlist session snapshots are
+not implemented on `main`. Do not present the current single saved queue
+position as per-album or per-track resume history.
 
 ## Smart rule contract
 

@@ -2,7 +2,7 @@
 
 **Your music. Your library. Your way.**
 
-Omelody `v1.0.0` is a native, offline-first music player for Linux / Omarchy built with C++17, Qt 6 / Qt Quick, GStreamer, TagLib, and SQLite. It launches in ~200 ms, loads 10,000-track libraries in ~13 ms, searches in ~3 ms, and stays **100% offline by default** with zero accounts and zero API keys.
+Omelody is a native, offline-first music player for Linux / Omarchy built with C++17, Qt 6 / Qt Quick, GStreamer, TagLib, and SQLite. The current source version is `1.0.1`; changes on `main` may be newer than the corresponding release. Optional online lookups are opt-in, with no accounts or API keys required.
 
 ![Omelody Library](docs/library.png)
 
@@ -18,7 +18,7 @@ Omelody `v1.0.0` is a native, offline-first music player for Linux / Omarchy bui
 
 ## Highlights
 
-- **Home:** Resume the current queue, revisit recently played and newly added tracks, explore favorites and local listening trends, or refresh an offline selection from your library. Customize section visibility, order, pinning, and density. Navigating Home never replaces the current queue; selecting a track starts playback.
+- **Home:** Resume the current queue, revisit recent tracks, explore a local Daily Mix and Rediscover selection, and customize section visibility, ordering, pinning, and density. Optional sections include favorites, listening trends, On This Day, milestones, genres, and album-group suggestions. Navigating Home never replaces the current queue; selecting a track starts playback.
 - **Explore your genres:** Home shows up to twelve genre tag groups from local metadata, ranked by track count. Tags are shown and matched exactly as stored, including combined tags; no delimiter is assumed. Selecting one filters All songs without changing playback or the queue. Clear the genre pill or choose Browse all songs to remove the filter. Global search clears the genre filter and searches all genres. Existing Home layouts keep the new section hidden until enabled.
 - **100% Offline-First & Privacy-Respecting:** Read-only TagLib indexing, local SQLite library (`0600` permissions inside `0700` data dir), and a 3-step first-run walkthrough where optional online lookups (keyless HTTPS Deezer/iTunes artwork & metadata, LRCLIB synced lyrics) are strictly opt-in.
 - **Audiophile Playback Engine:** GStreamer `playbin` with gapless transitions, optional crossfade, 10-band graphic equalizer with presets, ReplayGain (`rgvolume` + `rglimiter`), PipeWire/PulseAudio live output device switching, lossless audio quality badges (`FLAC · 44.1 kHz`, `OPUS · 160 kbps`), and clean resume-position seeking.
@@ -113,7 +113,7 @@ omarchy-pkg-add base-devel cmake pkgconf qt6-base qt6-declarative qt6-shadertool
   qt6-svg qt6-wayland gstreamer gst-plugins-base gst-plugins-good gst-libav taglib sqlite
 ```
 
-Build, run the full 27-test suite (including the 10,000-track stress benchmark), and install locally:
+Build, run the test suite (including the 10,000-track stress benchmark), and install locally:
 
 ```bash
 ./bin/build
@@ -123,7 +123,7 @@ cmake --install build --prefix ~/.local
 
 An Arch Linux packaging recipe is also included in [packaging/PKGBUILD](packaging/PKGBUILD).
 
-# Listening milestones
+## Listening milestones
 
 Home shows private progress based on retained local play starts and measured
 listening time. Removing tracks can remove their history and reduce these totals.
@@ -131,3 +131,13 @@ Starts do not mean a track was completed. Older listening
 history has no measured duration and is never estimated; time only accumulates
 since duration tracking was introduced. Milestones can be hidden, pinned, or
 reordered in Home customization.
+
+## Project documentation
+
+- [Product vision](docs/VISION.md) and [desktop roadmap](ROADMAP.md)
+- [Historical project milestones](docs/PROJECT_HISTORY.md)
+- [Discover status and historical audit](docs/discover/ROADMAP.md)
+- [Home recommendation behavior](docs/discover/HOME_RECOMMENDATIONS.md)
+- [Performance notes](docs/discover/PERFORMANCE.md)
+- [Project handoff](docs/HANDOFF.md)
+- [Website and GitHub Pages](docs/WEBSITE.md)

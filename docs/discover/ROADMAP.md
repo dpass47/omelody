@@ -28,7 +28,20 @@ active plans.
 - CLI and D-Bus single-instance activation, MPRIS, and a shell plugin already
   exist. These should remain independent of navigation and Discover screens.
 
-## Feature gap analysis
+## Current Home status
+
+Home is implemented with a current-queue resume card, recent tracks and
+date-filtered additions, a UTC daily selection, Rediscover, optional favorites,
+rotation, On This Day, genre and album-group shelves, and listening milestones.
+Sections can be hidden, reordered and pinned, with density and refresh controls.
+Queries run off the UI thread. Existing library groups use title and effective
+artist, not reliable release/edition identities.
+
+Home remains a work in progress: use it with a real library and prioritize the
+user's feedback; deeper personalization, album identity and separate session
+resume are not finished. See [handoff](../HANDOFF.md) for the immediate plan.
+
+## Historical feature gap analysis (at bdd47f5)
 
 | Area | Existing | Gap / direction |
 | --- | --- | --- |
@@ -46,7 +59,7 @@ active plans.
 | Library Doctor | Duplicate-track smart view and missing-artwork/metadata actions | No unified Library Doctor; scope and safe actions need separate product design. |
 | Settings and integration | Settings, EN/DA catalogs, shortcuts, CLI, MPRIS and optional YouTube import | Integrate additions without regressing existing controls, translations or opt-in privacy behavior. |
 
-### Data integrity findings
+### Historical data integrity findings
 
 1. `tracks.indexed_at` is updated on every reconciliation
    (`src/database.cpp`, upsert), and recent additions sort by that value.
@@ -66,7 +79,7 @@ active plans.
    where practical, without adding synchronization machinery to desktop work.
    Local integer IDs and filesystem paths are not portable identities.
 
-## Phased implementation
+## Original phased implementation proposal
 
 Each phase ships independently, with schema migration tests, offline operation,
 EN/DA parity, keyboard and theme coverage, and measured performance. Priorities

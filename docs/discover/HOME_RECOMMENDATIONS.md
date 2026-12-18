@@ -88,15 +88,14 @@ than silently interpreted as empty data.
 
 The existing history timestamp index can restrict heavy rotation to the time
 window, but grouping and ordering still cost work proportional to matching
-events and can require temporary storage. Favorites ordering by `added_at` has
-no dedicated index in the existing schema and may sort all favorites despite
-the limit. Forgotten favorites can use the last-played index and favorite
+events and can require temporary storage. Migration 15 adds an index for
+favorites ordering by `added_at` and `track_id`; actual plans depend on SQLite.
+Forgotten favorites can use the last-played index and favorite
 primary key, but actual plans depend on SQLite's planner. Underplayed uses the
 `tracks` integer primary key for bounded point/successor probes; its work does
 not scale linearly with library size, though individual B-tree lookups and
 storage latency still have a cost. These synchronous queries can still block
-the caller; in particular, run heavy rotation and favorites off the GUI thread
-  for large collections. No schema or index changes are made here.
+the caller; Home runs them off the GUI thread.
 
 For a local synthetic timing check, an optimized standalone build queried an
 in-memory SQLite table with contiguous IDs, 100 repeating artist names and 60%
@@ -114,6 +113,8 @@ The standalone query test is included in `./bin/test`. To run it manually
 ```sh
 c++ -std=c++17 -Wall -Wextra tests/home_recommendations_tests.cpp \
   src/homerecommendations.cpp $(pkg-config --cflags --libs Qt6Core sqlite3) \
-  -o /tmp/opencode/home_recommendations_tests
-/tmp/opencode/home_recommendations_tests
+  -o ./home_recommendations_tests
+./home_recommendations_tests
 ```
+
+Remove the manually built executable after use, or prefer `./bin/test`.

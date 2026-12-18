@@ -9,12 +9,12 @@ visit `http://localhost:8000/`.
 
 ## Publish with GitHub Pages
 
-After merging the site into the default branch, open the repository's
-**Settings → Pages**, select **Deploy from a branch**, and choose `main` and
-`/docs`. Save and wait for GitHub's deployment. The default project URL is
-`https://dpass47.github.io/omelody/` when Pages is enabled for this repository.
-Enabling Pages makes the page public; the site is not published automatically
-by this branch.
+The site is on `main`; GitHub Pages is configured to deploy from `main` and
+`/docs`. Check **Settings → Pages** for the current deployment. `docs/CNAME`
+specifies the custom domain `omelody.devdante.com`; keep it when updating the
+site. The default project URL, when applicable, is
+`https://dpass47.github.io/omelody/`. Deployment and DNS status must be
+verified separately.
 
 ## Other static hosts
 
