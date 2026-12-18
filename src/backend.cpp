@@ -253,6 +253,8 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
                              .arg(m_youtubeError.trimmed().section('\n', -1).left(500)));
             return;
         }
+        m_youtubeItemIndex = 0;
+        m_youtubeItemTotal = 0;
         m_youtubeImportProgress = tr("Indexing downloaded tracks…");
         emit youtubeImportChanged();
         startScanJob(m_youtubeFolder, 0, false, true);
@@ -2869,13 +2871,28 @@ void Backend::chooseYoutubeDestination() {
     m_picker->chooseDirectory(tr("Choose download folder"));
 }
 
+QString Backend::youtubeImportProgress() const {
+    if (m_youtubeItemIndex > 0 && m_youtubeItemTotal >= m_youtubeItemIndex)
+        return tr("Item %1 of %2 — %3").arg(m_youtubeItemIndex).arg(m_youtubeItemTotal).arg(m_youtubeImportProgress);
+    return m_youtubeImportProgress;
+}
+
 void Backend::readYoutubeOutput() {
     m_youtubeOutput += m_youtubeProcess.readAllStandardOutput();
     int newline;
     while ((newline = m_youtubeOutput.indexOf('\n')) >= 0) {
         const QByteArray line = m_youtubeOutput.left(newline).trimmed();
         m_youtubeOutput.remove(0, newline + 1);
-        if (line.startsWith("OMED_PATH:")) {
+        if (line.startsWith("OMED_ITEM:")) {
+            const auto doc = QJsonDocument::fromJson("[" + line.mid(10) + "]");
+            const auto values = doc.array();
+            const int index = values.size() == 2 && values.at(0).isDouble() ? values.at(0).toInt() : 0;
+            const int total = values.size() == 2 && values.at(1).isDouble() ? values.at(1).toInt() : 0;
+            m_youtubeItemIndex = index > 0 && total >= index ? index : 0;
+            m_youtubeItemTotal = m_youtubeItemIndex ? total : 0;
+            m_youtubeImportProgress = tr("Starting download…");
+            emit youtubeImportChanged();
+        } else if (line.startsWith("OMED_PATH:")) {
             const auto doc = QJsonDocument::fromJson("[" + line.mid(10) + "]");
             if (doc.isArray() && doc.array().size() == 1 && doc.array().at(0).isString()) {
                 const QFileInfo file(doc.array().at(0).toString());
@@ -2938,6 +2955,8 @@ void Backend::importYoutubePlaylist(const QString &url, const QString &name, con
     m_youtubePaths.clear();
     m_youtubeError.clear();
     m_youtubeOutput.clear();
+    m_youtubeItemIndex = 0;
+    m_youtubeItemTotal = 0;
     m_youtubeImporting = true;
     m_youtubeImportProgress = tr("Starting download…");
     emit youtubeImportChanged();
@@ -2947,6 +2966,7 @@ void Backend::importYoutubePlaylist(const QString &url, const QString &name, con
         QStringLiteral("--no-overwrites"), QStringLiteral("--newline"), QStringLiteral("--progress"),
         QStringLiteral("--extract-audio"), QStringLiteral("--audio-format"), QStringLiteral("mp3"),
         QStringLiteral("--embed-metadata"),
+        QStringLiteral("--print"), QStringLiteral("before_dl:OMED_ITEM:%(playlist_index)j,%(playlist_count)j"),
         QStringLiteral("--print"), QStringLiteral("after_move:OMED_PATH:%(filepath)j"),
         QStringLiteral("-o"), QDir(folder).filePath(QStringLiteral("%(title).160B [%(id)s].%(ext)s")),
         QStringLiteral("--"), parsed.toString(QUrl::FullyEncoded)
@@ -2956,6 +2976,8 @@ void Backend::importYoutubePlaylist(const QString &url, const QString &name, con
 void Backend::cancelYoutubeImport() {
     if (m_youtubeImporting && m_youtubeProcess.state() != QProcess::NotRunning) {
         m_youtubeCanceled = true;
+        m_youtubeItemIndex = 0;
+        m_youtubeItemTotal = 0;
         m_youtubeImportProgress = tr("Stopping download…");
         emit youtubeImportChanged();
 #ifdef Q_OS_UNIX

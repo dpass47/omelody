@@ -299,13 +299,18 @@ private slots:
         const QByteArray script = "#!/bin/sh\n"
             "while [ \"$#\" -gt 0 ]; do\n"
             "  if [ \"$1\" = \"-o\" ]; then shift; output=\"$1\"; fi\n"
+            "  if [ \"$1\" = 'before_dl:OMED_ITEM:%(playlist_index)j,%(playlist_count)j' ]; then item_template=1; fi\n"
             "  shift\n"
             "done\n"
             "folder=\"${output%/*}\"\n"
             "if [ -n \"$OMED_TEST_FAIL\" ]; then echo 'ERROR: unavailable' >&2; exit 1; fi\n"
+            "if [ -z \"$item_template\" ]; then echo 'ERROR: missing item template' >&2; exit 1; fi\n"
+            "printf 'OMED_ITEM:null,null\\n[download] unknown total\\n'\n"
+            "printf 'OMED_ITEM:1,2\\n[download] 20%%\\n'\n"
             "/bin/cp \"$OMED_TEST_WAV\" \"$folder/000002-second.wav\"\n"
             "/bin/cp \"$OMED_TEST_WAV\" \"$folder/000001-first.wav\"\n"
             "printf 'OMED_PATH:\"%s/000001-first.wav\"\\n' \"$folder\"\n"
+            "printf 'OMED_ITEM:2,2\\n[download] 80%%\\n'\n"
             "printf 'OMED_PATH:\"%s/000002-second.wav\"\\n' \"$folder\"\n"
             "exit 1\n";
         QVERIFY(write(downloader, script));
@@ -318,6 +323,10 @@ private slots:
         qputenv("OMED_TEST_WAV", QFile::encodeName(dir.filePath("fixture.wav")));
         const auto cleanup = qScopeGuard([&] { qputenv("PATH", oldPath); qunsetenv("OMED_TEST_WAV"); });
         Backend backend(dir.filePath("data"), true, false);
+        QStringList progress;
+        connect(&backend, &Backend::youtubeImportChanged, &backend, [&] {
+            progress.append(backend.youtubeImportProgress());
+        });
         qputenv("OMED_TEST_FAIL", "1");
         backend.importYoutubePlaylist("https://www.youtube.com/playlist?list=example", "Failed", dir.filePath("music"), "playlist");
         QTRY_VERIFY_WITH_TIMEOUT(!backend.youtubeImporting(), 15000);
@@ -331,6 +340,9 @@ private slots:
         QVERIFY(backend.youtubeImporting());
         QTRY_VERIFY_WITH_TIMEOUT(!backend.youtubeImporting(), 15000);
         const auto playlists = backend.database().playlists();
+        QVERIFY(progress.contains("Item 1 of 2 — [download] 20%"));
+        QVERIFY(progress.contains("Item 2 of 2 — [download] 80%"));
+        QVERIFY(progress.contains("[download] unknown total"));
         QCOMPARE(playlists.size(), 1);
         const auto tracks = backend.database().playlistTracks(playlists.first().id);
         QCOMPARE(tracks.size(), 2);

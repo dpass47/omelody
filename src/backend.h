@@ -225,7 +225,7 @@ public:
 
     int totalTrackCount() const { return m_totalTrackCount; }
     bool youtubeImporting() const { return m_youtubeImporting; }
-    QString youtubeImportProgress() const { return m_youtubeImportProgress; }
+    QString youtubeImportProgress() const;
     QString defaultMusicDirectory() const;
     QString youtubeDestination() const { return m_youtubeDestination; }
     QString trackSortBy() const { return m_trackSortBy; }
@@ -571,6 +571,8 @@ private:
     QString m_youtubeName;
     QString m_youtubeType;
     QString m_youtubeImportProgress;
+    int m_youtubeItemIndex = 0;
+    int m_youtubeItemTotal = 0;
     QString m_youtubeDestination;
     bool m_choosingYoutubeDestination = false;
     QByteArray m_youtubeOutput;

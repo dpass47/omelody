@@ -24,9 +24,14 @@ Omelody is a native, offline-first music player for Linux / Omarchy built with C
 - **Audiophile Playback Engine:** GStreamer `playbin` with gapless transitions, optional crossfade, 10-band graphic equalizer with presets, ReplayGain (`rgvolume` + `rglimiter`), PipeWire/PulseAudio live output device switching, lossless audio quality badges (`FLAC · 44.1 kHz`, `OPUS · 160 kbps`), and clean resume-position seeking.
 - **Modern Desktop Library UX:** Smooth Wayland/X11 inertial wheel & touchpad scrolling, responsive Albums & Artists grids, multi-select (`Ctrl`/`Shift`-click) with floating bulk bar, right-click context menus, drag-tracks-to-sidebar-playlists, drag-to-reorder queue & playlists, smart views (Recently Played, Most Played, Recently Added, Duplicates), Track Info & opt-in Tag Editor, and M3U/M3U8 import/export.
 - **Optional YouTube import:** Install `yt-dlp` and `ffmpeg`, then choose Import in the library toolbar. Audio is downloaded as MP3 directly into the chosen folder and indexed locally; optionally create a playlist. Album grouping depends on embedded metadata. Canceling keeps and imports completed tracks. Download only content you have permission to use.
+
 - **Visualizer Studio (11 Modes) & Dedicated Karaoke Lyrics:** 60 FPS precomputed-FFT spectrum + zero-crossing oscilloscope powering Hybrid, Spectrum, Scope, Bloom, GPU GLSL Shaders (Nebula & Tunnel), Bricks, Nova, TubeAmp, Nightrider, and LED Burst — plus a dedicated full-stage synced Karaoke Lyrics screen (`L`) and compact Hyprland-friendly Mini-Player (`M`).
 - **Private Local Listening Stats ("Your Wrapped, Anytime"):** Press `S` anytime for 100% offline listening time, daily activity charts, listening streaks, and clickable Top Tracks, Artists, and Albums across This Week, This Month, and All Time.
 - **Single-Instance CLI & Native Omarchy Shell Bar Plugin:** Fast headless D-Bus CLI control plus a reactive Quickshell bar widget (`plugin/dante.omelody`) that appears automatically only when Omelody is running.
+
+During a playlist import, the status shows the current item and playlist total
+when the downloader provides both. This is the item's position, not a count of
+successful downloads; skipped or failed items can leave fewer imported tracks.
 
 ## Library import dates
 

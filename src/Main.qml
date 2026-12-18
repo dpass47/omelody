@@ -1010,7 +1010,9 @@ ApplicationWindow {
                             Layout.rightMargin: 24
                             Layout.bottomMargin: 8
                             text: backend.youtubeImportProgress
-                            color: win.mutedColor
+                            color: win.appForeground
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
                             elide: Text.ElideRight
                         }
 
