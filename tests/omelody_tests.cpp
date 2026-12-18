@@ -333,8 +333,93 @@ private slots:
         QTest::mouseMove(window, finish.toPoint(), 50);
         QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, finish.toPoint());
         QVERIFY(list->property("contentY").toDouble() > 1000.0);
+        const double beforeRowClick = list->property("contentY").toDouble();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          list->mapToScene(QPointF(300, 80)).toPoint());
+        QCOMPARE(list->property("contentY").toDouble(), beforeRowClick);
+        const double beforeFocusChange = list->property("contentY").toDouble();
+        QQuickWindow other;
+        other.resize(200, 200);
+        other.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&other));
+        other.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&other));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QCOMPARE(list->property("contentY").toDouble(), beforeFocusChange);
         QVERIFY(QMetaObject::invokeMethod(window, "clearTracks"));
         QTRY_VERIFY(!bar->isVisible());
+    }
+    void trackListPreservesVisibleTrackAcrossModelRefresh() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("data"), true, false);
+        TrackListModel tracks;
+        QVector<Track> rows;
+        for (int i = 0; i < 100; ++i) {
+            Track track;
+            track.id = i + 1;
+            track.title = QString("Song %1").arg(i);
+            rows.append(track);
+        }
+        tracks.setTracks(rows);
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("testTracks", &tracks);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import "."
+            Window {
+                width: 800; height: 400; visible: true
+                TrackListView { anchors.fill: parent; model: testTracks }
+            }
+        )", QUrl("qrc:/TrackRefreshTest.qml"));
+        QScopedPointer<QObject> instance(component.create());
+        QVERIFY2(instance, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(instance.data());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        auto *list = window->findChild<QQuickItem *>("trackList");
+        QVERIFY(list);
+        QVERIFY(list->setProperty("contentY", 20 * 56 + 10));
+        Track added;
+        added.id = 1000;
+        added.title = "New first song";
+        rows.prepend(added);
+        tracks.setTracks(rows);
+        QTRY_COMPARE(list->property("contentY").toDouble(), 21 * 56.0 + 10);
+    }
+    void importProgressCardShowsLiveStatus() {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import "."
+            Window {
+                width: 400; height: 160; visible: true
+                ImportProgressCard {
+                    anchors.left: parent.left; anchors.right: parent.right
+                    status: "Item 2 of 10 - 45%"
+                    foregroundColor: "white"
+                    surfaceColor: "black"
+                    accentColor: "coral"
+                    reducedMotion: true
+                }
+            }
+        )", QUrl("qrc:/ImportCardTest.qml"));
+        QScopedPointer<QObject> instance(component.create());
+        QVERIFY2(instance, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(instance.data());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        auto *card = window->findChild<QQuickItem *>("importProgressCard");
+        auto *text = window->findChild<QQuickItem *>("importProgressText");
+        auto *track = window->findChild<QQuickItem *>("importActivityTrack");
+        QVERIFY(card && text && track);
+        QCOMPARE(text->property("text").toString(), QString("Item 2 of 10 - 45%"));
+        QVERIFY(card->setProperty("status", "Indexing downloaded tracks…"));
+        QCOMPARE(text->property("text").toString(), QString("Indexing downloaded tracks…"));
+        QVERIFY(track->isVisible());
     }
     void youtubeImportIndexesCompletedDownloadsInOrder() {
         QTemporaryDir dir;

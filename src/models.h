@@ -214,6 +214,7 @@ public:
     void updateFavorite(qint64 trackId, bool favorite);
     const QVector<Track> &tracks() const { return m_tracks; }
     Q_INVOKABLE qint64 trackIdAt(int index) const;
+    Q_INVOKABLE int indexOfTrackId(qint64 id) const;
 
 signals:
     void countChanged();

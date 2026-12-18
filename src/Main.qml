@@ -1003,17 +1003,17 @@ ApplicationWindow {
                             }
                         }
 
-                        Label {
+                        ImportProgressCard {
                             visible: !win.fullscreenVisualizer && backend.youtubeImporting
                             Layout.fillWidth: true
-                            Layout.leftMargin: 24
-                            Layout.rightMargin: 24
-                            Layout.bottomMargin: 8
-                            text: backend.youtubeImportProgress
-                            color: win.appForeground
-                            wrapMode: Text.Wrap
-                            maximumLineCount: 2
-                            elide: Text.ElideRight
+                            Layout.leftMargin: win.compactLayout ? 16 : 24
+                            Layout.rightMargin: win.compactLayout ? 16 : 24
+                            Layout.bottomMargin: 12
+                            status: backend.youtubeImportProgress
+                            foregroundColor: win.appForeground
+                            surfaceColor: win.surfaceColor
+                            accentColor: win.appAccent
+                            reducedMotion: backend.reducedMotion
                         }
 
                         // Status / error banners

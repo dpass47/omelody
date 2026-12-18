@@ -29,6 +29,9 @@ Item {
     // Multi-selection state (array of numeric track IDs + anchor row for Shift-range)
     property var selectedIds: []
     property int anchorIndex: -1
+    property int resetGeneration: 0
+    property real resetTrackId: 0
+    property real resetOffset: 0
 
     signal playRequested(real trackId)
     signal favoriteToggled(real trackId)
@@ -113,6 +116,41 @@ Item {
     }
 
     onModelChanged: clearSelection()
+
+    Connections {
+        target: root.model
+        ignoreUnknownSignals: true
+        function onModelAboutToBeReset() {
+            root.resetGeneration++
+            root.resetTrackId = 0
+            if (!root.model || !root.model.trackIdAt || !root.model.indexOfTrackId)
+                return
+            const index = list.indexAt(1, list.contentY + 1)
+            const row = index >= 0 ? list.itemAtIndex(index) : null
+            if (row) {
+                root.resetTrackId = root.model.trackIdAt(index)
+                root.resetOffset = list.contentY - row.y
+            }
+            wheelScroll.cancel()
+        }
+        function onModelReset() {
+            const generation = root.resetGeneration
+            const model = root.model
+            const trackId = root.resetTrackId
+            const offset = root.resetOffset
+            if (!trackId)
+                return
+            Qt.callLater(function() {
+                if (generation !== root.resetGeneration || model !== root.model)
+                    return
+                const index = model.indexOfTrackId(trackId)
+                if (index < 0)
+                    return
+                list.positionViewAtIndex(index, ListView.Beginning)
+                list.contentY = Math.max(list.originY, Math.min(list.originY + Math.max(0, list.contentHeight - list.height), list.contentY + offset))
+            })
+        }
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -204,7 +242,18 @@ Item {
                 policy: ScrollBar.AlwaysOn
                 visible: list.contentHeight > list.height
                 width: 14
+                leftPadding: 4
+                rightPadding: 4
                 onPressedChanged: if (pressed) wheelScroll.cancel()
+                background: Item {}
+                contentItem: Rectangle {
+                    implicitWidth: 6
+                    radius: width / 2
+                    color: trackScrollBar.pressed ? root.appAccent : root.mutedColor
+                    opacity: trackScrollBar.pressed || trackScrollBar.hovered ? 1 : 0.65
+                    Behavior on opacity { NumberAnimation { duration: backend.reducedMotion ? 0 : 120 } }
+                    Behavior on color { ColorAnimation { duration: backend.reducedMotion ? 0 : 120 } }
+                }
             }
 
             SmoothWheelScroll {

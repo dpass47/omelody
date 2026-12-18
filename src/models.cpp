@@ -89,6 +89,14 @@ void TrackListModel::setTracks(QVector<Track> tracks) {
     emit countChanged();
 }
 
+int TrackListModel::indexOfTrackId(qint64 id) const {
+    for (int i = 0; i < m_tracks.size(); ++i) {
+        if (m_tracks.at(i).id == id)
+            return i;
+    }
+    return -1;
+}
+
 void TrackListModel::setFavoriteIds(const QSet<qint64> &ids, bool emitSignal) {
     m_favorites = ids;
     if (emitSignal && !m_tracks.isEmpty())

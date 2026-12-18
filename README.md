@@ -32,6 +32,8 @@ Omelody is a native, offline-first music player for Linux / Omarchy built with C
 During a playlist import, the status shows the current item and playlist total
 when the downloader provides both. This is the item's position, not a count of
 successful downloads; skipped or failed items can leave fewer imported tracks.
+The activity indicator does not imply a percentage. Track lists keep the
+currently visible track in view when library updates refresh the model.
 
 ## Library import dates
 
