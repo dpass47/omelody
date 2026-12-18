@@ -78,8 +78,12 @@
 
 ---
 
-## Milestone 5 — Omelody Pocket (`v1.1.0`, Post-1.0)
+## Current direction — Desktop first
 
-- [ ] USB mass-storage / DAP device profiles and sync manifests
-- [ ] Previewable, resumable, non-destructive playlist and album syncing
-- [ ] Optional FFmpeg transcoding (e.g. FLAC → Opus)
+The sole current focus is the native Linux / Omarchy desktop experience:
+reliable playback, library management, Home and discovery, accessibility,
+performance, and polish. See [Discover roadmap](docs/discover/ROADMAP.md) for
+the desktop initiative and its historical audit.
+
+Omelody Pocket, mobile apps, streaming, and device synchronization are not
+active plans. Revisit them only if the project direction changes explicitly.

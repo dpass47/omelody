@@ -8,8 +8,9 @@ listening time, playback outcomes, and an initial Home view. See
 `LISTENING_TIME.md` and `PLAYBACK_OUTCOMES.md` for their limitations.
 Omelody remains local-first and offline-capable, without accounts, telemetry,
 advertising, subscriptions, or mandatory AI. Online features remain explicit
-opt-in. Omelody Connect's Android app, QR pairing, and streaming server are
-separate future work; nothing here implements them.
+opt-in. The current project focus is exclusively the Linux / Omarchy desktop.
+Mobile apps, QR pairing, streaming servers, and device synchronization are not
+active plans.
 
 ## Existing architecture
 
@@ -61,11 +62,9 @@ separate future work; nothing here implements them.
 3. Album APIs identify albums by title and artist, not a durable release ID.
    Don't automatically merge or split editions based on speculative heuristics;
    define conservative identities and migration/ambiguity behavior first.
-4. Local integer IDs and filesystem paths are not cross-device identities.
-   Future synchronization needs portable opaque identifiers, explicit entity
-   and event semantics, references and conflict/deletion policy. Do not claim
-   sync readiness or design a server now; keep rules and domain data separate
-   from UI state and machine-specific paths.
+4. Keep rules and domain data separate from UI state and machine-specific paths
+   where practical, without adding synchronization machinery to desktop work.
+   Local integer IDs and filesystem paths are not portable identities.
 
 ## Phased implementation
 
@@ -89,8 +88,8 @@ are proposed for review, not permission to implement all phases at once.
 - Design optional, locally stored playback events: start, meaningful progress,
   completion and skip with clear thresholds, deduplication, retention and
   privacy controls. Keep old history readable and unknown values unknown.
-- Establish stable serializable domain contracts and an edition-aware album
-  identity approach, with conservative migration and duplicate/ambiguity tests.
+- Establish clear domain contracts and an edition-aware album identity
+  approach, with conservative migration and duplicate/ambiguity tests.
 
 ### 2 — Design system and navigation
 

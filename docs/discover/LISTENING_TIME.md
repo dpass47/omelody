@@ -50,8 +50,7 @@ notice in Statistics.
 Existing history range/day attribution remains based on the play's start time,
 not a split of progress across midnight. Daily activity retains the existing
 2,000-event window. Full event/session modeling, time-boundary splitting, skip
-and completion semantics, retention controls and cross-device synchronization
-remain later work.
+and completion semantics and retention controls remain possible desktop work.
 
 ## Regression coverage
 

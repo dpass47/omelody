@@ -39,6 +39,5 @@ access. Only expose data fields that exist and whose meaning is reliable.
 
 Tests should cover nested boolean logic, nulls, dates, malicious strings,
 unsupported versions, stable sorting, limits, changing library/history,
-preview/execution agreement and migration. Cross-device serialization is a
-design constraint, not an implemented sync protocol; local paths and database
-IDs need explicit portability rules before any future transfer.
+preview/execution agreement and migration. Structured rules should remain
+independent of QML and SQL; synchronization is not an active project goal.
