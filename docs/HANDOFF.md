@@ -15,6 +15,16 @@ backward-compatible migrations remain important.
 
 ## Current state
 
+- Work in progress is stacked on `docs/recommendation-data-audit`, not merged
+  into `main`: Home keeps its last applied shelves during loading, discrete
+  mouse-wheel travel is increased, and YouTube imports show the current item
+  and total when known. Tests pass, but these changes have not yet been
+  installed or validated with the user's mouse and a real playlist import.
+  The user's large import was running when this work began; do not restart the
+  player or disturb it without checking first.
+- The user explicitly requires preserving end-user listening metrics. Do not
+  reset their personal history without confirmation; prefer isolated fixtures.
+  See [recommendation data](discover/RECOMMENDATION_DATA.md) for data limits.
 - `main` contains the Home dashboard and reliability improvements through the
   desktop-focus documentation update. The source version is 1.0.1; it is not a
   claim that all current commits are in the v1.0.1 release.
