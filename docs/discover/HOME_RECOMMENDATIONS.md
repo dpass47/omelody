@@ -14,6 +14,10 @@ sections come first. Continue listening participates at its position; if its
 track already appears above, it shows the matching-items message instead.
 While recommendations are loading or unavailable, Continue listening remains
 actionable whenever a current track exists, independently of the snapshot.
+While an existing Home view refreshes, its last successfully applied snapshot
+remains visible and actionable with a refresh notice; it can be briefly stale.
+If refresh fails, stale shelves are hidden and Retry is offered. A track removed
+from the library is handled by the usual playback validation.
 
 * **Favorites:** existing favorites, newest added first; ID breaks ties.
 * **Forgotten favorites:** favorites with a known `last_played_at` strictly

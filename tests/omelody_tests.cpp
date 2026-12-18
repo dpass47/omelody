@@ -2871,9 +2871,9 @@ private slots:
         QVERIFY(trackCard && trackCard->isVisible());
         backend.requestHomeRecommendations();
         QCOMPARE(backend.homeRecommendationsState(), QString("loading"));
-        QVERIFY(!milestones->isVisible());
-        QVERIFY(!recentEmpty->isVisible());
-        QVERIFY(!trackCard->isVisible());
+        QVERIFY(milestones->isVisible());
+        QVERIFY(recentEmpty->isVisible());
+        QVERIFY(trackCard->isVisible());
         QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
         QVERIFY(recentEmpty->isVisible());
         trackCard = item(window->contentItem(), "homeTrackCard");
@@ -3145,6 +3145,9 @@ private slots:
         QCOMPARE(backend.playbackStatus(), QString("playing"));
         QSignalSpy refreshed(&backend, &Backend::homeRecommendationsChanged);
         backend.requestHomeRecommendations();
+        QCOMPARE(backend.homeRecommendationsState(), QString("loading"));
+        QVERIFY(home->property("hasSnapshot").toBool());
+        QVERIFY(home->property("showSnapshot").toBool());
         QTRY_VERIFY(refreshed.count() > 0);
         QCOMPARE(backend.currentQueueItemId(), queueItem);
         QCOMPARE(backend.queueModel()->rowCount(), queueSize);

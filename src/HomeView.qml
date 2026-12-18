@@ -35,6 +35,10 @@ Item {
     readonly property bool allSectionsHidden: !preferences.sections.some(s => s.visible)
     property var refreshedCurrentTrackId: 0
     property bool showContinue: false
+    property bool snapshotApplied: false
+    readonly property bool hasSnapshot: backend.homeRecommendations._day !== undefined
+    readonly property bool showSnapshot: snapshotApplied && (backend.homeRecommendationsState === "ready"
+        || (backend.homeRecommendationsState === "loading" && hasSnapshot))
     // Snapshot data can be absent, stale, loading or failed. Never make
     // playback controls depend on recommendation availability.
     readonly property bool continueAvailable: backend.hasCurrentTrack
@@ -190,6 +194,7 @@ Item {
         backend.requestHomeRecommendations()
     }
     function applyRecommendations() {
+        snapshotApplied = true
         const seen = {}
         const seenAlbums = new Set()
         const sections = displayedSections()
@@ -437,17 +442,17 @@ Item {
                     }
                     Label {
                         objectName: "homeEmpty_" + modelData.id
-                        visible: modelData.id !== "milestones" && (modelData.id === "continue" ? !root.continueAvailable : backend.homeRecommendationsState === "ready" && items.length === 0)
+                        visible: modelData.id !== "milestones" && (modelData.id === "continue" ? !root.continueAvailable : root.showSnapshot && items.length === 0)
                         text: modelData.id === "continue" ? (backend.hasCurrentTrack ? qsTr("Matching items are already shown in other Home sections.") : qsTr("Nothing to resume yet.")) : root.emptyMessage(modelData.id)
                         color: root.secondaryText
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }
-                    Label { visible: modelData.id !== "continue" && backend.homeRecommendationsState === "ready" && items.length > 0 && root.sectionDescription(modelData.id) !== ""; text: root.sectionDescription(modelData.id); color: root.secondaryText; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                    Label { visible: modelData.id !== "continue" && root.showSnapshot && items.length > 0 && root.sectionDescription(modelData.id) !== ""; text: root.sectionDescription(modelData.id); color: root.secondaryText; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
                     ColumnLayout {
                         id: milestonePanel
                         objectName: modelData.id === "milestones" ? "homeMilestones" : ""
-                        visible: modelData.id === "milestones" && backend.homeRecommendationsState === "ready"
+                        visible: modelData.id === "milestones" && root.showSnapshot
                         Layout.fillWidth: true
                         readonly property var stats: backend.homeRecommendations.milestones || ({ starts: 0, milliseconds: 0 })
                         function target(value, levels) {
@@ -483,7 +488,7 @@ Item {
                         ProgressBar { objectName: modelData.id === "milestones" ? "homeMilestoneTimeProgress" : ""; Layout.fillWidth: true; Accessible.name: timeLabel.text; from: 0; to: milestonePanel.target(milestonePanel.stats.milliseconds, [60000, 600000, 3600000, 36000000, 360000000]) / 60000; value: Math.min(to, milestonePanel.stats.milliseconds / 60000) }
                     }
                     GridLayout {
-                        visible: modelData.id !== "continue" && modelData.id !== "milestones" && modelData.id !== "genres" && backend.homeRecommendationsState === "ready"
+                        visible: modelData.id !== "continue" && modelData.id !== "milestones" && modelData.id !== "genres" && root.showSnapshot
                         Layout.fillWidth: true
                         columns: Math.max(1, Math.floor(width / 220))
                         columnSpacing: 10
@@ -496,7 +501,7 @@ Item {
                                 readonly property bool albumCard: albumShelf
                                 readonly property string reason: root.cardReason(shelfId)
                                 function activate() {
-                                    if (backend.homeRecommendationsState !== "ready") return
+                                    if (!root.showSnapshot) return
                                     if (albumCard) root.albumRequested(modelData.title, modelData.artist)
                                     else backend.playTrack(modelData.id)
                                 }
@@ -541,7 +546,7 @@ Item {
                         }
                     }
                     Flow {
-                        visible: modelData.id === "genres" && backend.homeRecommendationsState === "ready"
+                        visible: modelData.id === "genres" && root.showSnapshot
                         Layout.fillWidth: true
                         spacing: 8
                         Repeater {
