@@ -48,6 +48,9 @@ backward-compatible migrations remain important.
 
 ## Recommended next work
 
+The current user-feedback priorities and validation checklist are in
+[desktop work plan](DESKTOP_WORK_PLAN.md).
+
 1. Start with a hands-on review of `main` with the user and their library.
    Ask what feels awkward or missing in Home and the desktop experience;
    prioritize real, reproducible problems over speculative infrastructure.

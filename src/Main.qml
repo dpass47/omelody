@@ -1596,6 +1596,7 @@ ApplicationWindow {
                                     Item {
                                         GridView {
                                             id: albumGrid
+                                            objectName: "albumGrid"
                                             readonly property int columns: Math.max(2, Math.floor(width / 196))
                                             anchors.fill: parent
                                             anchors.margins: win.compactLayout ? 14 : 20
@@ -1604,9 +1605,17 @@ ApplicationWindow {
                                             cellWidth: Math.floor(width / columns)
                                             cellHeight: Math.round(cellWidth * 1.24)
                                             model: backend.albumsModel
-                                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                                            ScrollBar.vertical: LibraryScrollBar {
+                                                objectName: "albumScrollBar"
+                                                flickable: albumGrid
+                                                foregroundColor: win.mutedColor
+                                                accentColor: win.appAccent
+                                                reducedMotion: backend.reducedMotion
+                                                wheelHandler: albumWheel
+                                            }
 
                                             SmoothWheelScroll {
+                                                id: albumWheel
                                                 flickable: albumGrid
                                                 stepSize: 240
                                                 duration: 165
@@ -1901,6 +1910,7 @@ ApplicationWindow {
                                     Item {
                                         GridView {
                                             id: artistGrid
+                                            objectName: "artistGrid"
                                             readonly property int columns: Math.max(2, Math.floor(width / 188))
                                             anchors.fill: parent
                                             anchors.margins: win.compactLayout ? 14 : 20
@@ -1909,9 +1919,17 @@ ApplicationWindow {
                                             cellWidth: Math.floor(width / columns)
                                             cellHeight: 160
                                             model: backend.artistsModel
-                                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                                            ScrollBar.vertical: LibraryScrollBar {
+                                                objectName: "artistScrollBar"
+                                                flickable: artistGrid
+                                                foregroundColor: win.mutedColor
+                                                accentColor: win.appAccent
+                                                reducedMotion: backend.reducedMotion
+                                                wheelHandler: artistWheel
+                                            }
 
                                             SmoothWheelScroll {
+                                                id: artistWheel
                                                 flickable: artistGrid
                                                 stepSize: 240
                                                 duration: 165

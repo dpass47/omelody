@@ -421,6 +421,45 @@ private slots:
         QCOMPARE(text->property("text").toString(), QString("Indexing downloaded tracks…"));
         QVERIFY(track->isVisible());
     }
+    void libraryGridScrollbarAppearsOnlyWhenNeeded() {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import QtQuick.Controls
+            import "."
+            Window {
+                id: gridWindow
+                width: 400; height: 300; visible: true
+                property int itemCount: 2
+                GridView {
+                    id: grid
+                    anchors.fill: parent
+                    cellWidth: 100; cellHeight: 100
+                    model: gridWindow.itemCount
+                    delegate: Item { width: 100; height: 100 }
+                    ScrollBar.vertical: LibraryScrollBar {
+                        objectName: "gridScrollBar"
+                        flickable: grid
+                        foregroundColor: "white"
+                        accentColor: "coral"
+                        reducedMotion: true
+                    }
+                }
+            }
+        )", QUrl("qrc:/LibraryScrollTest.qml"));
+        QScopedPointer<QObject> instance(component.create());
+        QVERIFY2(instance, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(instance.data());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        auto *bar = window->findChild<QQuickItem *>("gridScrollBar");
+        QVERIFY(bar);
+        QTRY_VERIFY(!bar->isVisible());
+        QVERIFY(window->setProperty("itemCount", 100));
+        QTRY_VERIFY(bar->isVisible());
+        QVERIFY(window->setProperty("itemCount", 2));
+        QTRY_VERIFY(!bar->isVisible());
+    }
     void trackContextMenuShowsReadableActions() {
         QTemporaryDir dir;
         Theme theme(dir.path());
