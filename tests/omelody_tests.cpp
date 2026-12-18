@@ -495,6 +495,9 @@ private slots:
             QVERIFY(action->property("height").toDouble() > 0);
             QCOMPARE(label->property("text"), action->property("text"));
             QCOMPARE(label->property("color").value<QColor>(), theme.foreground());
+            auto *hover = action->findChild<QObject *>("contextActionHover");
+            QVERIFY(hover);
+            QCOMPARE(hover->property("cursorShape").toInt(), int(Qt::PointingHandCursor));
         }
         QCOMPARE(menu->findChild<QObject *>("contextTrackInfo")->property("text").toString(),
                  QString("Track info & tags"));

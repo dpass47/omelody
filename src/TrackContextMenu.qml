@@ -73,6 +73,10 @@ Menu {
         rightPadding: 10
         topPadding: 0
         bottomPadding: 0
+        HoverHandler {
+            objectName: "contextActionHover"
+            cursorShape: actionItem.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+        }
         background: Rectangle {
             radius: 6
             color: actionItem.highlighted ? Qt.alpha(trackMenuPalette.accent, 0.16) : "transparent"
@@ -95,6 +99,10 @@ Menu {
         topPadding: 0
         bottomPadding: 0
         font.pixelSize: 12
+        HoverHandler {
+            objectName: "contextSubmenuHover"
+            cursorShape: menuItem.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+        }
 
         background: Rectangle {
             radius: 6
@@ -166,6 +174,7 @@ Menu {
             implicitHeight: 30
             leftPadding: 10
             rightPadding: 10
+            HoverHandler { cursorShape: subItem.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
             background: Rectangle {
                 radius: 6
                 color: subItem.highlighted ? Qt.alpha(menu.appAccent, 0.16) : "transparent"
