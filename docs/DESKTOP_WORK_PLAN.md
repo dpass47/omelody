@@ -1,7 +1,8 @@
 # Desktop feedback work plan
 
 This plan records user feedback and proposed slices, not permission to merge,
-install, delete files, reset metrics, or infer missing metadata. Review each
+delete files, reset metrics, or infer missing metadata. The user wants tested
+changes installed automatically, without interrupting active imports. Review each
 slice with the user. The current work is on a stack of feature branches, not
 `main`; see `git log main..HEAD` for the exact changes.
 
@@ -13,9 +14,9 @@ slice with the user. The current work is on a stack of feature branches, not
   progress, persistent track-list scrollbar, themed scrollbar, list position
   preservation during model refresh, import activity card and in-memory error
   report, and readable context-menu labels.
-- Subsequent changes add an icon-only sidebar and themed album/artist grid
-  scrollbars that appear only on overflow. They are tested but not yet
-  installed for the user's review.
+- Subsequent installed changes add an icon-only sidebar, themed album/artist
+  grid scrollbars that appear only on overflow, and context-menu pointer and
+  hover feedback.
 - Verify real-device mouse speed, sidebar transitions and reduced-motion
   behavior, scrollbar dragging and visibility, a library refresh during
   import, import failure reporting, and context-menu labels/actions in the
@@ -83,3 +84,15 @@ The current report shows up to 200 downloader error lines in memory, until the
 next import or app exit. Errors may contain IDs or private links; some failures
 may have no useful title. If the user wants persistent history, design retention,
 privacy, clear/delete controls and failure limits explicitly before storing it.
+
+## 7. Playback favorites and context actions
+
+- Make it easy to favorite or unfavorite the current track directly from
+  playback, considering the bottom player bar and Now Playing pane.
+- Provide appropriate right-click context actions for the current track and
+  other playback surfaces. Review existing actions first so they remain
+  consistent with the library rather than duplicating or mislabeling them.
+- Keep favorite state synchronized across playback, the library and Home;
+  handle no current track and tracks removed from the library safely.
+- Test mouse and keyboard operation, accessible labels, theme contrast, and
+  queue and playback preservation.
