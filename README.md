@@ -34,6 +34,10 @@ when the downloader provides both. This is the item's position, not a count of
 successful downloads; skipped or failed items can leave fewer imported tracks.
 The activity indicator does not imply a percentage. Track lists keep the
 currently visible track in view when library updates refresh the model.
+After an import with downloader errors, **Import report** displays up to 200
+error lines (up to 1,000 characters each). They may identify videos by ID and
+can contain private links. The report stays in memory only until the next import
+or application exit; it is not a persistent import history.
 
 ## Library import dates
 

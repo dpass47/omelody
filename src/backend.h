@@ -115,6 +115,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool scanning READ scanning NOTIFY busyChanged)
     Q_PROPERTY(bool youtubeImporting READ youtubeImporting NOTIFY youtubeImportChanged)
     Q_PROPERTY(QString youtubeImportProgress READ youtubeImportProgress NOTIFY youtubeImportChanged)
+    Q_PROPERTY(QString youtubeImportFailures READ youtubeImportFailures NOTIFY youtubeImportChanged)
     Q_PROPERTY(QString defaultMusicDirectory READ defaultMusicDirectory CONSTANT)
     Q_PROPERTY(QString youtubeDestination READ youtubeDestination NOTIFY youtubeDestinationChanged)
     Q_PROPERTY(bool fetchingArtwork READ fetchingArtwork NOTIFY busyChanged)
@@ -226,6 +227,7 @@ public:
     int totalTrackCount() const { return m_totalTrackCount; }
     bool youtubeImporting() const { return m_youtubeImporting; }
     QString youtubeImportProgress() const;
+    QString youtubeImportFailures() const { return m_youtubeFailures.join(QLatin1Char('\n')); }
     QString defaultMusicDirectory() const;
     QString youtubeDestination() const { return m_youtubeDestination; }
     QString trackSortBy() const { return m_trackSortBy; }
@@ -454,6 +456,7 @@ private:
     void startScanJob(const QString &folderPath, qint64 existingSourceId, bool announceResult, bool youtubeImport = false);
     void startNextPendingScan();
     void readYoutubeOutput();
+    void readYoutubeErrors(bool flush = false);
     void advanceLaunchEnrichment(int stage);
     void finishYoutubeScan(const ScanOutcome &outcome, const QString &error);
 
@@ -577,5 +580,7 @@ private:
     bool m_choosingYoutubeDestination = false;
     QByteArray m_youtubeOutput;
     QString m_youtubeError;
+    QByteArray m_youtubeErrorBuffer;
+    QStringList m_youtubeFailures;
     QStringList m_youtubePaths;
 };

@@ -445,6 +445,7 @@ private slots:
             "printf 'OMED_PATH:\"%s/000001-first.wav\"\\n' \"$folder\"\n"
             "printf 'OMED_ITEM:2,2\\n[download] 80%%\\n'\n"
             "printf 'OMED_PATH:\"%s/000002-second.wav\"\\n' \"$folder\"\n"
+            "printf 'ERROR: [youtube] failed-id: Video unavailable\\n' >&2\n"
             "exit 1\n";
         QVERIFY(write(downloader, script));
         const QString ffmpeg = dir.filePath("bin/ffmpeg");
@@ -465,6 +466,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!backend.youtubeImporting(), 15000);
         QVERIFY(backend.database().playlists().isEmpty());
         QVERIFY(backend.errorMessage().contains("unavailable"));
+        QVERIFY(backend.youtubeImportFailures().contains("ERROR: unavailable"));
         qunsetenv("OMED_TEST_FAIL");
         backend.importYoutubePlaylist("https://evil.example/playlist?list=x", "Test", dir.filePath("music"));
         QVERIFY(!backend.youtubeImporting());
@@ -476,6 +478,26 @@ private slots:
         QVERIFY(progress.contains("Item 1 of 2 — [download] 20%"));
         QVERIFY(progress.contains("Item 2 of 2 — [download] 80%"));
         QVERIFY(progress.contains("[download] unknown total"));
+        QVERIFY(backend.youtubeImportFailures().contains("failed-id"));
+        QVERIFY(!backend.youtubeImportFailures().contains("ERROR: unavailable"));
+        {
+            Theme theme(dir.path());
+            Translator translator(dir.filePath("language"));
+            QQmlApplicationEngine engine;
+            engine.rootContext()->setContextProperty("theme", &theme);
+            engine.rootContext()->setContextProperty("backend", &backend);
+            engine.rootContext()->setContextProperty("translator", &translator);
+            engine.load(QUrl("qrc:/Main.qml"));
+            QVERIFY(!engine.rootObjects().isEmpty());
+            auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+            QVERIFY(window && QTest::qWaitForWindowExposed(window));
+            auto *button = item(window->contentItem(), "importReportButton");
+            QVERIFY(button && button->isVisible());
+            QVERIFY(QMetaObject::invokeMethod(button, "click"));
+            auto *details = item(window->contentItem(), "importFailuresText");
+            QVERIFY(details);
+            QVERIFY(details->property("text").toString().contains("failed-id"));
+        }
         QCOMPARE(playlists.size(), 1);
         const auto tracks = backend.database().playlistTracks(playlists.first().id);
         QCOMPARE(tracks.size(), 2);

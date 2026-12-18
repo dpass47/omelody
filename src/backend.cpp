@@ -227,10 +227,7 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
     m_youtubeProcess.setChildProcessModifier([] { ::setsid(); });
 #endif
     connect(&m_youtubeProcess, &QProcess::readyReadStandardOutput, this, &Backend::readYoutubeOutput);
-    connect(&m_youtubeProcess, &QProcess::readyReadStandardError, this, [this] {
-        m_youtubeError.append(QString::fromUtf8(m_youtubeProcess.readAllStandardError()));
-        m_youtubeError = m_youtubeError.right(4096);
-    });
+    connect(&m_youtubeProcess, &QProcess::readyReadStandardError, this, [this] { readYoutubeErrors(); });
     connect(&m_youtubeProcess, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart && m_youtubeImporting) {
             m_youtubeImporting = false;
@@ -240,7 +237,7 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
     });
     connect(&m_youtubeProcess, &QProcess::finished, this, [this](int exitCode, QProcess::ExitStatus status) {
         readYoutubeOutput();
-        m_youtubeError.append(QString::fromUtf8(m_youtubeProcess.readAllStandardError()));
+        readYoutubeErrors(true);
         m_youtubeFailed = exitCode != 0 || status != QProcess::NormalExit;
         if (m_youtubePaths.isEmpty()) {
             m_youtubeImporting = false;
@@ -2877,6 +2874,29 @@ QString Backend::youtubeImportProgress() const {
     return m_youtubeImportProgress;
 }
 
+void Backend::readYoutubeErrors(bool flush) {
+    const QByteArray data = m_youtubeProcess.readAllStandardError();
+    m_youtubeError = (m_youtubeError + QString::fromUtf8(data)).right(4096);
+    m_youtubeErrorBuffer.append(data);
+    if (flush && !m_youtubeErrorBuffer.endsWith('\n'))
+        m_youtubeErrorBuffer.append('\n');
+    int newline;
+    bool changed = false;
+    while ((newline = m_youtubeErrorBuffer.indexOf('\n')) >= 0) {
+        const QString line = QString::fromUtf8(m_youtubeErrorBuffer.left(newline)).trimmed();
+        m_youtubeErrorBuffer.remove(0, newline + 1);
+        if (line.contains(QStringLiteral("ERROR:"), Qt::CaseInsensitive) && m_youtubeFailures.size() < 200) {
+            m_youtubeFailures.append(line.left(1000));
+            changed = true;
+        }
+    }
+    // Bound a malformed or unterminated downloader line.
+    if (m_youtubeErrorBuffer.size() > 65536)
+        m_youtubeErrorBuffer = m_youtubeErrorBuffer.right(65536);
+    if (changed)
+        emit youtubeImportChanged();
+}
+
 void Backend::readYoutubeOutput() {
     m_youtubeOutput += m_youtubeProcess.readAllStandardOutput();
     int newline;
@@ -2954,6 +2974,8 @@ void Backend::importYoutubePlaylist(const QString &url, const QString &name, con
     m_youtubeFailed = false;
     m_youtubePaths.clear();
     m_youtubeError.clear();
+    m_youtubeErrorBuffer.clear();
+    m_youtubeFailures.clear();
     m_youtubeOutput.clear();
     m_youtubeItemIndex = 0;
     m_youtubeItemTotal = 0;

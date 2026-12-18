@@ -274,7 +274,7 @@ ApplicationWindow {
     // Single-key shortcuts are disabled while typing in search, theme hex input, or dialogs.
     readonly property bool typing: searchField.activeFocus || win.settingsHexFocused || win.vizHexFocused
                                    || win.onboardingOpen
-                                   || newPlaylistDialog.opened || renamePlaylistDialog.opened || youtubeImportDialog.opened
+                                   || newPlaylistDialog.opened || renamePlaylistDialog.opened || youtubeImportDialog.opened || youtubeFailuresDialog.opened
                                    || playlistPickerPopup.opened || eqPopup.opened || trackInfoDialog.opened
 
     readonly property int effectivePage: {
@@ -370,7 +370,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Escape"
-        enabled: !helpPopup.opened && !newPlaylistDialog.opened && !renamePlaylistDialog.opened && !youtubeImportDialog.opened
+        enabled: !helpPopup.opened && !newPlaylistDialog.opened && !renamePlaylistDialog.opened && !youtubeImportDialog.opened && !youtubeFailuresDialog.opened
                  && !playlistPickerPopup.opened && !eqPopup.opened && !trackInfoDialog.opened
         onActivated: {
             if (win.onboardingOpen) {
@@ -937,6 +937,20 @@ ApplicationWindow {
                                     else
                                         youtubeImportDialog.open()
                                 }
+                            }
+
+                            SleekButton {
+                                objectName: "importReportButton"
+                                visible: !backend.youtubeImporting && backend.youtubeImportFailures !== ""
+                                text: qsTr("Import report")
+                                implicitHeight: 36
+                                fontSize: 12
+                                accentColor: win.appAccent
+                                accentForeground: win.appAccentForeground
+                                foregroundColor: win.appForeground
+                                mutedColor: win.mutedColor
+                                reducedMotion: backend.reducedMotion
+                                onClicked: youtubeFailuresDialog.open()
                             }
 
                             // Pill search box
@@ -5303,6 +5317,54 @@ ApplicationWindow {
                     reducedMotion: backend.reducedMotion
                     onClicked: playlistPickerPopup.close()
                 }
+            }
+        }
+    }
+
+    Dialog {
+        id: youtubeFailuresDialog
+        objectName: "importFailuresDialog"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        padding: 24
+        background: Rectangle {
+            color: win.appBackground
+            border.color: win.borderColor
+            border.width: 1
+            radius: Math.max(16, theme.radius)
+        }
+        ColumnLayout {
+            width: Math.max(240, Math.min(600, win.width - 100))
+            spacing: 12
+            Label { text: qsTr("Import report"); color: win.appForeground; font.pixelSize: 19; font.bold: true }
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Downloader errors may identify tracks by video ID rather than title. This report stays in memory until the next import or app exit; it may contain private links. Up to 200 errors are shown.")
+                wrapMode: Text.WordWrap
+                color: win.appForeground
+            }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.max(100, Math.min(300, win.height - 300))
+                clip: true
+                TextArea {
+                    objectName: "importFailuresText"
+                    text: backend.youtubeImportFailures
+                    readOnly: true
+                    selectByMouse: true
+                    wrapMode: TextEdit.Wrap
+                    color: win.appForeground
+                }
+            }
+            SleekButton {
+                Layout.alignment: Qt.AlignRight
+                text: qsTr("Close")
+                accentColor: win.appAccent
+                accentForeground: win.appAccentForeground
+                foregroundColor: win.appForeground
+                mutedColor: win.mutedColor
+                reducedMotion: backend.reducedMotion
+                onClicked: youtubeFailuresDialog.close()
             }
         }
     }
