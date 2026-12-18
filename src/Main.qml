@@ -4868,14 +4868,65 @@ ApplicationWindow {
             // Bottom player bar (with subtle live mini-visualizer ribbon when playing)
             Rectangle {
                 id: playerBar
+                objectName: "playerBar"
+                readonly property bool ribbonAvailable: !win.visualizerOpen && !win.fullscreenVisualizer && !win.miniPlayer && win.visible
+                readonly property bool ribbonLive: ribbonAvailable && backend.playing
+                property bool ribbonSettling: false
+                onRibbonLiveChanged: {
+                    if (!ribbonLive && ribbonAvailable && backend.playbackStatus === "paused" && !backend.reducedMotion) {
+                        ribbonSettling = true
+                        ribbonSettleTimer.restart()
+                    } else {
+                        ribbonSettleTimer.stop()
+                        ribbonSettling = false
+                    }
+                }
                 visible: !win.fullscreenVisualizer
                 Layout.fillWidth: true
                 Layout.preferredHeight: 92
                 clip: true
                 color: win.panelColor
 
+                Timer {
+                    id: ribbonSettleTimer
+                    interval: 360
+                    onTriggered: playerBar.ribbonSettling = false
+                }
+
+                Row {
+                    id: pausedRibbon
+                    objectName: "pausedPlayerRibbon"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 2
+                    opacity: playerBar.ribbonAvailable && backend.playbackStatus === "paused"
+                             && backend.hasCurrentTrack ? (win.appLight ? 0.24 : 0.36) : 0
+                    visible: opacity > 0.001
+                    Behavior on opacity {
+                        NumberAnimation { duration: backend.reducedMotion ? 0 : 360; easing.type: Easing.OutCubic }
+                    }
+                    Repeater {
+                        model: 48
+                        delegate: Item {
+                            required property int index
+                            width: pausedRibbon.width / 48
+                            height: pausedRibbon.height
+                            Rectangle {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: Math.max(2, parent.width * 0.52)
+                                height: parent.height
+                                radius: 1
+                                color: miniBarVisualizer.primaryColor
+                                opacity: 0.28 * (0.25 + 0.75 * Math.cos(Math.abs(index - 23.5) / 23.5 * 1.38))
+                            }
+                        }
+                    }
+                }
+
                 VisualizerView {
                     id: miniBarVisualizer
+                    objectName: "miniBarVisualizer"
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
@@ -4890,8 +4941,8 @@ ApplicationWindow {
                     customColor: backend.visualizerCustomColor
                     sensitivity: backend.visualizerSensitivity
                     reducedMotion: backend.reducedMotion
-                    active: backend.playing && !win.visualizerOpen && !win.fullscreenVisualizer && !win.miniPlayer && win.visible
-                    opacity: active ? (win.appLight ? 0.24 : 0.36) : 0.0
+                    active: playerBar.ribbonLive || playerBar.ribbonSettling
+                    opacity: playerBar.ribbonLive ? (win.appLight ? 0.24 : 0.36) : 0.0
                     visible: opacity > 0.01
 
                     Behavior on opacity {

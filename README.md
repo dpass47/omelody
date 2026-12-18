@@ -78,6 +78,8 @@ Discrete mouse-wheel scrolling travels 50% farther than the original default;
 precision touchpad pixel scrolling is unchanged. Track lists also keep a
 draggable scrollbar visible when there are more songs than fit on screen.
 Album and artist grids also show a themed scrollbar only when they overflow.
+When playback is paused, the player-bar spectrum fades to a static baseline
+and releases its audio analysis; playback resumes the live display.
 Use search (`Ctrl+F`) to find a specific track, artist, or album.
 Use the chevron at the top of the sidebar to collapse it to icons for more
 space; hover or focus an icon for its label. Expand it to access individual

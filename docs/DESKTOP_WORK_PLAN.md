@@ -1,10 +1,9 @@
 # Desktop feedback work plan
 
-This plan records user feedback and proposed slices, not permission to merge,
-delete files, reset metrics, or infer missing metadata. The user wants tested
-changes installed automatically, without interrupting active imports. Review each
-slice with the user. The current work is on a stack of feature branches, not
-`main`; see `git log main..HEAD` for the exact changes.
+This plan records user feedback and proposed slices, not permission to delete
+files, reset metrics, or infer missing metadata. The user wants tested changes
+installed automatically, without interrupting active imports. Review each slice
+with the user.
 
 ## 1. Validate and merge the current fixes
 
@@ -21,8 +20,9 @@ slice with the user. The current work is on a stack of feature branches, not
   behavior, scrollbar dragging and visibility, a library refresh during
   import, import failure reporting, and context-menu labels/actions in the
   actual theme. Confirm whether further fixes are needed before merging.
-- Review the stacked diff and full tests; update the handoff to reflect what
-  was installed and merged. Do not push or merge experiments accidentally.
+- The user approved the desktop feedback fixes for merging. Confirm the
+  newly adjusted paused ribbon visually and continue to refine real-device
+  scrolling if needed. Do not merge preserved experiments accidentally.
 
 ## 2. Album and artist grouping
 

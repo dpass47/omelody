@@ -15,21 +15,16 @@ backward-compatible migrations remain important.
 
 ## Current state
 
-- Work in progress is stacked on `fix/track-context-menu`, not merged
-  into `main`: Home keeps its last applied shelves during loading, discrete
-  mouse-wheel travel is increased, and YouTube imports show the current item
-  and total when known. Those earlier changes were installed; the user reported
-  that import functions looked good and scrolling improved somewhat.
-  Later changes add a themed scrollbar, preserve the visible track across model
-  refresh, polish import activity, show an in-memory downloader failure report,
-  and fix unreadable context menu labels. They have not yet been installed.
-  The user's large import was running when this work began; do not restart the
-  player or disturb it without checking first.
+- Desktop feedback improvements include Home refresh stability, faster mouse
+  scrolling, themed scrollbars, stable track-list position during imports,
+  import progress and an in-memory failure report, readable context menus and
+  a collapsible sidebar. The user reviewed the installed fixes positively.
+  The player-bar ribbon transitions to a static baseline when paused; validate
+  the result visually with the user. Do not interrupt active imports.
 - The user explicitly requires preserving end-user listening metrics. Do not
   reset their personal history without confirmation; prefer isolated fixtures.
   See [recommendation data](discover/RECOMMENDATION_DATA.md) for data limits.
-- `main` contains the Home dashboard and reliability improvements through the
-  desktop-focus documentation update. The source version is 1.0.1; it is not a
+- The source version is 1.0.1; it is not a
   claim that all current commits are in the v1.0.1 release.
 - Home provides current-queue resume, recent plays and additions, a daily local
   selection, Rediscover, and optional favorites, rotation, On This Day,

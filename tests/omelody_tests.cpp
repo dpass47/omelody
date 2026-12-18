@@ -3557,8 +3557,15 @@ private slots:
         QVERIFY(!continueEmpty->isVisible());
         QVERIFY(QMetaObject::invokeMethod(resume, "click"));
         QTRY_COMPARE(backend.playbackStatus(), QString("paused"));
+        auto *miniRibbon = item(window->contentItem(), "miniBarVisualizer");
+        auto *pausedRibbon = item(window->contentItem(), "pausedPlayerRibbon");
+        QVERIFY(miniRibbon && pausedRibbon);
+        QTRY_VERIFY(pausedRibbon->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(!miniRibbon->property("active").toBool(), 2000);
+        QVERIFY(pausedRibbon->opacity() > 0);
         QVERIFY(QMetaObject::invokeMethod(resume, "click"));
         QTRY_COMPARE(backend.playbackStatus(), QString("playing"));
+        QTRY_VERIFY(miniRibbon->property("active").toBool());
         QCOMPARE(backend.currentQueueItemId(), queueItem);
         QCOMPARE(backend.queueModel()->rowCount(), queueSize);
         QVERIFY(QFile::rename(heldDbPath, dbPath));
