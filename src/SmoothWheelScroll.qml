@@ -10,6 +10,8 @@ WheelHandler {
     required property Flickable flickable
     property int orientation: Qt.Vertical
     property real stepSize: 224
+    // Increase discrete mouse travel without changing precision touchpad motion.
+    property real mouseStepMultiplier: 1.5
     property int duration: 165
     property bool reducedMotion: backend ? backend.reducedMotion : false
 
@@ -136,7 +138,7 @@ WheelHandler {
             root.lastWheelMs = now
 
             const accel = 1.0 + root.spinStreak * 0.20
-            delta = rawNotches * root.stepSize * accel
+            delta = rawNotches * root.stepSize * root.mouseStepMultiplier * accel
         }
 
         // Start from targetPos while a smooth glide is already active so rapid wheel notches

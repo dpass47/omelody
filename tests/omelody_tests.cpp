@@ -7,6 +7,7 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickStyle>
@@ -15,6 +16,7 @@
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTimeZone>
+#include <QWheelEvent>
 #include <QtTest>
 
 #include <cmath>
@@ -244,6 +246,48 @@ class OmelodyTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void mouseWheelScrollIsFasterWithoutChangingTouchpad() {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import "."
+            Window {
+                width: 400; height: 400; visible: true
+                Flickable {
+                    id: viewport
+                    objectName: "scroll"
+                    anchors.fill: parent
+                    contentHeight: 5000
+                    interactive: false
+                    SmoothWheelScroll { flickable: viewport; reducedMotion: true }
+                }
+            }
+        )", QUrl("qrc:/WheelTest.qml"));
+        QScopedPointer<QObject> instance(component.create());
+        QVERIFY2(instance, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(instance.data());
+        QVERIFY(window);
+        auto *scroll = window->findChild<QQuickItem *>("scroll");
+        QVERIFY(scroll);
+        QTRY_VERIFY(window->isVisible());
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        const QPointF position(100, 100);
+        auto wheel = [&](const QPoint &pixel, const QPoint &angle, const QPointingDevice *device) {
+            QWheelEvent event(position, window->mapToGlobal(position.toPoint()), pixel, angle,
+                              Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false,
+                              Qt::MouseEventNotSynthesized, device);
+            QCoreApplication::sendEvent(window, &event);
+        };
+        wheel(QPoint(0, -5), QPoint(0, -120), QPointingDevice::primaryPointingDevice());
+        QCOMPARE(scroll->property("contentY").toDouble(), 336.0);
+        scroll->setProperty("contentY", 0);
+        QPointingDevice touchpad("test touchpad", 42, QInputDevice::DeviceType::TouchPad,
+                                 QPointingDevice::PointerType::Finger,
+                                 QInputDevice::Capability::Position, 1, 0);
+        wheel(QPoint(0, -20), QPoint(0, -120), &touchpad);
+        QCOMPARE(scroll->property("contentY").toDouble(), 29.0);
+    }
     void youtubeImportIndexesCompletedDownloadsInOrder() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

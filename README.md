@@ -63,6 +63,9 @@ omelody status [--json]     # Print current playback status or compact JSON
 
 ## Keyboard Shortcuts
 
+Discrete mouse-wheel scrolling travels 50% farther than the original default;
+precision touchpad pixel scrolling is unchanged.
+
 | Key | Action |
 | :--- | :--- |
 | `Space` | Play or pause |
