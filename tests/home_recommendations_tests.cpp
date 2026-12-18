@@ -7,6 +7,7 @@
 #include <QDateTime>
 #include <QTimeZone>
 #include <QTemporaryDir>
+#include <QFileInfo>
 
 #include <cassert>
 
@@ -199,6 +200,12 @@ int main() {
     assert(dir.isValid());
     const QString path = dir.filePath("library.db");
     {
+        const QString missingPath = dir.filePath("does-not-exist.db");
+        Database missingWriter;
+        assert(!missingWriter.openExistingWritable(missingPath, &error) && !error.isEmpty());
+        assert(!QFileInfo::exists(missingPath));
+    }
+    {
         Database library;
         assert(library.open(path, &error));
     }
@@ -319,4 +326,173 @@ int main() {
     assert(unknownStats.topArtists.size() == 1);
     assert(unknownStats.topArtists.first().name == "Unknown artist");
     assert(unknownStats.topArtists.first().plays == 1);
+
+    Database grouping;
+    assert(grouping.open(dir.filePath("grouping.db"), &error));
+    QVector<Track> groupingTracks;
+    const auto addGrouping = [&](const QString &album, const QString &artist, const QString &tag = QString()) {
+        Track t;
+        t.path = dir.filePath(QString("group-%1").arg(groupingTracks.size()));
+        t.title = t.path;
+        t.album = album;
+        t.artist = artist;
+        t.albumArtist = tag;
+        groupingTracks.append(t);
+    };
+    addGrouping("Record", "Main");
+    addGrouping("Record", "Main, Guest");
+    addGrouping("Record", "Main, Guest Two");
+    addGrouping("Record", "Other", "Main"); // already in the destination group
+    addGrouping("Elsewhere", "Main, Guest");
+    addGrouping("Blocked", "Main");
+    addGrouping("Blocked", "Main, Guest");
+    addGrouping("Blocked", "Main, Guest", "Different");
+    addGrouping("Ambiguous", "Main");
+    addGrouping("Ambiguous", " Main ");
+    addGrouping("Ambiguous", "Main, Guest");
+    addGrouping("Comma", "Main, Band");
+    addGrouping("Comma", "Main, Band, Guest");
+    addGrouping("Unknown album", "Main");
+    addGrouping("Unknown album", "Main, Guest");
+    assert(grouping.reconcileSource(dir.path(), groupingTracks, &error).id > 0);
+    const auto id = [&](int n) { return grouping.trackByPath(groupingTracks[n].path).id; };
+    const auto suggestions = grouping.albumGroupingSuggestions(100, &error);
+    assert(error.isEmpty() && suggestions.size() == 1);
+    assert(suggestions[0].album == "Record" && suggestions[0].artist == "Main");
+    assert((suggestions[0].trackIds == QVector<qint64>{id(1), id(2)}));
+    assert((suggestions[0].baselineTrackIds == QVector<qint64>{id(0), id(3)}));
+    assert(suggestions[0].baselineCount == 2 && suggestions[0].collaborationCount == 2);
+    assert(grouping.albumArtistOverride(id(1)).isEmpty());
+    assert(grouping.albumGroupingSuggestions(0, &error).isEmpty() && error.isEmpty());
+    assert(grouping.reconcileSource(dir.path(), groupingTracks, &error).id > 0);
+    const auto rescanned = grouping.albumGroupingSuggestions(1, &error);
+    assert(rescanned.size() == 1 && rescanned[0].trackIds == suggestions[0].trackIds);
+    assert(grouping.setAlbumArtistOverride({id(2)}, "Main", &error));
+    const auto afterOverride = grouping.albumGroupingSuggestions(100, &error);
+    assert(afterOverride.size() == 1 && afterOverride[0].trackIds == QVector<qint64>{id(1)});
+    assert(afterOverride[0].baselineTrackIds.size() == 3);
+    assert(!grouping.applyAlbumGroupingSuggestion(suggestions[0], &error) && !error.isEmpty());
+    assert(grouping.albumArtistOverride(id(1)).isEmpty());
+    sqlite3 *other = nullptr;
+    assert(sqlite3_open(dir.filePath("grouping.db").toUtf8().constData(), &other) == SQLITE_OK);
+    // The target query must use the NOCASE index while retaining exact binary identity.
+    sqlite3_stmt *plan = nullptr;
+    assert(sqlite3_prepare_v2(other,
+        "EXPLAIN QUERY PLAN SELECT id, album, artist, album_artist, album_artist_override, title, path, year, disc_number, track_number "
+        "FROM tracks WHERE album = ?1 COLLATE NOCASE AND album = ?1 COLLATE BINARY "
+        "ORDER BY album COLLATE BINARY, id", -1, &plan, nullptr) == SQLITE_OK);
+    bool usesAlbumIndex = false;
+    while (sqlite3_step(plan) == SQLITE_ROW) {
+        const char *detail = reinterpret_cast<const char *>(sqlite3_column_text(plan, 3));
+        if (detail && QByteArray(detail).contains("SEARCH tracks USING INDEX idx_tracks_album"))
+            usesAlbumIndex = true;
+    }
+    sqlite3_finalize(plan);
+    assert(usesAlbumIndex);
+    // Independently change every previewed identifying field on both a baseline
+    // and a collaboration row, then restore it for the next case.
+    assert(sqlite3_exec(other, "CREATE TEMP TABLE original_tracks AS SELECT * FROM tracks",
+                        nullptr, nullptr, nullptr) == SQLITE_OK);
+    const char *changes[] = {
+        "title='Changed title'", "path='changed-path'", "year=2099",
+        "disc_number=99", "track_number=99", "album='Changed album'",
+        "artist='Changed artist'", "album_artist='Changed tag'",
+        "album_artist_override='Changed override'"
+    };
+    for (int n : {0, 1}) {
+        const qint64 trackId = id(n);
+        for (const char *change : changes) {
+            const auto before = grouping.albumGroupingSuggestions(100, &error);
+            assert(before.size() == 1 && error.isEmpty());
+            const QByteArray update = QString("UPDATE tracks SET %1 WHERE id=%2")
+                                          .arg(QString::fromLatin1(change)).arg(trackId).toUtf8();
+            assert(sqlite3_exec(other, update.constData(), nullptr, nullptr, nullptr) == SQLITE_OK);
+            assert(!grouping.applyAlbumGroupingSuggestion(before[0], &error) && !error.isEmpty());
+            const QByteArray restore = QString(
+                "UPDATE tracks SET (title,path,year,disc_number,track_number,album,artist,album_artist,album_artist_override)="
+                "(SELECT title,path,year,disc_number,track_number,album,artist,album_artist,album_artist_override "
+                "FROM original_tracks WHERE id=%1) WHERE id=%1").arg(trackId).toUtf8();
+            assert(sqlite3_exec(other, restore.constData(), nullptr, nullptr, nullptr) == SQLITE_OK);
+        }
+    }
+    const QByteArray changeCredit = QString("UPDATE tracks SET artist='Main, Someone Else' WHERE id=%1")
+                                        .arg(id(1)).toUtf8();
+    assert(sqlite3_exec(other, changeCredit.constData(), nullptr, nullptr, nullptr) == SQLITE_OK);
+    assert(!grouping.applyAlbumGroupingSuggestion(afterOverride[0], &error) && !error.isEmpty());
+    assert(grouping.albumArtistOverride(id(1)).isEmpty());
+    const auto updated = grouping.albumGroupingSuggestions(100, &error);
+    assert(updated.size() == 1);
+    assert(sqlite3_exec(other, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) == SQLITE_OK);
+    assert(!grouping.applyAlbumGroupingSuggestion(updated[0], &error) && !error.isEmpty());
+    assert(sqlite3_exec(other, "ROLLBACK", nullptr, nullptr, nullptr) == SQLITE_OK);
+    assert(sqlite3_exec(other,
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<4997) "
+        "INSERT INTO tracks(path,title,album,artist) "
+        "SELECT 'growth-'||i,'growth','Record','Unrelated' FROM n",
+        nullptr, nullptr, nullptr) == SQLITE_OK);
+    assert(!grouping.applyAlbumGroupingSuggestion(updated[0], &error));
+    assert(error.contains("row limit"));
+    assert(grouping.albumArtistOverride(id(1)).isEmpty());
+    assert(sqlite3_exec(other, "DELETE FROM tracks WHERE path GLOB 'growth-*'",
+                        nullptr, nullptr, nullptr) == SQLITE_OK);
+    assert(grouping.applyAlbumGroupingSuggestion(updated[0], &error));
+    assert(grouping.albumArtistOverride(id(1)) == "Main");
+    assert(!grouping.applyAlbumGroupingSuggestion(updated[0], &error) && !error.isEmpty());
+    // A valid-looking pair in an oversized title must not leak out as a
+    // partial suggestion, even when the destination itself is small.
+    assert(sqlite3_exec(other,
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000) "
+        "INSERT INTO tracks(path,title,album,artist) "
+        "SELECT 'bulk-'||i,'bulk','Large',CASE WHEN i=1 THEN 'Bulk' "
+        "WHEN i=2 THEN 'Bulk, Guest' ELSE 'Unrelated' END FROM n",
+        nullptr, nullptr, nullptr) == SQLITE_OK);
+    const auto large = grouping.albumGroupingSuggestions(100, &error);
+    assert(error.isEmpty() && large.isEmpty());
+    assert(sqlite3_exec(other,
+        "INSERT INTO tracks(path,title,album,artist) VALUES "
+        "('neighbor-base','base','Larger','Neighbor'),"
+        "('neighbor-guest','guest','Larger','Neighbor, Guest')",
+        nullptr, nullptr, nullptr) == SQLITE_OK);
+    const auto neighboring = grouping.albumGroupingSuggestions(100, &error);
+    assert(error.isEmpty() && neighboring.size() == 1 && neighboring[0].album == "Larger");
+    assert(sqlite3_exec(other,
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<105) "
+        "INSERT INTO tracks(path,title,album,artist) "
+        "SELECT 'limit-base-'||i,'base','Limit-'||i,'Artist' FROM n",
+        nullptr, nullptr, nullptr) == SQLITE_OK);
+    assert(sqlite3_exec(other,
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<105) "
+        "INSERT INTO tracks(path,title,album,artist) "
+        "SELECT 'limit-guest-'||i,'guest','Limit-'||i,'Artist, Guest' FROM n",
+        nullptr, nullptr, nullptr) == SQLITE_OK);
+    assert(grouping.albumGroupingSuggestions(1000, &error).size() == 100 && error.isEmpty());
+    assert(grouping.albumGroupingSuggestions(3, &error).size() == 3 && error.isEmpty());
+    Database groupingReader;
+    assert(groupingReader.openReadOnly(dir.filePath("grouping.db"), &error));
+    assert(groupingReader.albumGroupingSuggestions(2, &error).size() == 2 && error.isEmpty());
+    sqlite3_close(other);
+    {
+        const QString unicodePath = dir.filePath("unicode.db");
+        Database unicode;
+        assert(unicode.open(unicodePath, &error));
+        Track base, guest, differentCase, differentUnicode;
+        base.path = dir.filePath("unicode-base"); base.title = "Base"; base.album = QString::fromUtf8("Été");
+        base.artist = "Artist";
+        guest = base; guest.path = dir.filePath("unicode-guest"); guest.artist = "Artist, Guest";
+        differentCase = base; differentCase.path = dir.filePath("unicode-case"); differentCase.album = QString::fromUtf8("été");
+        differentUnicode = base; differentUnicode.path = dir.filePath("unicode-ascii"); differentUnicode.album = QString::fromUtf8("ÉTÉ");
+        assert(unicode.reconcileSource(dir.path(), {base, guest, differentCase, differentUnicode}, &error).id > 0);
+        const auto proposed = unicode.albumGroupingSuggestions(10, &error);
+        assert(proposed.size() == 1 && proposed[0].album == base.album);
+        Database writer;
+        const auto permissions = QFileInfo(unicodePath).permissions();
+        assert(writer.openExistingWritable(unicodePath, &error));
+        assert(QFileInfo(unicodePath).permissions() == permissions);
+        assert(writer.applyAlbumGroupingSuggestion(proposed[0], &error));
+        assert(unicode.albumArtistOverride(unicode.trackByPath(guest.path).id) == "Artist");
+        assert(unicode.albumArtistOverride(unicode.trackByPath(differentCase.path).id).isEmpty());
+        assert(unicode.albumArtistOverride(unicode.trackByPath(differentUnicode.path).id).isEmpty());
+    }
+    Database closed;
+    assert(closed.albumGroupingSuggestions(10, &error).isEmpty() && !error.isEmpty());
 }

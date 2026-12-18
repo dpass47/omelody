@@ -48,3 +48,21 @@ Artist-alias grouping is a separate problem: album-artist corrections group
 album views using the chosen value, but do not claim that a featured artist
 is an alias of the main artist. Do not use punctuation or featured-artist
 parsing as proof that two artists or editions are the same.
+
+In the Albums view, **Find split albums** checks the local library on a
+background worker and proposes likely splits for explicit review. The first
+version looks for the same exact, known album title with a plain main-artist
+track and other tracks credited as `Main artist, Guest`. It skips ambiguous
+names, explicit album-artist conflicts, and tracks with existing overrides.
+This intentionally misses other formats, aliases and many valid matches; a
+comma can also be part of an artist name. A suggestion is not evidence that
+tracks belong to the same edition.
+
+Review shows both the proposed tracks and all tracks already in the destination,
+including original credits, disc/track numbers, year and file path when known.
+Nothing is changed until **Apply grouping**. The app rechecks the full album
+snapshot inside the write transaction and rejects a stale suggestion. No tags
+are written. Discovery returns at most 100 suggestions, and skips candidate
+or destination groups over 500 tracks, or a title with over 5,000 tracks,
+rather than applying a partial group. Approval runs in the background. An
+active library scan or import must finish before approval.

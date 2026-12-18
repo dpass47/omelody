@@ -288,6 +288,7 @@ ApplicationWindow {
     readonly property bool typing: searchField.activeFocus || win.settingsHexFocused || win.vizHexFocused
                                    || win.onboardingOpen
                                    || newPlaylistDialog.opened || renamePlaylistDialog.opened || youtubeImportDialog.opened || youtubeFailuresDialog.opened
+                                   || albumSuggestionsDialog.opened
                                    || playlistPickerPopup.opened || eqPopup.opened || trackInfoDialog.opened
 
     readonly property int effectivePage: {
@@ -347,12 +348,12 @@ ApplicationWindow {
     Shortcut { sequence: "Space"; enabled: !groupingDialog.opened && !win.typing; onActivated: backend.togglePlayback() }
     Shortcut { sequence: "Left"; enabled: !groupingDialog.opened && !win.typing; onActivated: backend.seekRelative(-5) }
     Shortcut { sequence: "Right"; enabled: !groupingDialog.opened && !win.typing; onActivated: backend.seekRelative(5) }
-    Shortcut { sequence: "Ctrl+Left"; enabled: !groupingDialog.opened; onActivated: backend.previousTrack() }
-    Shortcut { sequence: "Ctrl+Right"; enabled: !groupingDialog.opened; onActivated: backend.nextTrack() }
-    Shortcut { sequence: "Ctrl+M"; enabled: !groupingDialog.opened; onActivated: backend.toggleMute() }
-    Shortcut { sequence: "Ctrl+,"; enabled: !groupingDialog.opened; onActivated: { if (!win.miniPlayer) win.toggleSettings() } }
+    Shortcut { sequence: "Ctrl+Left"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened; onActivated: backend.previousTrack() }
+    Shortcut { sequence: "Ctrl+Right"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened; onActivated: backend.nextTrack() }
+    Shortcut { sequence: "Ctrl+M"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened; onActivated: backend.toggleMute() }
+    Shortcut { sequence: "Ctrl+,"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened; onActivated: { if (!win.miniPlayer) win.toggleSettings() } }
     Shortcut { sequence: "S"; enabled: !groupingDialog.opened && !win.typing && !win.miniPlayer && !win.settingsOpen; onActivated: win.toggleStats() }
-    Shortcut { sequence: "Ctrl+F"; enabled: !groupingDialog.opened; onActivated: { win.fullscreenVisualizer = false; win.visualizerOpen = false; win.lyricsOpen = false; win.settingsOpen = false; searchField.forceActiveFocus(); searchField.selectAll() } }
+    Shortcut { sequence: "Ctrl+F"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened; onActivated: { win.fullscreenVisualizer = false; win.visualizerOpen = false; win.lyricsOpen = false; win.settingsOpen = false; searchField.forceActiveFocus(); searchField.selectAll() } }
     Shortcut { sequence: "1"; enabled: !groupingDialog.opened && !win.typing && !win.settingsOpen; onActivated: win.selectView(0) }
     Shortcut { sequence: "2"; enabled: !groupingDialog.opened && !win.typing && !win.settingsOpen; onActivated: win.selectView(1) }
     Shortcut { sequence: "3"; enabled: !groupingDialog.opened && !win.typing && !win.settingsOpen; onActivated: win.selectView(2) }
@@ -383,7 +384,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Escape"
-        enabled: !groupingDialog.opened && !helpPopup.opened && !newPlaylistDialog.opened && !renamePlaylistDialog.opened && !youtubeImportDialog.opened && !youtubeFailuresDialog.opened
+        enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !helpPopup.opened && !newPlaylistDialog.opened && !renamePlaylistDialog.opened && !youtubeImportDialog.opened && !youtubeFailuresDialog.opened
                  && !playlistPickerPopup.opened && !eqPopup.opened && !trackInfoDialog.opened
         onActivated: {
             if (win.onboardingOpen) {
@@ -1622,12 +1623,32 @@ ApplicationWindow {
 
                                     // Albums grid
                                     Item {
+                                        SleekButton {
+                                            id: findAlbumSplits
+                                            objectName: "findAlbumSplits"
+                                            anchors.top: parent.top
+                                            anchors.right: parent.right
+                                            anchors.topMargin: 10
+                                            anchors.rightMargin: win.compactLayout ? 14 : 20
+                                            text: qsTr("Find split albums")
+                                            implicitHeight: 34
+                                            accentColor: win.appAccent
+                                            accentForeground: win.appAccentForeground
+                                            foregroundColor: win.appForeground
+                                            mutedColor: win.mutedColor
+                                            reducedMotion: backend.reducedMotion
+                                            onClicked: {
+                                                albumSuggestionsDialog.open()
+                                                backend.findAlbumGroupingSuggestions()
+                                            }
+                                        }
                                         GridView {
                                             id: albumGrid
                                             objectName: "albumGrid"
                                             readonly property int columns: Math.max(2, Math.floor(width / 196))
                                             anchors.fill: parent
                                             anchors.margins: win.compactLayout ? 14 : 20
+                                            anchors.topMargin: 52
                                             clip: true
                                             boundsBehavior: Flickable.StopAtBounds
                                             cellWidth: Math.floor(width / columns)
@@ -5779,6 +5800,118 @@ ApplicationWindow {
         }
     }
 
+    Dialog {
+        id: albumSuggestionsDialog
+        objectName: "albumSuggestionsDialog"
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(680, win.width - 32)
+        modal: true
+        focus: true
+        title: qsTr("Find split albums")
+        closePolicy: Popup.CloseOnEscape
+        property string reviewError: ""
+        onOpened: reviewError = ""
+        background: Rectangle {
+            color: win.appBackground
+            border.color: win.selectionColor
+            radius: Math.max(8, theme.radius)
+        }
+        contentItem: ColumnLayout {
+            spacing: 10
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: qsTr("Omelody looks for an exact album title with a matching main artist and comma-separated collaboration credits. These are suggestions, not proof of the same release. Nothing changes until you review and approve.")
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                visible: backend.albumGroupingSuggestionsState !== "ready" || albumSuggestionsDialog.reviewError !== ""
+                text: albumSuggestionsDialog.reviewError !== "" ? albumSuggestionsDialog.reviewError
+                      : backend.albumGroupingSuggestionsState === "loading" ? qsTr("Checking your library…")
+                      : backend.albumGroupingSuggestionsState === "stale" ? qsTr("Your library changed. Check again for current suggestions.")
+                      : backend.albumGroupingSuggestionsState === "error" ? qsTr("Could not check the library. See the error message.")
+                      : ""
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: backend.albumGroupingSuggestionsState === "ready"
+                text: backend.albumGroupingSuggestions.length === 0
+                      ? qsTr("No likely splits found with these conservative rules.")
+                      : qsTr("Showing up to 100 suggestions. Review each before applying.")
+                wrapMode: Text.WordWrap
+            }
+            ListView {
+                id: albumSuggestionsList
+                objectName: "albumSuggestionsList"
+                Layout.fillWidth: true
+                Layout.preferredHeight: count > 0 ? Math.min(340, Math.max(100, win.height - 260), count * 92) : 0
+                visible: count > 0
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                model: backend.albumGroupingSuggestionsState === "ready" ? backend.albumGroupingSuggestions : []
+                spacing: 8
+                ScrollBar.vertical: LibraryScrollBar {
+                    flickable: albumSuggestionsList
+                    foregroundColor: win.mutedColor
+                    accentColor: win.appAccent
+                    reducedMotion: backend.reducedMotion
+                }
+                delegate: Rectangle {
+                    required property var modelData
+                    required property int index
+                    width: Math.max(0, albumSuggestionsList.width - 16)
+                    implicitHeight: suggestionRow.implicitHeight + 20
+                    radius: 8
+                    color: win.surfaceColor
+                    RowLayout {
+                        id: suggestionRow
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 10
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Label { Layout.fillWidth: true; text: modelData.album; font.bold: true; color: win.appForeground; elide: Text.ElideRight }
+                            Label { Layout.fillWidth: true; text: modelData.artist; color: win.mutedColor; elide: Text.ElideRight }
+                            Label {
+                                Layout.fillWidth: true
+                                text: qsTr("Already grouped: %1 · Suggested: %2").arg(modelData.baselineCount).arg(modelData.collaborationCount)
+                                color: win.appForeground
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+                        Button {
+                            objectName: "reviewAlbumSuggestion"
+                            text: qsTr("Review")
+                            Accessible.name: qsTr("Review suggestion for %1 by %2").arg(modelData.album).arg(modelData.artist)
+                            onClicked: {
+                                const details = backend.albumGroupingSuggestionPreview(index)
+                                if (details.error) {
+                                    albumSuggestionsDialog.reviewError = details.error
+                                    return
+                                }
+                                albumSuggestionsDialog.close()
+                                Qt.callLater(() => groupingDialog.openForSuggestion(index, details))
+                            }
+                        }
+                    }
+                }
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Button {
+                    text: qsTr("Check again")
+                    visible: backend.albumGroupingSuggestionsState === "stale" || backend.albumGroupingSuggestionsState === "error"
+                    onClicked: {
+                        albumSuggestionsDialog.reviewError = ""
+                        backend.findAlbumGroupingSuggestions()
+                    }
+                }
+                Button { text: qsTr("Close"); onClicked: albumSuggestionsDialog.close() }
+            }
+        }
+    }
+
     // Unified right-click context menus (tracks, albums, artists)
     Dialog {
         id: groupingDialog
@@ -5788,13 +5921,18 @@ ApplicationWindow {
         modal: true
         focus: true
         title: qsTr("Library album artist grouping")
-        closePolicy: Popup.CloseOnEscape
+        closePolicy: groupingDialog.suggestionIndex >= 0 && backend.albumGroupingApprovalState === "running"
+                     ? Popup.NoAutoClose : Popup.CloseOnEscape
         property var ids: []
         property var rows: []
+        property var destinationRows: []
+        property int suggestionIndex: -1
         property string previewError: ""
         property string operationError: ""
         function openForTracks(ids) {
             groupingDialog.ids = Array.from(ids)
+            suggestionIndex = -1
+            destinationRows = []
             let result = backend.albumArtistGroupingPreview(groupingDialog.ids)
             rows = result.tracks || []
             previewError = result.error || ""
@@ -5802,7 +5940,23 @@ ApplicationWindow {
             groupingArtist.text = ""
             open()
         }
+        function openForSuggestion(index, details) {
+            suggestionIndex = index
+            ids = Array.from(details.ids)
+            rows = details.rows || []
+            destinationRows = details.destinationRows || []
+            previewError = ""
+            operationError = ""
+            groupingArtist.text = details.artist
+            open()
+        }
         function applyGrouping(restore) {
+            if (suggestionIndex >= 0) {
+                operationError = ""
+                if (!backend.approveAlbumGroupingSuggestion(suggestionIndex))
+                    operationError = backend.errorMessage
+                return
+            }
             const latest = backend.albumArtistGroupingPreview(ids)
             if (latest.error) {
                 previewError = latest.error
@@ -5823,6 +5977,17 @@ ApplicationWindow {
             color: win.appBackground
             border.color: win.selectionColor
             radius: Math.max(8, theme.radius)
+        }
+        Connections {
+            target: backend
+            function onAlbumGroupingApprovalChanged() {
+                if (!groupingDialog.opened || groupingDialog.suggestionIndex < 0)
+                    return
+                if (backend.albumGroupingApprovalState === "success")
+                    groupingDialog.close()
+                else if (backend.albumGroupingApprovalState === "error")
+                    groupingDialog.operationError = backend.errorMessage
+            }
         }
         contentItem: ColumnLayout {
             spacing: 10
@@ -5872,7 +6037,9 @@ ApplicationWindow {
                     Label {
                         Layout.fillWidth: true
                         visible: groupingDialog.rows.length > 0
-                        text: qsTr("Selected tracks: %1").arg(Number(groupingDialog.rows.length).toLocaleString(Qt.locale(), 'f', 0))
+                        text: groupingDialog.suggestionIndex >= 0
+                              ? qsTr("Suggested tracks: %1").arg(Number(groupingDialog.rows.length).toLocaleString(Qt.locale(), 'f', 0))
+                              : qsTr("Selected tracks: %1").arg(Number(groupingDialog.rows.length).toLocaleString(Qt.locale(), 'f', 0))
                         color: win.appAccent
                         font.bold: true
                     }
@@ -5894,18 +6061,40 @@ ApplicationWindow {
                         Column {
                             id: groupingPreviewContent
                             width: Math.max(0, groupingPreview.width - 16)
+                            component PreviewRow: Label {
+                                required property var rowData
+                                width: groupingPreviewContent.width
+                                padding: 8
+                                wrapMode: Text.Wrap
+                                text: qsTr("Title: %1\nAlbum: %2\nOriginal artist: %3\nOriginal album artist: %4\nExisting override: %5\nDisc: %6 · Track: %7 · Year: %8\nFile: %9")
+                                      .arg(rowData.title || "—").arg(rowData.album || "—")
+                                      .arg(rowData.artist || "—").arg(rowData.albumArtist || "—")
+                                      .arg(rowData.override || "—")
+                                      .arg(rowData.discNumber || "—").arg(rowData.trackNumber || "—")
+                                      .arg(rowData.year || "—").arg(rowData.path || "—")
+                                Accessible.name: text
+                            }
                             Repeater {
                                 model: groupingDialog.rows
-                                delegate: Label {
+                                delegate: PreviewRow {
                                     required property var modelData
-                                    width: parent.width
-                                    padding: 8
-                                    wrapMode: Text.Wrap
-                                    text: qsTr("Title: %1\nAlbum: %2\nOriginal artist: %3\nOriginal album artist: %4\nExisting override: %5")
-                                          .arg(modelData.title || "—").arg(modelData.album || "—")
-                                          .arg(modelData.artist || "—").arg(modelData.albumArtist || "—")
-                                          .arg(modelData.override || "—")
-                                    Accessible.name: text
+                                    rowData: modelData
+                                }
+                            }
+                            Label {
+                                objectName: "suggestionDestinationLabel"
+                                visible: groupingDialog.suggestionIndex >= 0
+                                width: parent.width
+                                padding: 8
+                                color: win.appAccent
+                                font.bold: true
+                                text: qsTr("Already in the destination: %1").arg(Number(groupingDialog.destinationRows.length).toLocaleString(Qt.locale(), 'f', 0))
+                            }
+                            Repeater {
+                                model: groupingDialog.destinationRows
+                                delegate: PreviewRow {
+                                    required property var modelData
+                                    rowData: modelData
                                 }
                             }
                         }
@@ -5915,6 +6104,7 @@ ApplicationWindow {
                         id: groupingArtist
                         objectName: "groupingArtistInput"
                         Layout.fillWidth: true
+                        readOnly: groupingDialog.suggestionIndex >= 0
                         Accessible.name: qsTr("Grouping album artist")
                         onActiveFocusChanged: if (activeFocus) Qt.callLater(() => groupingFormScroller.reveal(groupingArtist))
                     }
@@ -5924,6 +6114,19 @@ ApplicationWindow {
                         text: groupingDialog.operationError
                         wrapMode: Text.Wrap
                     }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: groupingDialog.suggestionIndex >= 0
+                                 && backend.albumGroupingSuggestionsState === "stale"
+                                 && groupingDialog.operationError === ""
+                        text: qsTr("Your library changed. Check again for current suggestions.")
+                        wrapMode: Text.Wrap
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: groupingDialog.suggestionIndex >= 0 && backend.albumGroupingApprovalState === "running"
+                        text: qsTr("Applying grouping…")
+                    }
                 }
             }
             RowLayout {
@@ -5931,18 +6134,34 @@ ApplicationWindow {
                 Button {
                     objectName: "groupingCancel"
                     text: qsTr("Cancel")
+                    enabled: backend.albumGroupingApprovalState !== "running"
                     onClicked: groupingDialog.close()
+                }
+                Button {
+                    objectName: "groupingCheckAgain"
+                    visible: groupingDialog.suggestionIndex >= 0
+                             && backend.albumGroupingSuggestionsState === "stale"
+                    enabled: backend.albumGroupingApprovalState !== "running"
+                    text: qsTr("Check again")
+                    onClicked: {
+                        groupingDialog.close()
+                        albumSuggestionsDialog.open()
+                        backend.findAlbumGroupingSuggestions()
+                    }
                 }
                 Button {
                     objectName: "groupingRestore"
                     text: qsTr("Restore automatic grouping")
-                    enabled: groupingDialog.previewError === "" && groupingDialog.rows.length > 0
+                    visible: groupingDialog.suggestionIndex < 0
+                    enabled: backend.albumGroupingApprovalState !== "running" && groupingDialog.previewError === "" && groupingDialog.rows.length > 0
                     onClicked: groupingDialog.applyGrouping(true)
                 }
                 Button {
                     objectName: "groupingApply"
                     text: qsTr("Apply grouping")
-                    enabled: groupingDialog.previewError === "" && groupingDialog.rows.length > 0 && groupingArtist.text.trim() !== ""
+                    enabled: backend.albumGroupingApprovalState !== "running"
+                             && (groupingDialog.suggestionIndex < 0 || backend.albumGroupingSuggestionsState === "ready")
+                             && groupingDialog.previewError === "" && groupingDialog.rows.length > 0 && groupingArtist.text.trim() !== ""
                     onClicked: groupingDialog.applyGrouping(false)
                 }
             }

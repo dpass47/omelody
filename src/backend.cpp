@@ -92,6 +92,64 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
             m_homeRecommendationsPending = true;
     };
     connect(this, &Backend::libraryChanged, this, invalidateHome);
+    connect(this, &Backend::libraryChanged, this, [this] {
+        ++m_albumGroupingSuggestionsGeneration;
+        if (m_albumGroupingSuggestionsState != QStringLiteral("idle")
+            && m_albumGroupingSuggestionsState != QStringLiteral("loading")) {
+            m_albumGroupingSuggestions.clear();
+            m_albumGroupingSuggestionsState = QStringLiteral("stale");
+            emit albumGroupingSuggestionsChanged();
+        }
+    });
+    connect(&m_albumGroupingSuggestionsWatcher, &QFutureWatcher<QVariantMap>::finished, this, [this] {
+        const QVariantMap result = m_albumGroupingSuggestionsWatcher.result();
+        if (m_albumGroupingSuggestionsJobGeneration != m_albumGroupingSuggestionsGeneration) {
+            m_albumGroupingSuggestions.clear();
+            m_albumGroupingSuggestionsState = QStringLiteral("stale");
+        } else if (result.contains(QStringLiteral("error"))) {
+            m_albumGroupingSuggestions.clear();
+            m_albumGroupingSuggestionsState = QStringLiteral("error");
+            setError(tr("Could not find album grouping suggestions: %1").arg(result.value(QStringLiteral("error")).toString()));
+        } else {
+            m_albumGroupingSuggestions = result.value(QStringLiteral("suggestions")).toList();
+            m_albumGroupingSuggestionsState = QStringLiteral("ready");
+        }
+        emit albumGroupingSuggestionsChanged();
+    });
+    connect(&m_albumGroupingApprovalWatcher, &QFutureWatcher<QVariantMap>::finished, this, [this] {
+        const QVariantMap result = m_albumGroupingApprovalWatcher.result();
+        if (result.value(QStringLiteral("ok")).toBool()) {
+            if (!m_selectedAlbumTitle.isEmpty() && m_database.albumTracks(m_selectedAlbumTitle, m_selectedAlbumArtist).isEmpty())
+                closeAlbum();
+            if (!m_selectedArtistName.isEmpty() && m_database.artistTracks(m_selectedArtistName).isEmpty()
+                && m_database.artistAlbums(m_selectedArtistName).isEmpty())
+                closeArtist();
+            reloadLibrary();
+            if (m_errorIsGroupingOwned)
+                clearError();
+            m_albumGroupingApprovalState = QStringLiteral("success");
+        } else {
+            const QString error = result.value(QStringLiteral("error")).toString();
+            const bool stale = error.startsWith(QStringLiteral("Suggestion is stale"));
+            if (stale) {
+                m_albumGroupingSuggestions.clear();
+                m_albumGroupingSuggestionsState = QStringLiteral("stale");
+                emit albumGroupingSuggestionsChanged();
+            }
+            setError(stale
+                         ? tr("This suggestion changed. Check again before applying.")
+                         : error);
+            m_errorIsGroupingOwned = true;
+            m_albumGroupingApprovalState = QStringLiteral("error");
+        }
+        emit albumGroupingApprovalChanged();
+        if (!m_pendingScans.isEmpty() && !m_scanWatcher.isRunning())
+            startNextPendingScan();
+        if (m_groupingDeferredLaunchCheck) {
+            m_groupingDeferredLaunchCheck = false;
+            QTimer::singleShot(0, this, &Backend::checkMissingDataOnLaunch);
+        }
+    });
     connect(this, &Backend::homeHistoryChanged, this, invalidateHome);
     connect(this, &Backend::homePreferencesChanged, this, invalidateHome);
     m_homeCalendarTimer.setObjectName(QStringLiteral("homeCalendarTimer"));
@@ -533,6 +591,10 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
 }
 
 Backend::~Backend() {
+    disconnect(&m_albumGroupingSuggestionsWatcher, nullptr, this, nullptr);
+    disconnect(&m_albumGroupingApprovalWatcher, nullptr, this, nullptr);
+    m_albumGroupingSuggestionsWatcher.waitForFinished();
+    m_albumGroupingApprovalWatcher.waitForFinished();
     disconnect(&m_homeRecommendationsWatcher, nullptr, this, nullptr);
     m_homeRecommendationsWatcher.waitForFinished();
     flushListeningTime();
@@ -768,9 +830,115 @@ QVariantMap Backend::albumArtistGroupingPreview(const QVariantList &trackIds) co
         rows.append(QVariantMap{{QStringLiteral("id"), id}, {QStringLiteral("title"), track.title},
                                 {QStringLiteral("album"), track.album}, {QStringLiteral("artist"), track.artist},
                                 {QStringLiteral("albumArtist"), track.albumArtist},
+                                {QStringLiteral("path"), track.path}, {QStringLiteral("year"), track.year},
+                                {QStringLiteral("discNumber"), track.discNumber}, {QStringLiteral("trackNumber"), track.trackNumber},
                                 {QStringLiteral("override"), m_database.albumArtistOverride(id)}});
     }
     return {{QStringLiteral("tracks"), rows}};
+}
+
+void Backend::findAlbumGroupingSuggestions() {
+    if (m_albumGroupingSuggestionsWatcher.isRunning())
+        return;
+    const QString path = m_database.path();
+    if (path.isEmpty()) {
+        m_albumGroupingSuggestionsState = QStringLiteral("error");
+        setError(tr("Could not find album grouping suggestions: %1").arg(tr("No database connection")));
+        emit albumGroupingSuggestionsChanged();
+        return;
+    }
+    m_albumGroupingSuggestions.clear();
+    m_albumGroupingSuggestionsState = QStringLiteral("loading");
+    m_albumGroupingSuggestionsJobGeneration = m_albumGroupingSuggestionsGeneration;
+    emit albumGroupingSuggestionsChanged();
+    m_albumGroupingSuggestionsWatcher.setFuture(QtConcurrent::run([path] {
+        Database database;
+        QString error;
+        if (!database.openReadOnly(path, &error) || !database.beginReadSnapshot(&error))
+            return QVariantMap{{QStringLiteral("error"), error}};
+        const auto suggestions = database.albumGroupingSuggestions(100, &error);
+        if (!error.isEmpty())
+            return QVariantMap{{QStringLiteral("error"), error}};
+        QVariantList results;
+        for (const AlbumGroupingSuggestion &suggestion : suggestions) {
+            QVariantList ids;
+            QVariantList baselineIds;
+            for (qint64 id : suggestion.trackIds) ids.append(id);
+            for (qint64 id : suggestion.baselineTrackIds) baselineIds.append(id);
+            results.append(QVariantMap{
+                {QStringLiteral("album"), suggestion.album},
+                {QStringLiteral("artist"), suggestion.artist},
+                {QStringLiteral("trackIds"), ids},
+                {QStringLiteral("baselineTrackIds"), baselineIds},
+                {QStringLiteral("baselineCount"), suggestion.baselineCount},
+                {QStringLiteral("collaborationCount"), suggestion.collaborationCount},
+                {QStringLiteral("fingerprint"), suggestion.snapshotFingerprint},
+            });
+        }
+        return QVariantMap{{QStringLiteral("suggestions"), results}};
+    }));
+}
+
+QVariantMap Backend::albumGroupingSuggestionPreview(int index) const {
+    if (m_albumGroupingSuggestionsState != QStringLiteral("ready")
+        || index < 0 || index >= m_albumGroupingSuggestions.size())
+        return {{QStringLiteral("error"), tr("This suggestion is no longer current. Check again.")}};
+    const QVariantMap suggestion = m_albumGroupingSuggestions.at(index).toMap();
+    const QVariantMap proposed = albumArtistGroupingPreview(suggestion.value(QStringLiteral("trackIds")).toList());
+    if (proposed.contains(QStringLiteral("error")))
+        return proposed;
+    const QVariantMap destination = albumArtistGroupingPreview(suggestion.value(QStringLiteral("baselineTrackIds")).toList());
+    if (destination.contains(QStringLiteral("error")))
+        return destination;
+    return {{QStringLiteral("album"), suggestion.value(QStringLiteral("album"))},
+            {QStringLiteral("artist"), suggestion.value(QStringLiteral("artist"))},
+            {QStringLiteral("ids"), suggestion.value(QStringLiteral("trackIds"))},
+            {QStringLiteral("rows"), proposed.value(QStringLiteral("tracks"))},
+            {QStringLiteral("destinationRows"), destination.value(QStringLiteral("tracks"))}};
+}
+
+bool Backend::approveAlbumGroupingSuggestion(int index) {
+    if (m_albumGroupingApprovalWatcher.isRunning())
+        return false;
+    if (m_scanning || !m_pendingScans.isEmpty() || m_youtubeImporting) {
+        setError(tr("Wait for the current library import or scan to finish before changing grouping."));
+        m_errorIsGroupingOwned = true;
+        return false;
+    }
+    if (m_artworkFetcher.running() || m_metadataMatcher.running() || m_pendingCoverPicker) {
+        setError(tr("Wait for artwork fetching, metadata matching, or the cover picker to finish before changing grouping."));
+        m_errorIsGroupingOwned = true;
+        return false;
+    }
+    if (m_albumGroupingSuggestionsState != QStringLiteral("ready")
+        || index < 0 || index >= m_albumGroupingSuggestions.size()) {
+        setError(tr("This suggestion is no longer current. Check again."));
+        m_errorIsGroupingOwned = true;
+        return false;
+    }
+    const QVariantMap stored = m_albumGroupingSuggestions.at(index).toMap();
+    AlbumGroupingSuggestion suggestion;
+    suggestion.album = stored.value(QStringLiteral("album")).toString();
+    suggestion.artist = stored.value(QStringLiteral("artist")).toString();
+    suggestion.baselineCount = stored.value(QStringLiteral("baselineCount")).toInt();
+    suggestion.collaborationCount = stored.value(QStringLiteral("collaborationCount")).toInt();
+    suggestion.snapshotFingerprint = stored.value(QStringLiteral("fingerprint")).toByteArray();
+    for (const QVariant &id : stored.value(QStringLiteral("trackIds")).toList())
+        suggestion.trackIds.append(id.toLongLong());
+    for (const QVariant &id : stored.value(QStringLiteral("baselineTrackIds")).toList())
+        suggestion.baselineTrackIds.append(id.toLongLong());
+    const QString path = m_database.path();
+    m_albumGroupingApprovalState = QStringLiteral("running");
+    emit albumGroupingApprovalChanged();
+    m_albumGroupingApprovalWatcher.setFuture(QtConcurrent::run([path, suggestion] {
+        Database database;
+        QString error;
+        if (!database.openExistingWritable(path, &error)
+            || !database.applyAlbumGroupingSuggestion(suggestion, &error))
+            return QVariantMap{{QStringLiteral("ok"), false}, {QStringLiteral("error"), error}};
+        return QVariantMap{{QStringLiteral("ok"), true}};
+    }));
+    return true;
 }
 
 bool Backend::setAlbumArtistGrouping(const QVariantList &trackIds, const QString &artist, bool restore) {
@@ -779,6 +947,8 @@ bool Backend::setAlbumArtistGrouping(const QVariantList &trackIds, const QString
         m_errorIsGroupingOwned = true;
         return false;
     };
+    if (m_albumGroupingApprovalState == QStringLiteral("running"))
+        return groupingError(tr("Wait for the album grouping change to finish."));
     if (m_artworkFetcher.running() || m_metadataMatcher.running() || m_pendingCoverPicker) {
         return groupingError(tr("Wait for artwork fetching, metadata matching, or the cover picker to finish before changing grouping."));
     }
@@ -936,6 +1106,13 @@ void Backend::startScanJob(const QString &folderPath, qint64 existingSourceId, b
             return;
     }
     m_pendingScans.append({folderPath, existingSourceId, announceResult, youtubeImport});
+    if (m_albumGroupingApprovalState == QStringLiteral("running")) {
+        if (!m_scanning) {
+            m_scanning = true;
+            emit busyChanged();
+        }
+        return;
+    }
     if (!m_scanning)
         startNextPendingScan();
 }
@@ -958,6 +1135,10 @@ void Backend::startNextPendingScan() {
 }
 
 void Backend::removeSource(qint64 sourceId) {
+    if (m_albumGroupingApprovalState == QStringLiteral("running")) {
+        setError(tr("Wait for the album grouping change to finish."));
+        return;
+    }
     QString err;
     if (!m_database.removeSource(sourceId, &err)) {
         setError(err);
@@ -974,6 +1155,10 @@ void Backend::removeSource(qint64 sourceId) {
 }
 
 void Backend::fetchMissingArtwork() {
+    if (m_albumGroupingApprovalState == QStringLiteral("running")) {
+        setError(tr("Wait for the album grouping change to finish."));
+        return;
+    }
     if (m_artworkFetcher.running())
         return;
     clearError();
@@ -1009,6 +1194,10 @@ void Backend::cancelLyricsFetch() {
 }
 
 void Backend::matchUnknownAlbums() {
+    if (m_albumGroupingApprovalState == QStringLiteral("running")) {
+        setError(tr("Wait for the album grouping change to finish."));
+        return;
+    }
     if (m_metadataMatcher.running())
         return;
     clearError();
@@ -1018,6 +1207,10 @@ void Backend::matchUnknownAlbums() {
 }
 
 void Backend::matchTrackMetadata(qint64 trackId) {
+    if (m_albumGroupingApprovalState == QStringLiteral("running")) {
+        setError(tr("Wait for the album grouping change to finish."));
+        return;
+    }
     if (m_metadataMatcher.running() || trackId <= 0)
         return;
     bool found = false;
@@ -1064,6 +1257,10 @@ QVariantMap Backend::missingDataSummary() const {
 }
 
 void Backend::checkMissingDataOnLaunch() {
+    if (m_albumGroupingApprovalState == QStringLiteral("running")) {
+        m_groupingDeferredLaunchCheck = true;
+        return;
+    }
     if (m_launchCheckActive || m_scanning || m_metadataMatcher.running() || m_artworkFetcher.running()
         || m_lyricsFetcher.batchRunning() || m_totalTrackCount == 0) {
         return;
@@ -1113,6 +1310,10 @@ void Backend::advanceLaunchEnrichment(int stage) {
 }
 
 void Backend::chooseAlbumCover(const QString &title, const QString &artist) {
+    if (m_albumGroupingApprovalState == QStringLiteral("running")) {
+        setError(tr("Wait for the album grouping change to finish."));
+        return;
+    }
     m_pendingCoverPicker = true;
     m_pendingCoverAlbumTitle = title;
     m_pendingCoverAlbumArtist = artist;
@@ -1120,6 +1321,10 @@ void Backend::chooseAlbumCover(const QString &title, const QString &artist) {
 }
 
 void Backend::setAlbumCoverFile(const QString &title, const QString &artist, const QString &imagePath) {
+    if (m_albumGroupingApprovalState == QStringLiteral("running")) {
+        setError(tr("Wait for the album grouping change to finish."));
+        return;
+    }
     if (title.isEmpty() || imagePath.isEmpty())
         return;
     const ArtworkResult art = m_artworkCache.storeLocalFile(imagePath);
@@ -1352,6 +1557,10 @@ void Backend::loadListeningStats(const QString &range) {
 bool Backend::saveTrackTags(qint64 trackId, const QString &title, const QString &artist,
                             const QString &albumArtist, const QString &album, const QString &genre,
                             int year, int trackNumber, int discNumber) {
+    if (m_albumGroupingApprovalState == QStringLiteral("running")) {
+        setError(tr("Wait for the album grouping change to finish."));
+        return false;
+    }
     bool found = false;
     Track t = m_database.trackById(trackId, &found);
     if (!found) {

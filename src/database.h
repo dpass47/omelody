@@ -13,6 +13,16 @@
 
 struct sqlite3;
 
+struct AlbumGroupingSuggestion {
+    QString album;
+    QString artist;
+    QVector<qint64> trackIds;
+    QVector<qint64> baselineTrackIds;
+    int baselineCount = 0;
+    int collaborationCount = 0;
+    QByteArray snapshotFingerprint;
+};
+
 class Database {
 public:
     Database() = default;
@@ -23,6 +33,7 @@ public:
 
     bool open(const QString &path, QString *error = nullptr);
     bool openReadOnly(const QString &path, QString *error = nullptr);
+    bool openExistingWritable(const QString &path, QString *error = nullptr);
     bool beginReadSnapshot(QString *error = nullptr);
     bool isOpen() const { return m_db != nullptr; }
     QString path() const { return m_path; }
@@ -43,6 +54,8 @@ public:
     Track trackById(qint64 id, bool *found = nullptr) const;
     Track trackByPath(const QString &canonicalPath, bool *found = nullptr) const;
     QVector<Album> albums() const;
+    QVector<AlbumGroupingSuggestion> albumGroupingSuggestions(int limit, QString *error = nullptr) const;
+    bool applyAlbumGroupingSuggestion(const AlbumGroupingSuggestion &reviewed, QString *error = nullptr);
     QVector<Album> albumsMissingArtwork() const;
     QVector<Track> tracksNeedingAlbumMetadata() const;
     QVector<Album> artistAlbums(const QString &artist) const;

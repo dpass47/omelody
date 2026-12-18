@@ -110,6 +110,9 @@ class Backend : public QObject {
     Q_PROPERTY(QString genreFilter READ genreFilter NOTIFY libraryChanged)
     Q_PROPERTY(QVariantMap homeRecommendations READ homeRecommendations NOTIFY homeRecommendationsChanged)
     Q_PROPERTY(QString homeRecommendationsState READ homeRecommendationsState NOTIFY homeRecommendationsStateChanged)
+    Q_PROPERTY(QVariantList albumGroupingSuggestions READ albumGroupingSuggestions NOTIFY albumGroupingSuggestionsChanged)
+    Q_PROPERTY(QString albumGroupingSuggestionsState READ albumGroupingSuggestionsState NOTIFY albumGroupingSuggestionsChanged)
+    Q_PROPERTY(QString albumGroupingApprovalState READ albumGroupingApprovalState NOTIFY albumGroupingApprovalChanged)
     Q_PROPERTY(qint64 activeSourceId READ activeSourceId NOTIFY libraryChanged)
     Q_PROPERTY(QString activeSourceName READ activeSourceName NOTIFY libraryChanged)
     Q_PROPERTY(bool scanning READ scanning NOTIFY busyChanged)
@@ -300,6 +303,12 @@ public:
     Q_INVOKABLE QVariantMap albumArtistGroupingPreview(const QVariantList &trackIds) const;
     Q_INVOKABLE bool setAlbumArtistGrouping(const QVariantList &trackIds, const QString &artist, bool restore = false);
     Q_INVOKABLE bool openAlbumForTrack(qint64 trackId);
+    QVariantList albumGroupingSuggestions() const { return m_albumGroupingSuggestions; }
+    QString albumGroupingSuggestionsState() const { return m_albumGroupingSuggestionsState; }
+    QString albumGroupingApprovalState() const { return m_albumGroupingApprovalState; }
+    Q_INVOKABLE void findAlbumGroupingSuggestions();
+    Q_INVOKABLE QVariantMap albumGroupingSuggestionPreview(int index) const;
+    Q_INVOKABLE bool approveAlbumGroupingSuggestion(int index);
     Q_INVOKABLE void loadListeningStats(const QString &range = QStringLiteral("all"));
     Q_INVOKABLE bool saveTrackTags(qint64 trackId, const QString &title, const QString &artist,
                                    const QString &albumArtist, const QString &album, const QString &genre,
@@ -408,6 +417,8 @@ signals:
     void homeHistoryChanged();
     void homeRecommendationsChanged();
     void homeRecommendationsStateChanged();
+    void albumGroupingSuggestionsChanged();
+    void albumGroupingApprovalChanged();
     void playbackChanged();
     void positionChanged();
     void durationChanged();
@@ -530,6 +541,14 @@ private:
     bool m_homeRecommendationsInFlight = false;
     quint64 m_homeRecommendationsGeneration = 0;
     quint64 m_homeRecommendationsJobGeneration = 0;
+    QFutureWatcher<QVariantMap> m_albumGroupingSuggestionsWatcher;
+    QVariantList m_albumGroupingSuggestions;
+    QString m_albumGroupingSuggestionsState = QStringLiteral("idle");
+    quint64 m_albumGroupingSuggestionsGeneration = 0;
+    quint64 m_albumGroupingSuggestionsJobGeneration = 0;
+    QFutureWatcher<QVariantMap> m_albumGroupingApprovalWatcher;
+    QString m_albumGroupingApprovalState = QStringLiteral("idle");
+    bool m_groupingDeferredLaunchCheck = false;
 
     QSet<qint64> m_favoriteIds;
     int m_totalTrackCount = 0;

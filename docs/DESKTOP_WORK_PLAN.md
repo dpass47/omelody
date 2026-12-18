@@ -30,9 +30,10 @@ with the user.
 for each track artist or featured collaboration. Artist spelling, variants,
 featured performers, and special editions can also clutter browsing.
 
-- First slice in review: a user-selected, library-only album-artist override
-  with preview and restore. It does not automatically deduplicate artist aliases
-  or resolve album editions. See [album grouping](ALBUM_GROUPING.md).
+- In review: user-selected, library-only album-artist overrides with preview and
+  restore, plus conservative on-demand split suggestions requiring explicit
+  approval. These do not automatically deduplicate artist aliases or resolve
+  album editions. See [album grouping](ALBUM_GROUPING.md).
 - Audit the existing grouping and detail/playback paths; design with concrete
   examples and include missing metadata, featured artists, compilations,
   same-title releases by different artists, and different editions.

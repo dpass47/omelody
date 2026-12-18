@@ -3,13 +3,17 @@
 #include "homerecommendations.h"
 
 #include <QDateTime>
+#include <QCryptographicHash>
+#include <QDataStream>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMutexLocker>
+#include <QRegularExpression>
 #include <QSet>
+#include <algorithm>
 #include <sqlite3.h>
 
 QVariantMap Database::defaultHomePreferences() {
@@ -271,6 +275,31 @@ bool Database::openReadOnly(const QString &path, QString *error) {
     }
     m_path = path;
     sqlite3_busy_timeout(m_db, 250);
+    return true;
+}
+
+bool Database::openExistingWritable(const QString &path, QString *error) {
+    QMutexLocker lock(&m_mutex);
+    if (error) error->clear();
+    if (m_db) {
+        if (error) *error = QStringLiteral("Database is already open");
+        return false;
+    }
+    const QByteArray utf8 = path.toUtf8();
+    if (sqlite3_open_v2(utf8.constData(), &m_db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nullptr) != SQLITE_OK) {
+        if (error)
+            *error = m_db ? QString::fromUtf8(sqlite3_errmsg(m_db)) : QStringLiteral("Could not open database.");
+        if (m_db) sqlite3_close(m_db);
+        m_db = nullptr;
+        return false;
+    }
+    sqlite3_busy_timeout(m_db, 5000);
+    if (!exec("PRAGMA foreign_keys = ON;", error)) {
+        sqlite3_close(m_db);
+        m_db = nullptr;
+        return false;
+    }
+    m_path = path;
     return true;
 }
 
@@ -1283,6 +1312,197 @@ SearchResults Database::search(const QString &query) const {
             out.artists.append(readArtist(s));
     }
     return out;
+}
+
+static QVector<AlbumGroupingSuggestion> groupingSuggestions(sqlite3 *db, int limit, QString *error,
+                                                             const QString *targetAlbum = nullptr,
+                                                             const QString *targetArtist = nullptr) {
+    if (error) error->clear();
+    if (!db) {
+        if (error) *error = QStringLiteral("No database connection");
+        return {};
+    }
+    if (limit <= 0) return {};
+    limit = qMin(limit, 100);
+    Stmt query(db, targetAlbum
+        ? "SELECT id, album, artist, album_artist, album_artist_override, title, path, year, disc_number, track_number FROM tracks "
+          "WHERE album = ?1 COLLATE NOCASE AND album = ?1 COLLATE BINARY ORDER BY album COLLATE BINARY, id"
+        : "SELECT id, album, artist, album_artist, album_artist_override, title, path, year, disc_number, track_number FROM tracks "
+          "WHERE album IS NOT NULL AND album <> '' ORDER BY album COLLATE BINARY, id");
+    if (!query.valid()) {
+        if (error) *error = QString::fromUtf8(sqlite3_errmsg(db));
+        return {};
+    }
+    if (targetAlbum) query.bindText(1, *targetAlbum);
+    struct Baseline { int count = 0; bool conflict = false; };
+    struct Guest { qint64 id; QString main; QString raw; };
+    QHash<QString, Baseline> baselines;
+    QHash<QString, QVector<qint64>> destination;
+    QSet<QString> blockedCredits;
+    QVector<Guest> guests;
+    QVector<AlbumGroupingSuggestion> result;
+    QCryptographicHash fingerprint(QCryptographicHash::Sha256);
+    QString album;
+    bool haveAlbum = false;
+    constexpr int maxAlbumRows = 5000;
+    int albumRows = 0;
+    bool oversized = false;
+    // Restrict plain names rather than attempting to parse artist credits.
+    static const QRegularExpression credit(QStringLiteral(
+        R"((?:\b(?:feat|featuring|ft|with|vs|versus|and|x)\b|[,;&/(){}\[\]]))"),
+        QRegularExpression::CaseInsensitiveOption);
+    const auto plain = [&](const QString &name) {
+        const QString lower = name.toCaseFolded();
+        return !name.isEmpty() && name == name.trimmed() && !credit.match(name).hasMatch()
+            && lower != "unknown" && lower != "unknown artist" && lower != "various"
+            && lower != "various artists" && lower != "v.a." && lower != "va";
+    };
+    const auto flush = [&]() {
+        const QString albumName = album.trimmed().toCaseFolded();
+        if (!haveAlbum || oversized || albumName.isEmpty() || albumName == "unknown"
+            || albumName == "unknown album") return;
+        QHash<QString, QVector<qint64>> matches;
+        for (const Guest &guest : guests) {
+            const auto it = baselines.constFind(guest.main);
+            if (it != baselines.cend() && it->count && !it->conflict
+                && !blockedCredits.contains(guest.raw))
+                matches[guest.main].append(guest.id);
+        }
+        QStringList names = matches.keys();
+        std::sort(names.begin(), names.end());
+        for (const QString &name : names) {
+            if (targetArtist && name != *targetArtist) continue;
+            const auto &ids = matches[name];
+            // Do not offer a partial selection when an album exceeds the safe cap.
+            const auto &existing = destination[name];
+            if (ids.size() > 500 || existing.size() > 500 || result.size() >= limit) continue;
+            result.append({album, name, ids, existing, int(existing.size()), int(ids.size()), fingerprint.result()});
+        }
+    };
+    int status;
+    while ((status = query.step()) == SQLITE_ROW) {
+        const QString title = query.colText(1);
+        if (!haveAlbum || title != album) {
+            flush();
+            album = title;
+            haveAlbum = true;
+            baselines.clear();
+            destination.clear();
+            blockedCredits.clear();
+            guests.clear();
+            fingerprint.reset();
+            albumRows = 0;
+            oversized = false;
+        }
+        if (oversized) continue;
+        if (++albumRows > maxAlbumRows) {
+            if (targetAlbum) {
+                if (error) *error = QStringLiteral("Suggestion is stale: album exceeds the row limit");
+                return {};
+            }
+            if (!oversized) {
+                oversized = true;
+                baselines.clear();
+                destination.clear();
+                blockedCredits.clear();
+                guests.clear();
+            }
+            continue;
+        }
+        const qint64 id = query.colInt64(0);
+        const QString artist = query.colText(2);
+        const QString tagged = query.colText(3);
+        const QString override = query.colText(4);
+        QByteArray row;
+        QDataStream stream(&row, QIODevice::WriteOnly);
+        stream << id << title << artist << tagged << override
+               << query.colText(5) << query.colText(6)
+               << query.colInt(7) << query.colInt(8) << query.colInt(9);
+        fingerprint.addData(row);
+        const QString effective = !override.isEmpty() ? override : (!tagged.isEmpty() ? tagged : artist);
+        destination[effective].append(id);
+        if (artist != artist.trimmed() && plain(artist.trimmed()))
+            baselines[artist.trimmed()].conflict = true;
+        if (plain(artist)) {
+            auto &base = baselines[artist];
+            if ((!tagged.isEmpty() && tagged != artist) || (!override.isEmpty() && override != artist))
+                base.conflict = true;
+            else
+                ++base.count;
+            continue;
+        }
+        if (!tagged.isEmpty() || !override.isEmpty()) blockedCredits.insert(artist);
+        if (id <= 0 || !tagged.isEmpty() || !override.isEmpty()) continue;
+        const QString raw = artist.trimmed();
+        const qsizetype comma = raw.indexOf(QStringLiteral(", "));
+        if (comma <= 0) continue;
+        const QString main = raw.left(comma);
+        if (!plain(main)) continue;
+        const QStringList parts = raw.mid(comma + 2).split(QStringLiteral(", "));
+        bool valid = !parts.isEmpty();
+        for (const QString &part : parts)
+            valid = valid && plain(part);
+        if (valid) guests.append({id, main, artist});
+    }
+    if (status != SQLITE_DONE) {
+        if (error) *error = QString::fromUtf8(sqlite3_errmsg(db));
+        return {};
+    }
+    flush();
+    return result;
+}
+
+QVector<AlbumGroupingSuggestion> Database::albumGroupingSuggestions(int limit, QString *error) const {
+    QMutexLocker lock(&m_mutex);
+    return groupingSuggestions(m_db, limit, error);
+}
+
+bool Database::applyAlbumGroupingSuggestion(const AlbumGroupingSuggestion &reviewed, QString *error) {
+    QMutexLocker lock(&m_mutex);
+    if (error) error->clear();
+    if (!m_db) {
+        if (error) *error = QStringLiteral("No database connection");
+        return false;
+    }
+    if (reviewed.trackIds.isEmpty() || reviewed.trackIds.size() > 500
+        || reviewed.baselineTrackIds.isEmpty() || reviewed.baselineTrackIds.size() > 500) {
+        if (error) *error = QStringLiteral("Invalid suggestion");
+        return false;
+    }
+    if (!exec("BEGIN IMMEDIATE", error)) return false;
+    QString queryError;
+    const auto current = groupingSuggestions(m_db, 1, &queryError, &reviewed.album, &reviewed.artist);
+    if (!queryError.isEmpty() || current.size() != 1
+        || current[0].trackIds != reviewed.trackIds
+        || current[0].baselineTrackIds != reviewed.baselineTrackIds
+        || current[0].baselineCount != reviewed.baselineCount
+        || current[0].collaborationCount != reviewed.collaborationCount
+        || current[0].snapshotFingerprint != reviewed.snapshotFingerprint) {
+        if (error) *error = queryError.isEmpty() ? QStringLiteral("Suggestion is stale") : queryError;
+        exec("ROLLBACK");
+        return false;
+    }
+    Stmt update(m_db, "UPDATE tracks SET album_artist_override = ?1 WHERE id = ?2");
+    if (!update.valid()) {
+        if (error) *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+        exec("ROLLBACK");
+        return false;
+    }
+    for (qint64 id : reviewed.trackIds) {
+        update.bindText(1, reviewed.artist);
+        update.bindInt64(2, id);
+        if (update.step() != SQLITE_DONE || sqlite3_changes(m_db) != 1) {
+            if (error) *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+            exec("ROLLBACK");
+            return false;
+        }
+        update.reset();
+    }
+    if (!exec("COMMIT", error)) {
+        exec("ROLLBACK");
+        return false;
+    }
+    return true;
 }
 
 QString Database::albumArtistOverride(qint64 trackId) const {

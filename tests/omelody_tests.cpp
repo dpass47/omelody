@@ -331,6 +331,175 @@ private slots:
         QCOMPARE(backend.errorMessage(), unrelatedError);
     }
 
+    void albumGroupingSuggestionsRequireReviewAndRevalidate() {
+        QTemporaryDir dir;
+        Backend backend(dir.filePath("data"), true, false);
+        Track base;
+        base.path = dir.filePath("base.flac");
+        base.title = "First";
+        base.album = "Example";
+        base.artist = "Main";
+        Track guest = base;
+        guest.path = dir.filePath("guest.flac");
+        guest.title = "Second";
+        guest.artist = "Main, Guest";
+        QString error;
+        QVERIFY(backend.database().reconcileSource(dir.path(), {base, guest}, &error).id > 0);
+        base = backend.database().trackByPath(base.path);
+        guest = backend.database().trackByPath(guest.path);
+        backend.enqueueTracks({base.id, guest.id});
+        const auto queueBefore = backend.database().loadQueue();
+        backend.findAlbumGroupingSuggestions();
+        QTRY_COMPARE_WITH_TIMEOUT(backend.albumGroupingSuggestionsState(), QString("ready"), 5000);
+        QCOMPARE(backend.albumGroupingSuggestions().size(), 1);
+        const QVariantMap preview = backend.albumGroupingSuggestionPreview(0);
+        QCOMPARE(preview.value("rows").toList().size(), 1);
+        QCOMPARE(preview.value("destinationRows").toList().size(), 1);
+        QCOMPARE(preview.value("artist").toString(), QString("Main"));
+        QVERIFY(backend.database().albumArtistOverride(guest.id).isEmpty());
+        QVERIFY(backend.database().setAlbumArtistOverride({base.id}, "Changed", &error));
+        QVERIFY(backend.approveAlbumGroupingSuggestion(0));
+        QTRY_COMPARE_WITH_TIMEOUT(backend.albumGroupingApprovalState(), QString("error"), 5000);
+        QCOMPARE(backend.albumGroupingSuggestionsState(), QString("stale"));
+        QVERIFY(backend.database().albumArtistOverride(guest.id).isEmpty());
+        QVERIFY(backend.database().setAlbumArtistOverride({base.id}, "", &error));
+        backend.findAlbumGroupingSuggestions();
+        QTRY_COMPARE_WITH_TIMEOUT(backend.albumGroupingSuggestionsState(), QString("ready"), 5000);
+        sqlite3 *lock = nullptr;
+        QCOMPARE(sqlite3_open(backend.database().path().toUtf8().constData(), &lock), SQLITE_OK);
+        const auto closeLock = qScopeGuard([&] { sqlite3_close(lock); });
+        QCOMPARE(sqlite3_exec(lock, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr), SQLITE_OK);
+        QElapsedTimer start;
+        start.start();
+        QVERIFY(backend.approveAlbumGroupingSuggestion(0));
+        QVERIFY2(start.elapsed() < 250, "Starting approval must not wait for the database lock on the UI thread");
+        QCOMPARE(backend.albumGroupingApprovalState(), QString("running"));
+        QTest::qWait(100);
+        QCOMPARE(backend.albumGroupingApprovalState(), QString("running"));
+        QVERIFY(!backend.saveTrackTags(base.id, "First", "Main", "", "Example", "", 0, 0, 0));
+        QVERIFY(backend.errorMessage().contains("Wait for the album grouping"));
+        QVERIFY(QDir().mkpath(dir.filePath("deferred-scan")));
+        backend.scanFolder(dir.filePath("deferred-scan"));
+        QVERIFY(backend.scanning());
+        QCOMPARE(sqlite3_exec(lock, "COMMIT", nullptr, nullptr, nullptr), SQLITE_OK);
+        QTRY_COMPARE_WITH_TIMEOUT(backend.albumGroupingApprovalState(), QString("success"), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(!backend.scanning(), 5000);
+        QCOMPARE(backend.database().albumArtistOverride(guest.id), QString("Main"));
+        QVERIFY(backend.database().albumArtistOverride(base.id).isEmpty());
+        QCOMPARE(backend.database().albumTracks("Example", "Main").size(), 2);
+        const auto queueAfter = backend.database().loadQueue();
+        QCOMPARE(queueAfter.items.size(), queueBefore.items.size());
+        for (int i = 0; i < queueBefore.items.size(); ++i)
+            QCOMPARE(queueAfter.items[i].id, queueBefore.items[i].id);
+        QCOMPARE(backend.albumGroupingSuggestionsState(), QString("stale"));
+        QVERIFY(backend.setAlbumArtistGrouping({guest.id}, "", true));
+        backend.findAlbumGroupingSuggestions();
+        QCOMPARE(backend.albumGroupingSuggestionsState(), QString("loading"));
+        QVERIFY(backend.setAlbumArtistGrouping({guest.id}, "Different"));
+        QTRY_COMPARE_WITH_TIMEOUT(backend.albumGroupingSuggestionsState(), QString("stale"), 5000);
+        QVERIFY(backend.albumGroupingSuggestions().isEmpty());
+        QVERIFY(!backend.approveAlbumGroupingSuggestion(0));
+        QCOMPARE(backend.database().albumArtistOverride(guest.id), QString("Different"));
+    }
+
+    void albumSuggestionWorkflowReviewsBothSides() {
+        QTemporaryDir dir;
+        QVERIFY(QDir().mkpath(dir.filePath("music")));
+        const QString firstPath = dir.filePath("music/one.wav");
+        const QString secondPath = dir.filePath("music/two.wav");
+        QVERIFY(writeSineWav(firstPath));
+        QVERIFY(writeSineWav(secondPath));
+        Track tags;
+        tags.title = "First";
+        tags.album = "Example";
+        tags.artist = "Main";
+        QString error;
+        QVERIFY2(LibraryScanner::writeTrackTags(firstPath, tags, &error), qPrintable(error));
+        tags.title = "Second";
+        tags.artist = "Main, Guest";
+        QVERIFY2(LibraryScanner::writeTrackTags(secondPath, tags, &error), qPrintable(error));
+        QFile source(secondPath);
+        QVERIFY(source.open(QIODevice::ReadOnly));
+        const QByteArray original = source.readAll();
+        source.close();
+        Backend backend(dir.filePath("data"), true, false);
+        backend.completeOnboarding();
+        backend.scanFolder(dir.filePath("music"));
+        QTRY_COMPARE_WITH_TIMEOUT(backend.totalTrackCount(), 2, 5000);
+        if (qEnvironmentVariableIsSet("OMED_TEST_GROUPING_LIGHT")) {
+            QVERIFY(QDir().mkpath(dir.filePath("theme")));
+            QVERIFY(write(dir.filePath("theme/colors.toml"),
+                          "background = \"#f5f5f5\"\nforeground = \"#222222\"\n"
+                          "accent = \"#345a94\"\nselection = \"#d0d8e0\"\nmuted = \"#555555\"\n"));
+        }
+        Theme theme(dir.path());
+        if (qEnvironmentVariableIsSet("OMED_TEST_GROUPING_DA"))
+            QVERIFY(write(dir.filePath("language"), "da\n"));
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        const auto removeTranslator = qScopeGuard([&] { QCoreApplication::removeTranslator(&translator); });
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(1))));
+        auto *find = item(window->contentItem(), "findAlbumSplits");
+        QVERIFY(find && find->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(find, "click"));
+        QTRY_COMPARE_WITH_TIMEOUT(backend.albumGroupingSuggestionsState(), QString("ready"), 5000);
+        QTRY_COMPARE(backend.albumGroupingSuggestions().size(), 1);
+        const QString listScreenshot = qEnvironmentVariable("OMED_TEST_SUGGESTIONS_LIST_SHOT");
+        if (!listScreenshot.isEmpty()) {
+            QTest::qWait(300);
+            QVERIFY(window->grabWindow().save(listScreenshot));
+        }
+        QQuickItem *review = nullptr;
+        QTRY_VERIFY((review = item(window->contentItem(), "reviewAlbumSuggestion")));
+        QVERIFY(QMetaObject::invokeMethod(review, "click"));
+        auto *dialog = window->findChild<QObject *>("albumArtistGroupingDialog");
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QCOMPARE(dialog->property("rows").toList().size(), 1);
+        QCOMPARE(dialog->property("destinationRows").toList().size(), 1);
+        auto *input = window->findChild<QObject *>("groupingArtistInput");
+        auto *apply = window->findChild<QObject *>("groupingApply");
+        QVERIFY(input && apply);
+        QVERIFY(input->property("readOnly").toBool());
+        QCOMPARE(input->property("text").toString(), QString("Main"));
+        QCOMPARE(backend.database().albums().size(), 2);
+        const QString screenshot = qEnvironmentVariable("OMED_TEST_SUGGESTION_SHOT");
+        if (!screenshot.isEmpty()) {
+            QTest::qWait(300);
+            QVERIFY(window->grabWindow().save(screenshot));
+        }
+        Track changed = backend.database().trackByPath(secondPath);
+        changed.title = "Updated elsewhere";
+        QVERIFY(backend.database().updateTrackMetadata(changed.id, changed, &error));
+        QVERIFY(QMetaObject::invokeMethod(apply, "click"));
+        QTRY_COMPARE_WITH_TIMEOUT(backend.albumGroupingApprovalState(), QString("error"), 5000);
+        QCOMPARE(backend.albumGroupingSuggestionsState(), QString("stale"));
+        QVERIFY(dialog->property("opened").toBool());
+        QVERIFY(!apply->property("enabled").toBool());
+        auto *checkAgain = window->findChild<QObject *>("groupingCheckAgain");
+        QVERIFY(checkAgain && checkAgain->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(checkAgain, "click"));
+        QTRY_COMPARE_WITH_TIMEOUT(backend.albumGroupingSuggestionsState(), QString("ready"), 5000);
+        QTRY_VERIFY((review = item(window->contentItem(), "reviewAlbumSuggestion")));
+        QTRY_VERIFY(review->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(review, "click"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY(QMetaObject::invokeMethod(apply, "click"));
+        QTRY_VERIFY(!dialog->property("opened").toBool());
+        QCOMPARE(backend.database().albums().size(), 1);
+        QCOMPARE(backend.database().albumTracks("Example", "Main").size(), 2);
+        QVERIFY(source.open(QIODevice::ReadOnly));
+        QCOMPARE(source.readAll(), original);
+    }
+
     void groupingDialogRequiresReviewAndPreservesSelection() {
         QTemporaryDir dir;
         Backend backend(dir.filePath("data"), true, false);
