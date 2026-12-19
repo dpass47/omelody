@@ -74,6 +74,29 @@ from the library is handled by the usual playback validation.
   mix without changing its generated order. In a one-track library the first
   visible eligible section displays the track.
 
+## Other Home sections
+
+In addition to the track shelves above, Home provides database-backed sections
+computed on the same background read-only snapshot (only when visible):
+
+* **Recently added:** uses first-import `tracks.added_at` (schema 11), with a
+  view-only local date filter (All recent additions, Today, This week, This
+  month) that resets when Home is recreated. Legacy tracks with unknown import
+  dates are excluded. Displays up to six tracks after deduplication.
+* **Album shelves:** optional unplayed-album, favorite-album, and
+  album-suggestion shelves using exact album title and effective album artist
+  (including any schema-16 override). See
+  [Home album suggestions](../home-album-suggestions.md) for the suggestion
+  shelf rules and caveats.
+* **Explore your genres:** optional section showing up to 12 exact stored genre
+  tag strings ranked by track count (no delimiter splitting). Selecting a genre
+  filters All songs without changing playback or the queue.
+* **Listening milestones:** optional private progress summary based on retained
+  local play starts and measured listening time (`listened_ms`). Unknown legacy
+  durations are never estimated; see [measured listening time](LISTENING_TIME.md).
+
+## Refresh, performance, and tests
+
 Home checks for UTC day, local day, and system time-zone changes once a minute,
 including after system resume; an in-flight snapshot from a different day or
 time zone is discarded and retried. A failed

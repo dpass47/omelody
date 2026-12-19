@@ -5,46 +5,46 @@ files, reset metrics, or infer missing metadata. The user wants tested changes
 installed automatically, without interrupting active imports. Review each slice
 with the user.
 
-## 1. Validate and merge the current fixes
+## 1. Desktop feedback fixes (merged on `main`)
 
-- The user has tested the earlier import progress and found it good; mouse
-  scrolling improved somewhat but remained slow on their device.
-- Installed for testing: Home refresh stability, initial scrolling and import
-  progress, persistent track-list scrollbar, themed scrollbar, list position
-  preservation during model refresh, import activity card and in-memory error
-  report, and readable context-menu labels.
-- Subsequent installed changes add an icon-only sidebar, themed album/artist
-  grid scrollbars that appear only on overflow, and context-menu pointer and
-  hover feedback.
-- Verify real-device mouse speed, sidebar transitions and reduced-motion
-  behavior, scrollbar dragging and visibility, a library refresh during
-  import, import failure reporting, and context-menu labels/actions in the
-  actual theme. Confirm whether further fixes are needed before merging.
-- The user approved the desktop feedback fixes for merging. Confirm the
-  newly adjusted paused ribbon visually and continue to refine real-device
-  scrolling if needed. Do not merge preserved experiments accidentally.
+The user approved and merged the desktop feedback fixes onto `main` (`29920b4`):
 
-## 2. Album and artist grouping
+- Home refresh stability (keeps existing shelves visible while refreshing)
+- Faster discrete mouse-wheel scrolling, themed overflow scrollbars on track
+  lists and album/artist grids, and browsing-position preservation during
+  library refreshes
+- Collapsible icon-only sidebar with centered collapsed branding
+- YouTube playlist import item progress and in-memory downloader error report
+- Readable track context-menu labels with pointer cursor and hover feedback
+- Paused player-bar spectrum settling to a static baseline
+
+**Remaining checks:**
+
+- Visually confirm the paused player-bar ribbon in the actual desktop theme.
+- Revisit real-device mouse-wheel speed if scrolling still feels slow.
+- Do not merge preserved experiments accidentally (see [handoff](HANDOFF.md)).
+
+## 2. Album and artist grouping (first slice merged on `main`)
 
 **Problem:** Missing album-artist tags can split one album into separate cards
 for each track artist or featured collaboration. Artist spelling, variants,
 featured performers, and special editions can also clutter browsing.
 
-- In review: user-selected, library-only album-artist overrides with preview and
-  restore, plus conservative on-demand split suggestions requiring explicit
-  approval. These do not automatically deduplicate artist aliases or resolve
-  album editions. See [album grouping](ALBUM_GROUPING.md).
-- Audit the existing grouping and detail/playback paths; design with concrete
-  examples and include missing metadata, featured artists, compilations,
-  same-title releases by different artists, and different editions.
-- Prefer explicit, reviewable local grouping or metadata corrections over
-  silently stripping artist names or merging identical album titles. Preserve
-  original track credits and avoid editing audio files without explicit consent.
-- Agree on how users can inspect, correct, and undo a grouping. Ensure album
-  and artist cards, tracks, search, queue creation and Home agree on identity.
-- Add migration, rescan, ambiguity, large-library and interaction tests.
-  Album and artist identity is a separate design problem, not a safe automatic
-  string replacement.
+- **Merged on `main` (schema 16):** library-only album-artist overrides for
+  selected tracks with preview and restore, plus conservative on-demand
+  **Find split albums** suggestions with streamlined explicit review and
+  approval. Audio files, original track credits, active queue, playlists,
+  favorites, and listening history are preserved. See
+  [album grouping](ALBUM_GROUPING.md).
+- **Remaining follow-up (separate design slices):**
+  - Artist-alias deduplication and reliable edition identities (matching album
+    titles and artist strings are not proof of identical editions or artists).
+  - Broader split-album patterns beyond `Main artist, Guest`, if warranted after
+    real-library review, while avoiding silent string stripping or automatic
+    merges.
+  - Ensure any future identity model includes migration, rescan, ambiguity,
+    large-library, and interaction tests across album/artist views, search,
+    queue creation, and Home.
 
 ## 3. Safe track removal
 

@@ -35,11 +35,15 @@ date-filtered additions, a UTC daily selection, Rediscover, optional favorites,
 rotation, On This Day, genre and album-group shelves, and listening milestones.
 Sections can be hidden, reordered and pinned, with density and refresh controls.
 Queries run off the UI thread. Existing library groups use title and effective
-artist, not reliable release/edition identities.
+album artist (including any reviewable schema-16 library-only override; see
+[album grouping](../ALBUM_GROUPING.md)), not reliable release/edition
+identities.
 
 Home remains a work in progress: use it with a real library and prioritize the
 user's feedback; deeper personalization, album identity and separate session
-resume are not finished. See [handoff](../HANDOFF.md) for the immediate plan.
+resume are not finished. See the [desktop roadmap](../../ROADMAP.md),
+[desktop work plan](../DESKTOP_WORK_PLAN.md), and [handoff](../HANDOFF.md) for
+current priorities.
 
 ## Historical feature gap analysis (at bdd47f5)
 

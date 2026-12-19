@@ -9,8 +9,11 @@ Recommendations must not depend on resetting or rewriting anyone's history.
 The read-only scanner stores title, artist, album, album artist, genre, year,
 track and disc numbers, duration, audio quality and artwork when available.
 An empty title falls back to the filename; missing artist, album, genre and
-album artist remain missing. Album grouping uses album title and album artist,
-falling back to track artist, so matching names do not prove identical editions.
+album artist remain missing. Album grouping uses album title and effective
+album artist (any explicit library-only `album_artist_override` from schema 16,
+otherwise embedded album artist, falling back to track artist; see
+[album grouping](../ALBUM_GROUPING.md)), so matching names still do not prove
+identical editions.
 Genre values are treated as exact stored strings, not parsed into multiple tags.
 MusicBrainz identifiers, tempo, mood and audio-similarity features are not
 currently part of the stored track model. YouTube metadata depends on what the

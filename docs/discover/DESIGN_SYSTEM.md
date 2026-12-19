@@ -8,15 +8,17 @@ assistive-technology testing and contrast measurements remain to be performed.
 `Main.qml` resolves theme colors, surface colors, breakpoints and animation
 duration; `Theme` watches the Omarchy palette and Hyprland rounding. Reusable
 components include `SleekButton`, `SleekIconButton`, `SleekSlider`, `Icon`,
-`CoverArt`, `TrackListView`, `TrackContextMenu` and `SmoothWheelScroll`.
+`CoverArt`, `TrackListView`, `TrackContextMenu`, `SmoothWheelScroll`,
+`LibraryScrollBar`, `ImportProgressCard`, `PlaylistCollage` and `HomeView`.
 Appearance modes, accent customization, artwork glow and reduced motion exist.
 The application has a persistent playback bar, keyboard shortcuts, and lazy
-loaded views. Much navigation and presentation remains in the 5,921-line
-`Main.qml`; extraction should be incremental, not a wholesale rewrite.
+loaded views. Much navigation and presentation remains in `Main.qml` (currently
+6,688 lines); extraction should be incremental, not a wholesale rewrite.
 
-The sidebar is responsive to window width but is not currently user-resizable.
-Current navigation uses numeric view state and separate detail/search state;
-design route history to preserve context without changing playback.
+The sidebar is responsive to window width and can be collapsed to an icon rail
+for the current session, but is not currently user-resizable. Current
+navigation uses numeric view state and separate detail/search state; design
+route history to preserve context without changing playback.
 
 ## Design direction
 
