@@ -127,6 +127,7 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
             reloadLibrary();
             if (m_errorIsGroupingOwned)
                 clearError();
+            setStatus(tr("Album grouping updated."));
             m_albumGroupingApprovalState = QStringLiteral("success");
         } else {
             const QString error = result.value(QStringLiteral("error")).toString();
@@ -972,6 +973,7 @@ bool Backend::setAlbumArtistGrouping(const QVariantList &trackIds, const QString
     reloadLibrary();
     if (m_errorIsGroupingOwned)
         clearError();
+    setStatus(tr("Album grouping updated."));
     return true;
 }
 

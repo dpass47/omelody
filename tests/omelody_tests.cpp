@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstring>
 #include <ctime>
+#include <functional>
 #include <limits>
 #include <sqlite3.h>
 
@@ -459,7 +460,9 @@ private slots:
         }
         QQuickItem *review = nullptr;
         QTRY_VERIFY((review = item(window->contentItem(), "reviewAlbumSuggestion")));
-        QVERIFY(QMetaObject::invokeMethod(review, "click"));
+        review->forceActiveFocus();
+        QTRY_VERIFY(review->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Return);
         auto *dialog = window->findChild<QObject *>("albumArtistGroupingDialog");
         QVERIFY(dialog);
         QTRY_VERIFY(dialog->property("opened").toBool());
@@ -467,10 +470,19 @@ private slots:
         QCOMPARE(dialog->property("destinationRows").toList().size(), 1);
         auto *input = window->findChild<QObject *>("groupingArtistInput");
         auto *apply = window->findChild<QObject *>("groupingApply");
-        QVERIFY(input && apply);
+        auto *back = window->findChild<QObject *>("groupingCancel");
+        auto *suggestionsDialog = window->findChild<QObject *>("albumSuggestionsDialog");
+        QVERIFY(input && apply && back && suggestionsDialog);
         QVERIFY(input->property("readOnly").toBool());
         QCOMPARE(input->property("text").toString(), QString("Main"));
         QCOMPARE(backend.database().albums().size(), 2);
+        QVERIFY(QMetaObject::invokeMethod(back, "click"));
+        QTRY_VERIFY(suggestionsDialog->property("opened").toBool());
+        QCOMPARE(backend.database().albums().size(), 2);
+        QTRY_VERIFY((review = item(window->contentItem(), "reviewAlbumSuggestion")));
+        QTRY_VERIFY(review->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(review, "click"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
         const QString screenshot = qEnvironmentVariable("OMED_TEST_SUGGESTION_SHOT");
         if (!screenshot.isEmpty()) {
             QTest::qWait(300);
@@ -496,6 +508,10 @@ private slots:
         QTRY_VERIFY(!dialog->property("opened").toBool());
         QCOMPARE(backend.database().albums().size(), 1);
         QCOMPARE(backend.database().albumTracks("Example", "Main").size(), 2);
+        QTRY_VERIFY(suggestionsDialog->property("opened").toBool());
+        QTRY_COMPARE_WITH_TIMEOUT(backend.albumGroupingSuggestionsState(), QString("ready"), 5000);
+        QVERIFY(backend.albumGroupingSuggestions().isEmpty());
+        QVERIFY(!suggestionsDialog->property("completionNotice").toString().isEmpty());
         QVERIFY(source.open(QIODevice::ReadOnly));
         QCOMPARE(source.readAll(), original);
     }
@@ -564,6 +580,22 @@ private slots:
             QTest::qWait(300);
             QVERIFY(window->grabWindow().save(screenshot));
         }
+        auto *previewList = window->findChild<QQuickItem *>("groupingPreview");
+        QVERIFY(previewList);
+        QVariantList manyRows;
+        for (int i = 0; i < 1000; ++i)
+            manyRows.append(QVariantMap{{"title", QString("Track %1").arg(i)}, {"path", QString("/music/%1").arg(i)}});
+        QVERIFY(dialog->setProperty("rows", manyRows));
+        QTRY_VERIFY(item(previewList, "groupingPreviewRow"));
+        std::function<int(QQuickItem *)> countPreviewRows = [&](QQuickItem *parent) {
+            int count = 0;
+            for (auto *child : parent->childItems()) {
+                count += child->objectName() == "groupingPreviewRow" ? 1 : 0;
+                count += countPreviewRows(child);
+            }
+            return count;
+        };
+        QVERIFY(countPreviewRows(previewList) < 50);
         window->setMinimumHeight(300);
         window->resize(780, 420);
         QTRY_COMPARE(window->height(), 420);

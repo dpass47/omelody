@@ -65,4 +65,6 @@ snapshot inside the write transaction and rejects a stale suggestion. No tags
 are written. Discovery returns at most 100 suggestions, and skips candidate
 or destination groups over 500 tracks, or a title with over 5,000 tracks,
 rather than applying a partial group. Approval runs in the background. An
-active library scan or import must finish before approval.
+active library scan or import must finish before approval. **Back to
+suggestions** returns without changes; after an approval the list refreshes so
+the remaining suggestions can be reviewed.

@@ -1638,6 +1638,7 @@ ApplicationWindow {
                                             mutedColor: win.mutedColor
                                             reducedMotion: backend.reducedMotion
                                             onClicked: {
+                                                albumSuggestionsDialog.completionNotice = ""
                                                 albumSuggestionsDialog.open()
                                                 backend.findAlbumGroupingSuggestions()
                                             }
@@ -5810,6 +5811,7 @@ ApplicationWindow {
         title: qsTr("Find split albums")
         closePolicy: Popup.CloseOnEscape
         property string reviewError: ""
+        property string completionNotice: ""
         onOpened: reviewError = ""
         background: Rectangle {
             color: win.appBackground
@@ -5818,6 +5820,16 @@ ApplicationWindow {
         }
         contentItem: ColumnLayout {
             spacing: 10
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+            Label {
+                Layout.fillWidth: true
+                visible: albumSuggestionsDialog.completionNotice !== ""
+                text: albumSuggestionsDialog.completionNotice
+                color: win.appForeground
+                font.bold: true
+                wrapMode: Text.WordWrap
+            }
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
@@ -5838,7 +5850,16 @@ ApplicationWindow {
                 visible: backend.albumGroupingSuggestionsState === "ready"
                 text: backend.albumGroupingSuggestions.length === 0
                       ? qsTr("No likely splits found with these conservative rules.")
-                      : qsTr("Showing up to 100 suggestions. Review each before applying.")
+                      : qsTr("Suggestions: %1").arg(Number(backend.albumGroupingSuggestions.length).toLocaleString(Qt.locale(), 'f', 0))
+                wrapMode: Text.WordWrap
+                font.bold: backend.albumGroupingSuggestions.length > 0
+                color: backend.albumGroupingSuggestions.length > 0 ? win.appAccent : win.appForeground
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: backend.albumGroupingSuggestionsState === "ready" && backend.albumGroupingSuggestions.length >= 100
+                text: qsTr("Showing up to 100 suggestions. Review each before applying.")
+                color: win.mutedColor
                 wrapMode: Text.WordWrap
             }
             ListView {
@@ -5864,11 +5885,20 @@ ApplicationWindow {
                     implicitHeight: suggestionRow.implicitHeight + 20
                     radius: 8
                     color: win.surfaceColor
+                    border.color: Qt.alpha(win.appAccent, 0.25)
+                    border.width: 1
                     RowLayout {
                         id: suggestionRow
                         anchors.fill: parent
                         anchors.margins: 10
                         spacing: 10
+                        Rectangle {
+                            Layout.preferredWidth: 36
+                            Layout.preferredHeight: 36
+                            radius: 18
+                            color: Qt.alpha(win.appAccent, 0.14)
+                            Icon { anchors.centerIn: parent; name: "disc"; size: 18; color: win.appAccent }
+                        }
                         ColumnLayout {
                             Layout.fillWidth: true
                             Label { Layout.fillWidth: true; text: modelData.album; font.bold: true; color: win.appForeground; elide: Text.ElideRight }
@@ -5880,9 +5910,25 @@ ApplicationWindow {
                                 wrapMode: Text.WordWrap
                             }
                         }
-                        Button {
+                        SleekButton {
+                            id: reviewSuggestionButton
                             objectName: "reviewAlbumSuggestion"
                             text: qsTr("Review")
+                            variant: "primary"
+                            implicitHeight: 36
+                            accentColor: win.appAccent
+                            accentForeground: win.appAccentForeground
+                            foregroundColor: win.appForeground
+                            mutedColor: win.mutedColor
+                            reducedMotion: backend.reducedMotion
+                            focusPolicy: Qt.StrongFocus
+                            Keys.onReturnPressed: reviewSuggestionButton.clicked()
+                            background: Rectangle {
+                                radius: Math.min(8, theme.radius)
+                                color: reviewSuggestionButton.resolvedFillColor
+                                border.width: reviewSuggestionButton.activeFocus ? 2 : 0
+                                border.color: win.appForeground
+                            }
                             Accessible.name: qsTr("Review suggestion for %1 by %2").arg(modelData.album).arg(modelData.artist)
                             onClicked: {
                                 const details = backend.albumGroupingSuggestionPreview(index)
@@ -5890,6 +5936,7 @@ ApplicationWindow {
                                     albumSuggestionsDialog.reviewError = details.error
                                     return
                                 }
+                                albumSuggestionsDialog.completionNotice = ""
                                 albumSuggestionsDialog.close()
                                 Qt.callLater(() => groupingDialog.openForSuggestion(index, details))
                             }
@@ -5920,19 +5967,32 @@ ApplicationWindow {
         width: Math.min(680, win.width - 32)
         modal: true
         focus: true
-        title: qsTr("Library album artist grouping")
+        title: suggestionIndex >= 0 ? qsTr("Review album grouping") : qsTr("Library album artist grouping")
         closePolicy: groupingDialog.suggestionIndex >= 0 && backend.albumGroupingApprovalState === "running"
                      ? Popup.NoAutoClose : Popup.CloseOnEscape
         property var ids: []
         property var rows: []
         property var destinationRows: []
         property int suggestionIndex: -1
+        property string suggestedAlbum: ""
+        readonly property var previewEntries: {
+            const entries = []
+            for (const row of rows)
+                entries.push({ kind: "track", data: row })
+            if (suggestionIndex >= 0) {
+                entries.push({ kind: "heading", text: qsTr("Already in the destination: %1").arg(Number(destinationRows.length).toLocaleString(Qt.locale(), 'f', 0)) })
+                for (const row of destinationRows)
+                    entries.push({ kind: "track", data: row })
+            }
+            return entries
+        }
         property string previewError: ""
         property string operationError: ""
         function openForTracks(ids) {
             groupingDialog.ids = Array.from(ids)
             suggestionIndex = -1
             destinationRows = []
+            suggestedAlbum = ""
             let result = backend.albumArtistGroupingPreview(groupingDialog.ids)
             rows = result.tracks || []
             previewError = result.error || ""
@@ -5942,6 +6002,7 @@ ApplicationWindow {
         }
         function openForSuggestion(index, details) {
             suggestionIndex = index
+            suggestedAlbum = details.album
             ids = Array.from(details.ids)
             rows = details.rows || []
             destinationRows = details.destinationRows || []
@@ -5983,14 +6044,21 @@ ApplicationWindow {
             function onAlbumGroupingApprovalChanged() {
                 if (!groupingDialog.opened || groupingDialog.suggestionIndex < 0)
                     return
-                if (backend.albumGroupingApprovalState === "success")
+                if (backend.albumGroupingApprovalState === "success") {
                     groupingDialog.close()
-                else if (backend.albumGroupingApprovalState === "error")
+                    Qt.callLater(() => {
+                        albumSuggestionsDialog.completionNotice = qsTr("Grouping applied. Review the remaining suggestions.")
+                        albumSuggestionsDialog.open()
+                        backend.findAlbumGroupingSuggestions()
+                    })
+                } else if (backend.albumGroupingApprovalState === "error")
                     groupingDialog.operationError = backend.errorMessage
             }
         }
         contentItem: ColumnLayout {
             spacing: 10
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
             Flickable {
                 id: groupingFormScroller
                 objectName: "groupingFormScroller"
@@ -6020,6 +6088,15 @@ ApplicationWindow {
                     spacing: 10
                     Label {
                         Layout.fillWidth: true
+                        visible: groupingDialog.suggestionIndex >= 0
+                        text: groupingDialog.suggestedAlbum + " · " + groupingArtist.text
+                        color: win.appForeground
+                        font.pixelSize: 16
+                        font.bold: true
+                        wrapMode: Text.WordWrap
+                    }
+                    Label {
+                        Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         text: qsTr("Grouping uses the exact album title and the entered artist. Selected tracks may join unselected tracks with the same title and artist, including unrelated editions; different titles do not merge. This correction is lost if a track is removed and reimported. Restore automatic grouping clears the override only for the selected tracks. Audio files, queue and listening history are not changed.")
                     }
@@ -6043,14 +6120,15 @@ ApplicationWindow {
                         color: win.appAccent
                         font.bold: true
                     }
-                    Flickable {
+                    ListView {
                         id: groupingPreview
+                        objectName: "groupingPreview"
                         Layout.fillWidth: true
                         Layout.preferredHeight: Math.min(260, Math.max(80, win.height * 0.26))
-                        contentWidth: width
-                        contentHeight: groupingPreviewContent.implicitHeight
                         boundsBehavior: Flickable.StopAtBounds
                         clip: true
+                        spacing: 6
+                        model: groupingDialog.previewEntries
                         ScrollBar.vertical: LibraryScrollBar {
                             objectName: "groupingPreviewScrollBar"
                             flickable: groupingPreview
@@ -6058,43 +6136,75 @@ ApplicationWindow {
                             accentColor: win.appAccent
                             reducedMotion: backend.reducedMotion
                         }
-                        Column {
-                            id: groupingPreviewContent
+                        delegate: Rectangle {
+                            objectName: "groupingPreviewRow"
+                            required property var modelData
+                            readonly property bool heading: modelData.kind === "heading"
+                            readonly property var rowData: heading ? ({}) : modelData.data
                             width: Math.max(0, groupingPreview.width - 16)
-                            component PreviewRow: Label {
-                                required property var rowData
-                                width: groupingPreviewContent.width
-                                padding: 8
-                                wrapMode: Text.Wrap
-                                text: qsTr("Title: %1\nAlbum: %2\nOriginal artist: %3\nOriginal album artist: %4\nExisting override: %5\nDisc: %6 · Track: %7 · Year: %8\nFile: %9")
-                                      .arg(rowData.title || "—").arg(rowData.album || "—")
-                                      .arg(rowData.artist || "—").arg(rowData.albumArtist || "—")
-                                      .arg(rowData.override || "—")
-                                      .arg(rowData.discNumber || "—").arg(rowData.trackNumber || "—")
-                                      .arg(rowData.year || "—").arg(rowData.path || "—")
-                                Accessible.name: text
-                            }
-                            Repeater {
-                                model: groupingDialog.rows
-                                delegate: PreviewRow {
-                                    required property var modelData
-                                    rowData: modelData
+                            implicitHeight: previewRow.implicitHeight + 16
+                            radius: Math.min(8, theme.radius)
+                            color: heading ? "transparent" : win.surfaceColor
+                            Accessible.role: Accessible.Grouping
+                            Accessible.name: heading ? modelData.text
+                                : trackTitle.text + ". " + trackArtist.text + ". " + trackAlbum.text
+                                  + ". " + trackTags.text + ". " + trackFile.text
+                            ColumnLayout {
+                                id: previewRow
+                                anchors.fill: parent
+                                anchors.margins: 8
+                                spacing: 3
+                                Label {
+                                    Layout.fillWidth: true
+                                    visible: heading
+                                    text: heading ? modelData.text : ""
+                                    color: win.appAccent
+                                    font.bold: true
+                                    wrapMode: Text.WordWrap
                                 }
-                            }
-                            Label {
-                                objectName: "suggestionDestinationLabel"
-                                visible: groupingDialog.suggestionIndex >= 0
-                                width: parent.width
-                                padding: 8
-                                color: win.appAccent
-                                font.bold: true
-                                text: qsTr("Already in the destination: %1").arg(Number(groupingDialog.destinationRows.length).toLocaleString(Qt.locale(), 'f', 0))
-                            }
-                            Repeater {
-                                model: groupingDialog.destinationRows
-                                delegate: PreviewRow {
-                                    required property var modelData
-                                    rowData: modelData
+                                Label {
+                                    id: trackTitle
+                                    Layout.fillWidth: true
+                                    visible: !heading
+                                    text: rowData.title || "—"
+                                    color: win.appForeground
+                                    font.bold: true
+                                    wrapMode: Text.WordWrap
+                                }
+                                Label {
+                                    id: trackArtist
+                                    Layout.fillWidth: true
+                                    visible: !heading
+                                    text: qsTr("Original artist: %1").arg(rowData.artist || "—")
+                                    color: win.appForeground
+                                    wrapMode: Text.WordWrap
+                                }
+                                Label {
+                                    id: trackAlbum
+                                    Layout.fillWidth: true
+                                    visible: !heading
+                                    text: qsTr("Album: %1 · Disc: %2 · Track: %3 · Year: %4")
+                                          .arg(rowData.album || "—").arg(rowData.discNumber || "—")
+                                          .arg(rowData.trackNumber || "—").arg(rowData.year || "—")
+                                    color: win.appForeground
+                                    wrapMode: Text.WordWrap
+                                }
+                                Label {
+                                    id: trackTags
+                                    Layout.fillWidth: true
+                                    visible: !heading
+                                    text: qsTr("Original album artist: %1 · Existing override: %2")
+                                          .arg(rowData.albumArtist || "—").arg(rowData.override || "—")
+                                    color: win.appForeground
+                                    wrapMode: Text.WordWrap
+                                }
+                                Label {
+                                    id: trackFile
+                                    Layout.fillWidth: true
+                                    visible: !heading
+                                    text: qsTr("File: %1").arg(rowData.path || "—")
+                                    color: win.appForeground
+                                    wrapMode: Text.WrapAnywhere
                                 }
                             }
                         }
@@ -6133,9 +6243,19 @@ ApplicationWindow {
                 Layout.alignment: Qt.AlignRight
                 Button {
                     objectName: "groupingCancel"
-                    text: qsTr("Cancel")
+                    text: groupingDialog.suggestionIndex >= 0 ? qsTr("Back to suggestions") : qsTr("Cancel")
                     enabled: backend.albumGroupingApprovalState !== "running"
-                    onClicked: groupingDialog.close()
+                    onClicked: {
+                        const suggested = groupingDialog.suggestionIndex >= 0
+                        groupingDialog.close()
+                        if (suggested) {
+                            Qt.callLater(() => {
+                                albumSuggestionsDialog.open()
+                                if (backend.albumGroupingSuggestionsState !== "ready")
+                                    backend.findAlbumGroupingSuggestions()
+                            })
+                        }
+                    }
                 }
                 Button {
                     objectName: "groupingCheckAgain"
@@ -6156,9 +6276,25 @@ ApplicationWindow {
                     enabled: backend.albumGroupingApprovalState !== "running" && groupingDialog.previewError === "" && groupingDialog.rows.length > 0
                     onClicked: groupingDialog.applyGrouping(true)
                 }
-                Button {
+                SleekButton {
+                    id: applyGroupingButton
                     objectName: "groupingApply"
                     text: qsTr("Apply grouping")
+                    variant: "primary"
+                    implicitHeight: 36
+                    accentColor: win.appAccent
+                    accentForeground: win.appAccentForeground
+                    foregroundColor: win.appForeground
+                    mutedColor: win.mutedColor
+                    reducedMotion: backend.reducedMotion
+                    focusPolicy: Qt.StrongFocus
+                    Keys.onReturnPressed: applyGroupingButton.clicked()
+                    background: Rectangle {
+                        radius: Math.min(8, theme.radius)
+                        color: applyGroupingButton.resolvedFillColor
+                        border.width: applyGroupingButton.activeFocus ? 2 : 0
+                        border.color: win.appForeground
+                    }
                     enabled: backend.albumGroupingApprovalState !== "running"
                              && (groupingDialog.suggestionIndex < 0 || backend.albumGroupingSuggestionsState === "ready")
                              && groupingDialog.previewError === "" && groupingDialog.rows.length > 0 && groupingArtist.text.trim() !== ""
