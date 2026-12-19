@@ -3596,6 +3596,31 @@ private slots:
         }
     }
 
+    void statusBannerExpiresButErrorsRemain() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        Backend backend(dir.path() + "/data", true, false);
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+
+        backend.pruneArtworkCache();
+        QVERIFY(!backend.statusMessage().isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(backend.statusMessage().isEmpty(), 7000);
+
+        backend.pruneArtworkCache();
+        backend.importYoutubePlaylist("https://evil.example/playlist?list=x", "Test", dir.path());
+        const QString error = backend.errorMessage();
+        QVERIFY(!error.isEmpty());
+        QTest::qWait(5500);
+        QCOMPARE(backend.errorMessage(), error);
+        backend.dismissMessages();
+    }
+
     void windowLoadsScansPlaysAndAnswersTheKeyboard() {
         QTemporaryDir dir;
         QTemporaryDir musicDir;

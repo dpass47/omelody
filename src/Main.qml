@@ -1144,7 +1144,14 @@ ApplicationWindow {
                         }
 
                         Rectangle {
+                            id: statusBanner
                             visible: !win.fullscreenVisualizer && backend.statusMessage !== "" && backend.errorMessage === ""
+                            onVisibleChanged: {
+                                if (visible)
+                                    statusDismissTimer.restart()
+                                else
+                                    statusDismissTimer.stop()
+                            }
                             Layout.fillWidth: true
                             Layout.leftMargin: win.compactLayout ? 16 : 24
                             Layout.rightMargin: win.compactLayout ? 16 : 24
@@ -1153,6 +1160,23 @@ ApplicationWindow {
                             radius: 8
                             color: Qt.alpha(theme.colors.green, 0.15)
                             border.color: Qt.alpha(theme.colors.green, 0.4)
+
+                            Timer {
+                                id: statusDismissTimer
+                                interval: 5000
+                                onTriggered: {
+                                    if (statusBanner.visible)
+                                        backend.dismissMessages()
+                                }
+                            }
+
+                            Connections {
+                                target: backend
+                                function onMessagesChanged() {
+                                    if (statusBanner.visible)
+                                        statusDismissTimer.restart()
+                                }
+                            }
 
                             RowLayout {
                                 anchors.fill: parent
