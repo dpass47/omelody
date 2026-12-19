@@ -18,6 +18,7 @@ Rectangle {
     signal openLyricsRequested()
     signal openEqRequested()
     signal openInfoRequested(real trackId)
+    signal contextMenuRequested()
 
     color: root.panelColor
 
@@ -68,19 +69,48 @@ Rectangle {
             cornerRadius: 10
             glyphSize: 56
             decodeSize: 400
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.RightButton
+                onClicked: root.contextMenuRequested()
+            }
         }
 
         ColumnLayout {
             Layout.fillWidth: true
             spacing: 3
 
-            Label {
+            RowLayout {
                 Layout.fillWidth: true
-                text: backend.hasCurrentTrack ? backend.currentTitle : qsTr("Nothing playing")
-                font.pixelSize: 18
-                font.bold: true
-                color: root.appForeground
-                elide: Text.ElideRight
+                Label {
+                    Layout.fillWidth: true
+                    text: backend.hasCurrentTrack ? backend.currentTitle : qsTr("Nothing playing")
+                    font.pixelSize: 18
+                    font.bold: true
+                    color: root.appForeground
+                    elide: Text.ElideRight
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.RightButton
+                        onClicked: root.contextMenuRequested()
+                    }
+                }
+                SleekIconButton {
+                    objectName: "nowPlayingFavoriteButton"
+                    Layout.preferredWidth: 32
+                    Layout.preferredHeight: 32
+                    enabled: backend.currentTrackInLibrary
+                    focusPolicy: Qt.TabFocus
+                    iconName: backend.currentTrackFavorite ? "heart-filled" : "heart"
+                    active: backend.currentTrackFavorite
+                    tooltipText: active ? qsTr("Remove from favorites") : qsTr("Add to favorites")
+                    Accessible.name: tooltipText
+                    accentColor: root.appAccent
+                    foregroundColor: root.appForeground
+                    mutedColor: root.mutedColor
+                    reducedMotion: backend.reducedMotion
+                    onClicked: backend.toggleFavorite(backend.currentTrackId)
+                }
             }
             Label {
                 Layout.fillWidth: true

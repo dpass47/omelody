@@ -345,7 +345,13 @@ ApplicationWindow {
     }
 
     // Keyboard shortcuts
-    Shortcut { sequence: "Space"; enabled: !groupingDialog.opened && !win.typing; onActivated: backend.togglePlayback() }
+    Shortcut {
+        sequence: "Space"
+        enabled: !groupingDialog.opened && !win.typing
+                 && (!win.activeFocusItem || (win.activeFocusItem.objectName !== "playerFavoriteButton"
+                                               && win.activeFocusItem.objectName !== "nowPlayingFavoriteButton"))
+        onActivated: backend.togglePlayback()
+    }
     Shortcut { sequence: "Left"; enabled: !groupingDialog.opened && !win.typing; onActivated: backend.seekRelative(-5) }
     Shortcut { sequence: "Right"; enabled: !groupingDialog.opened && !win.typing; onActivated: backend.seekRelative(5) }
     Shortcut { sequence: "Ctrl+Left"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened; onActivated: backend.previousTrack() }
@@ -4630,6 +4636,7 @@ ApplicationWindow {
                         onOpenLyricsRequested: win.toggleLyrics()
                         onOpenEqRequested: eqPopup.open()
                         onOpenInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
+                        onContextMenuRequested: win.openCurrentTrackMenu()
                     }
                 }
 
@@ -5012,8 +5019,15 @@ ApplicationWindow {
                         HoverHandler { id: npBarHover }
                         MouseArea {
                             anchors.fill: parent
+                            objectName: "playerTrackArea"
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: win.toggleNowPlaying()
+                            onClicked: mouse => {
+                                if (mouse.button === Qt.RightButton)
+                                    win.openCurrentTrackMenu()
+                                else
+                                    win.toggleNowPlaying()
+                            }
                         }
 
                         RowLayout {
@@ -5084,6 +5098,23 @@ ApplicationWindow {
                                 }
                             }
                         }
+                    }
+
+                    SleekIconButton {
+                        objectName: "playerFavoriteButton"
+                        Layout.preferredWidth: 32
+                        Layout.preferredHeight: 32
+                        enabled: backend.currentTrackInLibrary
+                        focusPolicy: Qt.TabFocus
+                        iconName: backend.currentTrackFavorite ? "heart-filled" : "heart"
+                        active: backend.currentTrackFavorite
+                        tooltipText: active ? qsTr("Remove from favorites") : qsTr("Add to favorites")
+                        Accessible.name: tooltipText
+                        accentColor: win.appAccent
+                        foregroundColor: win.appForeground
+                        mutedColor: win.mutedColor
+                        reducedMotion: backend.reducedMotion
+                        onClicked: backend.toggleFavorite(backend.currentTrackId)
                     }
 
                     // Center transport + SleekSlider seek bar
@@ -6322,6 +6353,14 @@ ApplicationWindow {
             win.pendingPlaylistTrackIds = ids
             newPlaylistDialog.open()
         }
+    }
+
+    function openCurrentTrackMenu() {
+        if (!backend.currentTrackInLibrary)
+            return
+        trackContextMenu.openForTracks([backend.currentTrackId], backend.currentTrackId,
+                                       backend.currentTitle, backend.currentArtist,
+                                       backend.currentAlbum, backend.currentTrackFavorite, false, 0)
     }
 
     Menu {

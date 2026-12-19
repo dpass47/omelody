@@ -71,6 +71,9 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
       m_picker(picker ? picker : new PortalFilePicker(this)),
       m_useFakeAudio(useFakeAudio),
       m_rng(static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count())) {
+    connect(this, &Backend::playbackChanged, this, &Backend::playbackFavoriteChanged);
+    connect(this, &Backend::libraryChanged, this, &Backend::playbackFavoriteChanged);
+    connect(this, &Backend::homeHistoryChanged, this, &Backend::playbackFavoriteChanged);
     const QString root = resolveDataDirectory(dataDir);
     QDir().mkpath(root);
     QFile::setPermissions(root, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
@@ -2986,6 +2989,14 @@ void Backend::clearQueue() {
     emit playbackChanged();
     pushMprisStatus();
     pushMprisMetadata();
+}
+
+bool Backend::currentTrackInLibrary() const {
+    if (currentTrackId() <= 0)
+        return false;
+    bool found = false;
+    m_database.trackById(currentTrackId(), &found);
+    return found;
 }
 
 void Backend::toggleFavorite(qint64 trackId) {

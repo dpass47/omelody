@@ -53,6 +53,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool playing READ playing NOTIFY playbackChanged)
     Q_PROPERTY(bool hasCurrentTrack READ hasCurrentTrack NOTIFY playbackChanged)
     Q_PROPERTY(qint64 currentTrackId READ currentTrackId NOTIFY playbackChanged)
+    Q_PROPERTY(bool currentTrackInLibrary READ currentTrackInLibrary NOTIFY playbackFavoriteChanged)
+    Q_PROPERTY(bool currentTrackFavorite READ currentTrackFavorite NOTIFY playbackFavoriteChanged)
     Q_PROPERTY(qint64 currentQueueItemId READ currentQueueItemId NOTIFY playbackChanged)
     Q_PROPERTY(int currentQueueIndex READ currentQueueIndex NOTIFY playbackChanged)
     Q_PROPERTY(QString currentTitle READ currentTitle NOTIFY playbackChanged)
@@ -177,6 +179,8 @@ public:
     bool playing() const { return m_audio.status() == AudioEngine::Status::Playing; }
     bool hasCurrentTrack() const { return m_currentIndex >= 0 && m_currentIndex < m_queue.size(); }
     qint64 currentTrackId() const { return hasCurrentTrack() ? m_queue[m_currentIndex].track.id : 0; }
+    bool currentTrackInLibrary() const;
+    bool currentTrackFavorite() const { return currentTrackInLibrary() && m_favoriteIds.contains(currentTrackId()); }
     qint64 currentQueueItemId() const { return hasCurrentTrack() ? m_queue[m_currentIndex].id : 0; }
     int currentQueueIndex() const { return m_currentIndex; }
     QString currentTitle() const { return hasCurrentTrack() ? m_queue[m_currentIndex].track.title : QString(); }
@@ -420,6 +424,7 @@ signals:
     void albumGroupingSuggestionsChanged();
     void albumGroupingApprovalChanged();
     void playbackChanged();
+    void playbackFavoriteChanged();
     void positionChanged();
     void durationChanged();
     void settingsChanged();
