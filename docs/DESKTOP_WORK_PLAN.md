@@ -100,3 +100,30 @@ privacy, clear/delete controls and failure limits explicitly before storing it.
   handle no current track and tracks removed from the library safely.
 - Test mouse and keyboard operation, accessible labels, theme contrast, and
   queue and playback preservation.
+
+## 8. Library management and duplicate review
+
+Consider a dedicated Library Management area that brings together split-album
+suggestions, duplicate review, and safe removal without crowding normal
+listening. Decide its navigation and appearance with the user.
+
+- The existing Duplicates view matches case-insensitive title and artist only.
+  It identifies candidates, not necessarily duplicate files or recordings.
+  Live versions, remasters, edits, and missing metadata can produce misleading
+  matches; never treat the existing filter as permission to remove files.
+- Design review groups that explain why tracks match and show useful
+  differences such as album, duration, format, bitrate, file size and path.
+  Distinguish verified byte-identical files from metadata-only candidates;
+  different encodings of the same recording are not necessarily byte-identical.
+- Offer a suggested copy to keep with a transparent reason, but allow the user
+  to change it. Consider reversible library-only hiding with an undo/restore
+  view before any removal. Hidden tracks must not silently reappear on rescan.
+- Any bulk hide or removal must show exactly what will happen and require
+  explicit approval. Moving audio files to Trash is optional and off by
+  default; do not permanently delete them. Handle missing files, partial
+  failures, links, overlapping sources and races without silently losing data.
+- Define how hidden or removed copies interact with playlists, the active
+  queue, favorites and listening history before implementation. Never discard
+  end-user metrics or silently combine histories.
+- Keep expensive verification opt-in, cancellable, local and off the UI
+  thread; measure performance on large libraries and avoid unnecessary reads.
